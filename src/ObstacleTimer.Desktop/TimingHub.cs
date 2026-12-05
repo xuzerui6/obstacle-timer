@@ -48,6 +48,8 @@ public sealed partial class TimingHub : IAsyncDisposable
     }
     public static string[] Addresses() => NetworkInterface.GetAllNetworkInterfaces()
         .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType != NetworkInterfaceType.Loopback)
+        .OrderBy(n => n.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 ? 0 :
+            n.GetIPProperties().GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork && !g.Address.Equals(IPAddress.Any)) ? 1 : 2)
         .SelectMany(n => n.GetIPProperties().UnicastAddresses).Where(a => a.Address.AddressFamily == AddressFamily.InterNetwork)
         .Select(a => a.Address.ToString()).Distinct().ToArray();
     public object Snapshot(string? deviceId = null)
@@ -175,8 +177,7 @@ public sealed partial class TimingHub : IAsyncDisposable
             if (p.Secret != PairSecret || !SafeId(p.DeviceId)) { ctx.Response.StatusCode = 403; return; }
             lock (gate)
             {
-                if (Engine.ActiveHeat is { } heat && heat.DeviceId != p.DeviceId) throw new DomainException("已有手机绑定当前组次");
-                if (Engine.Active is { DeviceId: not null } run && run.DeviceId != p.DeviceId) throw new DomainException("已有手机绑定当前比赛");
+                ValidatePhoneBinding(p.DeviceId);
             }
             string access = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
             tokens[access] = p.DeviceId;
@@ -202,12 +203,22 @@ public sealed partial class TimingHub : IAsyncDisposable
     private static string Device(HttpContext c) => (string)c.Items["device"]!;
     private static bool SafeId(string? value) => value is { Length: > 0 and <= 100 } && value.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
 
+    private void ValidatePhoneBinding(string device)
+    {
+        if (Engine.ActiveHeat is { } heat && heat.DeviceId != device) throw new DomainException("已有手机绑定当前组次");
+        // Closed heat members and prior-session pending records retain their owner,
+        // but must not reserve the finish phone for a new competition.
+        if (Engine.Runs.Any(r => r.HeatId == null && r.SessionId == Engine.SessionId && !r.IsTerminal && r.DeviceId != null && r.DeviceId != device))
+            throw new DomainException("已有手机绑定当前比赛");
+    }
+
     private async Task ServeSocket(HttpContext ctx)
     {
         if (!ctx.WebSockets.IsWebSocketRequest) { ctx.Response.StatusCode = 400; return; }
         string device = Device(ctx);
         lock (gate)
         {
+            ValidatePhoneBinding(device);
             if (Engine.OnlinePhone != null && Engine.OnlinePhone != device) throw new DomainException("只允许一台终点手机在线");
             Engine.OnlinePhone = device;
         }
