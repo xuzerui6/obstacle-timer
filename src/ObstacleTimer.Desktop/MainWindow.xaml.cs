@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Microsoft.Win32;
 using ObstacleTimer.Core;
 using QRCoder;
@@ -13,6 +14,9 @@ namespace ObstacleTimer.Desktop;
 public partial class MainWindow : Window
 {
     private readonly TimingHub hub;
+    private readonly LiveRaceClock liveClock = new();
+    private readonly Func<long> displayNow;
+    private readonly DispatcherTimer liveClockTimer;
     private List<RaceRun> runs = [];
     private List<Heat> heats = [];
     private List<AthletePick> picks = [];
@@ -20,14 +24,23 @@ public partial class MainWindow : Window
     private bool refreshing;
     private int simulatedNumber;
     private Heat? Current => heats.FirstOrDefault(h => h.Id == selectedHeat);
-    public MainWindow(TimingHub hub)
+    public MainWindow(TimingHub hub, Func<long>? displayNow = null)
     {
-        this.hub = hub; InitializeComponent();Title="障碍竞速 · "+Wire.AppVersion;
+        this.hub = hub; this.displayNow = displayNow ?? Wire.NowUs; InitializeComponent();Title="障碍竞速 · "+Wire.AppVersion;
         PrecisionList.ItemsSource = new[] { new PrecisionChoice("0.01 秒", 10_000), new PrecisionChoice("0.001 秒", 1000), new PrecisionChoice("0.0001 秒", 100), new PrecisionChoice("0.1 秒", 100_000), new PrecisionChoice("1 秒", 1_000_000) };
         PrecisionList.SelectedIndex = 0; RoundingList.ItemsSource = Enum.GetValues<RoundingMode>(); RoundingList.SelectedIndex = 0;
         AddressList.ItemsSource = TimingHub.Addresses().Append("127.0.0.1").ToArray(); AddressList.SelectedIndex = 0;
         SimulationControls.Visibility = hub.Simulation ? Visibility.Visible : Visibility.Collapsed;
-        hub.Changed += OnChanged; Closed += (_, _) => hub.Changed -= OnChanged; Refresh();
+        liveClockTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(20) };
+        liveClockTimer.Tick += (_, _) => UpdateLiveClock();
+        hub.Changed += OnChanged; Closed += (_, _) => { liveClockTimer.Stop(); hub.Changed -= OnChanged; }; Refresh();
+        liveClockTimer.Start();
+    }
+    private void UpdateLiveClock()
+    {
+        var value = liveClock.Read(Current, hub.Engine.SessionId, displayNow());
+        if (LiveClockText.Text != value.Text) LiveClockText.Text = value.Text;
+        if (LiveClockStatus.Text != value.Status) LiveClockStatus.Text = value.Status;
     }
     private void OnChanged() { if (!Dispatcher.HasShutdownStarted) Dispatcher.BeginInvoke(Refresh); }
     private void Refresh()
@@ -48,6 +61,7 @@ public partial class MainWindow : Window
             ConnectionLabel.Text = $"Timy3 {(online ? "● 已连接" : "○ 未连接")}     终点手机 {(phone ? "● 在线" : "○ 未连接")}";
             UsbStatus.Text = online ? "Timy3 USB · 已连接" : "Timy3 USB · 等待连接"; RawLine.Text = hub.LastDeviceLine;
             var h = Current;
+            UpdateLiveClock();
             HeatLabel.Text = h == null ? "勾选多人，准备共同起跑" : $"{h.Name} · {h.RunIds.Count} 人 · {HeatNameOf(h.State)}";
             RunStatus.Text = h == null ? "先连接手机；核对 Timy3 精度及舍入后创建组次" :
                 $"起跑：{(h.Start == null ? "等待 START" : TimeOfDay(h.Start.DeviceTimeUs) + " [设备号" + h.Start.DeviceNumber + "]")} · 待匹配 {h.Finishes.Count(f => !f.Ignored && f.RunId == null)} · {h.Profile.UnitUs / 1_000_000m} 秒 / {h.Profile.Rounding.ToString().ToUpperInvariant()}" +
