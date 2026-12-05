@@ -5,6 +5,8 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using System.Windows.Markup;
+using System.Xml.Linq;
 using ObstacleTimer.Core;
 using ObstacleTimer.Desktop;
 
@@ -18,7 +20,12 @@ internal static class Program
     private static int Main(){
         var data=Path.Combine(Path.GetTempPath(),"ObstacleTimer-native-"+Guid.NewGuid().ToString("N"));
         var output=Environment.GetEnvironmentVariable("E2E_OUTPUT")??Path.Combine(data,"screenshots");Directory.CreateDirectory(output);
-        var app=new App();app.InitializeComponent();
+        // App's constructor queues its production OnStartup even without Run().
+        // Use a plain WPF Application and only the production resource styles.
+        var app=new Application();XNamespace presentation="http://schemas.microsoft.com/winfx/2006/xaml/presentation";
+        var source=XDocument.Load(Path.Combine(AppContext.BaseDirectory,"App.styles.source.xaml"));
+        var styles=new XElement(presentation+"ResourceDictionary",new XAttribute("xmlns",presentation),new XAttribute(XNamespace.Xmlns+"x","http://schemas.microsoft.com/winfx/2006/xaml"),source.Root!.Element(presentation+"Application.Resources")!.Elements());
+        app.Resources=(ResourceDictionary)XamlReader.Parse(styles.ToString());
         // No server, bridge, camera, or real competition database is opened.
         var hub=new TimingHub(data,38000,true);
         var e=hub.Engine;e.OnlinePhone="synthetic-phone";e.TimyOnline=true;
@@ -31,11 +38,16 @@ internal static class Program
         var refresh=typeof(MainWindow).GetMethod("Refresh",BindingFlags.NonPublic|BindingFlags.Instance)!;
         void Refresh(){refresh.Invoke(window,null);Pump();}
         try{
+            Check(app.GetType()==typeof(Application)&&ReferenceEquals(app.MainWindow,window),"native regression startup never creates a production server, USB bridge or real-data window");
             Check(LiveRaceClock.Format(62_345_678)=="01:02.34"&&LiveRaceClock.Format(3_723_450_000)=="01:02:03.45","live clock formats hundredths and hours without wrapping");
             Check(new LiveRaceClock().Read(h,"different-session",clockNow).Text=="—","restart does not invent live elapsed from a previous clock session");
             Check(Find<TextBlock>("LiveClockText").Text=="00:00.00","accepted start initializes shared group live display");
-            clockNow+=12_345_000;PumpClock();
-            Check(Find<TextBlock>("LiveClockText").Text=="00:12.34","dispatcher timer advances elapsed display without a new USB message or full refresh");
+            clockNow+=12_345_000;
+            // A busy Windows dispatcher can deliver the first render tick after
+            // 80ms. Wait for the observable update rather than assuming a deadline.
+            var clockDeadline=System.Diagnostics.Stopwatch.StartNew();
+            do { PumpClock(); } while(Find<TextBlock>("LiveClockText").Text!="00:12.34"&&clockDeadline.Elapsed<TimeSpan.FromSeconds(3));
+            Check(Find<TextBlock>("LiveClockText").Text=="00:12.34",$"dispatcher timer advances elapsed display without a new USB message or full refresh (actual={Find<TextBlock>("LiveClockText").Text}, status={Find<TextBlock>("LiveClockStatus").Text}, timer={((DispatcherTimer)typeof(MainWindow).GetField("liveClockTimer",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(window)!).IsEnabled})");
             hub.Inject("0002 C0 12:00:02.00 00");Refresh();
             Check(Find<TextBlock>("LiveClockText").Text=="00:12.34","duplicate start and first finish never reset or stop the group live clock");
             var members=Find<DataGrid>("MemberGrid");var finishes=Find<DataGrid>("FinishGrid");var heats=Find<ComboBox>("HeatList");
