@@ -8,8 +8,11 @@ public sealed class LiveRaceClock
 {
     private readonly Dictionary<string, long> latest = [];
     private readonly HashSet<string> stopped = [];
+    private readonly Dictionary<string, long> deviceTimes = [];
+    private readonly HashSet<string> clockFaults = [];
+    public const long StaleAfterUs = 3_000_000;
 
-    public (string Text, string Status) Read(Heat? heat, string sessionId, long nowUs)
+    public (string Text, string Status) Read(Heat? heat, string sessionId, long nowUs, DeviceClockReading? deviceClock = null)
     {
         if (heat == null) return ("00:00.00", "等待创建组次");
         if (heat.Start == null) return ("00:00.00", heat.State == HeatState.Closed ? "本组已结束" : "等待 Timy3 起跑");
@@ -20,12 +23,28 @@ public sealed class LiveRaceClock
         if (stopped.Contains(key))
             return (latest.TryGetValue(key, out long saved) ? Format(saved) : "—", "本组已结束");
 
-        long elapsed = Math.Max(0, nowUs - heat.Start.HostUs);
-        // Repeated snapshots and UI stalls must not reset or accumulate elapsed time.
-        elapsed = Math.Max(elapsed, latest.GetValueOrDefault(key));
+        string frozen = latest.TryGetValue(key, out long savedTime) ? Format(savedTime) : "00:00.00";
+        if (heat.Interrupted) return (frozen, "设备连接曾中断 · 待核验");
+        if (clockFaults.Contains(key)) return (frozen, "设备时钟回拨或跨午夜 · 待核验");
+        if (deviceClock == null || deviceClock.DeviceId != heat.Start.DeviceId ||
+            deviceClock.ConnectionId != heat.Start.ConnectionId || deviceClock.Source != heat.Start.Source || deviceClock.HostUs < heat.Start.HostUs)
+            return (frozen, "等待同一 Timy3 的设备走时");
+        if (nowUs < deviceClock.HostUs || nowUs - deviceClock.HostUs > StaleAfterUs)
+            return (frozen, "设备走时暂未更新 · 已保持");
+        if (deviceClock.DeviceTimeUs < heat.Start.DeviceTimeUs ||
+            deviceTimes.TryGetValue(key, out long previous) && deviceClock.DeviceTimeUs < previous)
+        {
+            clockFaults.Add(key);
+            return (frozen, "设备时钟回拨或跨午夜 · 待核验");
+        }
+        deviceTimes[key] = deviceClock.DeviceTimeUs;
+        long elapsed = deviceClock.DeviceTimeUs - heat.Start.DeviceTimeUs;
         latest[key] = elapsed;
-        return (Format(elapsed), "Timy3 起跑 · 电脑走时");
+        return (Format(elapsed), "Timy3 设备走时 · 按 USB 数据更新");
     }
+
+    public static string FormatDeviceTime(long us) => string.Create(CultureInfo.InvariantCulture,
+        $"{us / 3_600_000_000:00}:{us / 60_000_000 % 60:00}:{us / 1_000_000 % 60:00}.{us / 10_000 % 100:00}");
 
     public static string Format(long elapsedUs)
     {

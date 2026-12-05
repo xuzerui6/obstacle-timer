@@ -158,4 +158,5 @@ CloseReviewTests.Run(Check,Reject);
 StabilityTests.Run(Check,Reject);
 MigrationV4Tests.Run(Check);
 await PairingTests.Run(Check);
+await DeviceClockTests.Run(Check);
 Console.WriteLine($"\n{passed} checks passed. Test data: {directory}");

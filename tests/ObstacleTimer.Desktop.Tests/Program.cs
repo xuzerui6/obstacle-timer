@@ -32,7 +32,8 @@ internal static class Program
         var a=hub.AddAthlete("1","回归选手甲","测试");var b=hub.AddAthlete("2","回归选手乙","测试");
         var h=hub.PrepareHeat([a.Id,b.Id],"现场回归",new(10000,RoundingMode.Cut,true));hub.ArmHeat(h.Id);
         hub.Inject("0001 C0 12:00:00.00 00");hub.Inject("0001 C1 12:00:01.00 00");
-        long clockNow=h.Start!.HostUs;
+        hub.Inject("TIMY: 432000000\r");
+        long clockNow=hub.GetDeviceClock()!.HostUs;
         var window=new MainWindow(hub,()=>clockNow){Left=-10000,Top=-10000,ShowInTaskbar=false};window.Show();Pump();
         T Find<T>(string name)where T:FrameworkElement=>(T)window.FindName(name);
         var refresh=typeof(MainWindow).GetMethod("Refresh",BindingFlags.NonPublic|BindingFlags.Instance)!;
@@ -42,12 +43,15 @@ internal static class Program
             Check(LiveRaceClock.Format(62_345_678)=="01:02.34"&&LiveRaceClock.Format(3_723_450_000)=="01:02:03.45","live clock formats hundredths and hours without wrapping");
             Check(new LiveRaceClock().Read(h,"different-session",clockNow).Text=="—","restart does not invent live elapsed from a previous clock session");
             Check(Find<TextBlock>("LiveClockText").Text=="00:00.00","accepted start initializes shared group live display");
-            clockNow+=12_345_000;
+            clockNow+=1_000_000;PumpClock();
+            Check(Find<TextBlock>("LiveClockText").Text=="00:00.00","PC time advancing without a USB sample never advances the device clock display");
+            hub.Inject("TIMY: 432123450\r");clockNow=hub.GetDeviceClock()!.HostUs;
             // A busy Windows dispatcher can deliver the first render tick after
             // 80ms. Wait for the observable update rather than assuming a deadline.
             var clockDeadline=System.Diagnostics.Stopwatch.StartNew();
             do { PumpClock(); } while(Find<TextBlock>("LiveClockText").Text!="00:12.34"&&clockDeadline.Elapsed<TimeSpan.FromSeconds(3));
-            Check(Find<TextBlock>("LiveClockText").Text=="00:12.34",$"dispatcher timer advances elapsed display without a new USB message or full refresh (actual={Find<TextBlock>("LiveClockText").Text}, status={Find<TextBlock>("LiveClockStatus").Text}, timer={((DispatcherTimer)typeof(MainWindow).GetField("liveClockTimer",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(window)!).IsEnabled})");
+            Check(Find<TextBlock>("LiveClockText").Text=="00:12.34",$"USB device sample updates elapsed without a full list refresh (actual={Find<TextBlock>("LiveClockText").Text}, status={Find<TextBlock>("LiveClockStatus").Text})");
+            Check(Find<TextBlock>("DeviceClockText").Text=="12:00:12.34"&&Find<TextBlock>("DeviceClockStatus").Text.Contains("Timy3"),"Windows shows the USB device time separately from group elapsed");
             hub.Inject("0002 C0 12:00:02.00 00");Refresh();
             Check(Find<TextBlock>("LiveClockText").Text=="00:12.34","duplicate start and first finish never reset or stop the group live clock");
             var members=Find<DataGrid>("MemberGrid");var finishes=Find<DataGrid>("FinishGrid");var heats=Find<ComboBox>("HeatList");
@@ -72,10 +76,12 @@ internal static class Program
             Check(Find<TextBlock>("LiveClockText").Text==frozen&&Find<TextBlock>("LiveClockStatus").Text=="本组已结束","closed group freezes its displayed elapsed");
             var next=hub.PrepareHeat([a.Id],"下一组",new(10000,RoundingMode.Cut,true));Refresh();heats.SelectedItem=heats.Items.OfType<Heat>().Single(x=>x.Id==next.Id);Pump();
             Check(Find<TextBlock>("LiveClockText").Text=="00:00.00"&&Find<TextBlock>("LiveClockStatus").Text.Contains("等待 Timy3"),"new group waits at zero until its own accepted START");
-            hub.ArmHeat(next.Id);hub.Inject("0003 C0 12:01:00.00 00");clockNow=next.Start!.HostUs+2_500_000;Refresh();PumpClock();
+            hub.ArmHeat(next.Id);hub.Inject("0003 C0 12:01:00.00 00");hub.Inject("TIMY: 432625000\r");clockNow=hub.GetDeviceClock()!.HostUs;Refresh();PumpClock();
             Check(Find<TextBlock>("LiveClockText").Text=="00:02.50","next group uses a new start without inheriting previous elapsed");
             heats.SelectedItem=heats.Items.OfType<Heat>().Single(x=>x.Id==h.Id);Pump();
             Check(Find<TextBlock>("LiveClockText").Text==frozen,"switching back to a closed group preserves its frozen display");
+            h.Start=h.Start! with{ConnectionId="prior-usb-connection"};Refresh();
+            Check(Find<TextBlock>("DeviceClockText").Text=="12:01:02.50","historical group selection cannot hide the currently connected device clock");
             Console.WriteLine($"{checks} native Windows UI checks passed; simulation only.");return 0;
         }catch(Exception ex){Console.Error.WriteLine(ex);return 1;}
         finally{window.Close();hub.DisposeAsync().AsTask().GetAwaiter().GetResult();app.Shutdown();}

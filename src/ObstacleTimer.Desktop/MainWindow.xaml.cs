@@ -38,9 +38,17 @@ public partial class MainWindow : Window
     }
     private void UpdateLiveClock()
     {
-        var value = liveClock.Read(Current, hub.Engine.SessionId, displayNow());
+        long now = displayNow();
+        var deviceClock = hub.GetDeviceClock(Current?.Start);
+        var value = liveClock.Read(Current, hub.Engine.SessionId, now, deviceClock);
         if (LiveClockText.Text != value.Text) LiveClockText.Text = value.Text;
         if (LiveClockStatus.Text != value.Status) LiveClockStatus.Text = value.Status;
+        var currentDevice = hub.GetDeviceClock();
+        string deviceText = currentDevice == null ? "—" : LiveRaceClock.FormatDeviceTime(currentDevice.DeviceTimeUs);
+        string deviceStatus = currentDevice == null ? "等待 USB 设备时钟" :
+            now < currentDevice.HostUs || now - currentDevice.HostUs > LiveRaceClock.StaleAfterUs ? "设备时钟未更新 · 已保持" : "Timy3 设备时钟（USB）";
+        if (DeviceClockText.Text != deviceText) DeviceClockText.Text = deviceText;
+        if (DeviceClockStatus.Text != deviceStatus) DeviceClockStatus.Text = deviceStatus;
     }
     private void OnChanged() { if (!Dispatcher.HasShutdownStarted) Dispatcher.BeginInvoke(Refresh); }
     private void Refresh()

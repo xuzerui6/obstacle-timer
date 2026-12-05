@@ -1,10 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Text;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
+using ObstacleTimer.DeviceProtocol;
 
 namespace ObstacleTimer.TimyBridge
 {
@@ -58,6 +60,7 @@ namespace ObstacleTimer.TimyBridge
                         parentWatch.Start();
                     }
                     var usb = new Alge.TimyUsb(window);
+                    var clockDecoders = new Dictionary<int, TimyUsbClockDecoder>();
                     usb.Error += delegate(object s, Alge.ErrorEventArgs e) { Emit("error", new { message = e.ErrorMessage }); };
                     usb.DeviceConnected += delegate(object s, Alge.DeviceChangedEventArgs e)
                     { Emit("connected", new { deviceId = e.Device.Id.ToString(), connectionId = Connection, count = usb.ConnectedDevicesCount }); };
@@ -68,7 +71,21 @@ namespace ObstacleTimer.TimyBridge
                         long received = NowUs();
                         Emit("line", new { deviceId = e.Device.Id.ToString(), connectionId = Connection, raw = e.Data, hostUs = received });
                     };
-                    usb.HeartbeatReceived += delegate { Emit("heartbeat", new { hostUs = NowUs(), count = usb.ConnectedDevicesCount }); };
+                    usb.HeartbeatReceived += delegate(object s, Alge.HeartbeatReceivedEventArgs e)
+                    { Emit("heartbeat", new { hostUs = NowUs(), count = usb.ConnectedDevicesCount,
+                        deviceId = e.Device.Id.ToString(), connectionId = Connection, deviceTime = e.Time }); };
+                    usb.RawReceived += delegate(object s, Alge.DataReceivedEventArgs e)
+                    {
+                        long received = NowUs();
+                        TimyUsbClockDecoder decoder;
+                        if (!clockDecoders.TryGetValue(e.Device.Id, out decoder))
+                            clockDecoders[e.Device.Id] = decoder = new TimyUsbClockDecoder();
+                        foreach (string raw in decoder.Append(e.Data))
+                            Emit("deviceClock", new { raw, deviceId = e.Device.Id.ToString(), connectionId = Connection, hostUs = received });
+                    };
+                    if (args.Length > 0 && args[0] == "--probe")
+                        usb.RawReceived += delegate(object s, Alge.DataReceivedEventArgs e)
+                        { Emit("usbRaw", new { raw = e.Data, deviceId = e.Device.Id.ToString(), connectionId = Connection, hostUs = NowUs() }); };
                     window.FormClosing += delegate { usb.Stop(); };
                     usb.Start();
                     Emit("bridgeReady", new { connectionId = Connection, hostUs = NowUs(), count = usb.ConnectedDevicesCount, attached = usb.AttachedDevicesCount });

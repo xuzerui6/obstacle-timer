@@ -5,6 +5,7 @@
     <Nullable>disable</Nullable><ImplicitUsings>disable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../ObstacleTimer.Core/TimyUsbClockDecoder.cs" Link="TimyUsbClockDecoder.cs"/>
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
     <Reference Include="System.Windows.Forms"/><Reference Include="System.Web.Extensions"/>
     <Reference Include="AlgeTimyUsb"><HintPath>../../vendor/timy/AlgeTimyUsb.Dummy.dll</HintPath><Private>false</Private></Reference>

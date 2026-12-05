@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.FileProviders;
 using ObstacleTimer.Core;
+using ObstacleTimer.DeviceProtocol;
 
 namespace ObstacleTimer.Desktop;
 
@@ -28,6 +29,7 @@ public sealed partial class TimingHub : IAsyncDisposable
     private Task? bridgeTask;
     private CancellationTokenSource lifetime = new();
     private bool stopping;
+    private readonly Dictionary<string, DeviceClockReading> deviceClocks = [];
     public RaceEngine Engine { get; }
     public string PairSecret { get; } = Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
     public int Port { get; }
@@ -37,6 +39,12 @@ public sealed partial class TimingHub : IAsyncDisposable
     public string LastError { get; private set; } = "";
     public string LastDeviceLine { get; private set; } = "等待 Timy3 计时事件";
     public event Action? Changed;
+    public DeviceClockReading? GetDeviceClock(TimingImpulse? start = null)
+    {
+        lock (gate) return deviceClocks.Values.Where(c => start == null ||
+            c.DeviceId == start.DeviceId && c.ConnectionId == start.ConnectionId && c.Source == start.Source)
+            .OrderByDescending(c => c.HostUs).FirstOrDefault();
+    }
     public TimingHub(string directory, int port = 8765, bool simulation = false)
     {
         Port = port; Simulation = simulation; Engine = new RaceEngine(Wire.Id());
@@ -61,6 +69,7 @@ public sealed partial class TimingHub : IAsyncDisposable
             visionDiagnostics=visionDiagnostics.Values.Where(d=>deviceId==null||Engine.GetHeat(d.HeatId).DeviceId==deviceId).ToArray(),
             activeRun = Engine.Runs.LastOrDefault(r => deviceId == null || r.DeviceId == deviceId),
             protocol = Wire.Protocol, appVersion=Wire.AppVersion, visionModel = RaceEngine.VisionModelVersion, rigFingerprint = Engine.RigFingerprint,
+            deviceClock = GetDeviceClock(),
             validationProfiles = Engine.ValidationProfiles.Select(p=>new{p.Id,p.CaptureFingerprint,p.ClockSource,p.Passes,count=p.Measurements.Count,p.BiasUs,p.P95AbsoluteUs,p.MaxAbsoluteUs}).ToArray(),
             recordingStopRequests=Engine.Heats.Where(h=>h.StopRecordingRequested&&!h.RecordingSaveConfirmed&&(deviceId==null||h.DeviceId==deviceId)).Select(h=>new{heatId=h.Id,recordingId=h.RecordingId}).ToArray(),
             currentHeat = HeatView(Engine.ActiveHeat is { } activeHeat && (deviceId == null || activeHeat.DeviceId == deviceId) ? activeHeat : Engine.Heats.LastOrDefault(h => deviceId == null || h.DeviceId == deviceId)),
@@ -116,10 +125,25 @@ public sealed partial class TimingHub : IAsyncDisposable
     }
     private void HandleLine(string raw, string device, string connection, long hostUs, string source = "timy")
     {
+        if (TimyUsbClockDecoder.TryParse(raw, out _)) { HandleDeviceClock(raw, device, connection, hostUs, source); return; }
         LastDeviceLine = raw;
         var impulse = TimyParser.Parse(raw, device, connection, hostUs, source);
         if (impulse == null) { lock (gate) store.Log("raw", new { raw, device, connection, hostUs }); Changed?.Invoke(); return; }
         Mutate("impulse", () => { store.Log("deviceImpulse", impulse); return Engine.OnImpulse(impulse); });
+    }
+    private void HandleDeviceClock(string raw, string device, string connection, long hostUs, string source = "timy")
+    {
+        if (hostUs <= 0 || !TimyUsbClockDecoder.TryParse(raw, out long deviceTimeUs)) return;
+        lock (gate)
+        {
+            string key = device + ":" + connection;
+            if (deviceClocks.TryGetValue(key, out var old) && hostUs <= old.HostUs) return;
+            var reading = new DeviceClockReading(device, connection, deviceTimeUs, hostUs, raw, source);
+            deviceClocks[key] = reading;
+            store.Log("deviceClock", reading);
+        }
+        // The display timer reads this immutable snapshot. No result mutation,
+        // full list refresh, phone broadcast, or interpolation for clock ticks.
     }
     public async Task StartAsync()
     {
@@ -411,11 +435,14 @@ public sealed partial class TimingHub : IAsyncDisposable
                         var type = root.GetProperty("type").GetString(); var data = root.GetProperty("data");
                         if (type == "line") HandleLine(data.GetProperty("raw").GetString()!, data.GetProperty("deviceId").GetString()!,
                             data.GetProperty("connectionId").GetString()!, data.GetProperty("hostUs").GetInt64());
+                        else if (type == "deviceClock") HandleDeviceClock(data.GetProperty("raw").GetString()!, data.GetProperty("deviceId").GetString()!,
+                            data.GetProperty("connectionId").GetString()!, data.GetProperty("hostUs").GetInt64());
                         else if (type is "connected" or "disconnected" or "status" or "bridgeReady" or "heartbeat")
                         {
                             bool online = data.GetProperty("count").GetInt32() > 0;
                             lock (gate)
                             {
+                                if (!online) deviceClocks.Clear();
                                 if (online) Engine.TimyOnline = true;
                                 else if (Engine.TimyOnline)
                                 {
@@ -434,7 +461,7 @@ public sealed partial class TimingHub : IAsyncDisposable
             catch (Exception ex) { LastError = "USB 接收：" + ex.Message; }
             finally
             {
-                lock (gate) Engine.DeviceUnavailable();
+                lock (gate) { deviceClocks.Clear(); Engine.DeviceUnavailable(); }
                 Notify();
                 try { if (bridge is { HasExited: false }) bridge.Kill(true); } catch (InvalidOperationException) { }
                 bridge?.Dispose(); bridge = null;
