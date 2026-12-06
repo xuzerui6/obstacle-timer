@@ -6,6 +6,7 @@
 .camera-policy{margin:0;color:#a9bbc9;font-size:14px;line-height:1.6}
 .precision{white-space:normal;text-align:center;overflow-wrap:anywhere}
 .detection-region{position:absolute;border:1px dashed #c0f06988;pointer-events:none}
+.timy-panel,.manual-timing{border:1px solid #314552;background:#14202b;border-radius:9px;padding:15px;margin:16px 0;font-variant-numeric:tabular-nums}.timy-panel>span,.manual-timing p{display:block;color:#a9bbc9;font-size:13px;margin:0}.timy-panel>strong{display:block;font:27px/1.5 ui-monospace,Consolas,monospace;color:#c0f069}.timy-panel small,.manual-timing small{display:block;font-size:12px;color:#a9bbc9;line-height:1.6;overflow-wrap:anywhere}.timy-panel>div,.manual-timing>div{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin:10px 0}.timy-panel>div span,.manual-timing>div span{font-size:13px;color:#a9bbc9;min-width:0}.timy-panel b,.manual-timing b{font:14px ui-monospace,Consolas,monospace;white-space:nowrap}.manual-timing strong{font-size:27px;color:#c0f069;white-space:nowrap}
 
 .vision-settings{padding:14px;background:#17232c;border-radius:10px;margin:12px 0}.vision-settings label{display:block;margin-top:12px}.vision-settings input[type=checkbox]{width:auto}.group-list div{gap:16px}.group-list div span{overflow-wrap:anywhere;min-width:0}.group-list strong{white-space:nowrap}
 

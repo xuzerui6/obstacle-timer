@@ -1,0 +1,27 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {deviceTime,elapsedTime,reviewTime} from '../src/manual-time.mjs';
+const make=()=>({recorderStartedClientUs:999999999,view:{heat:{sessionId:'s',start:{deviceId:'usb',connectionId:'c',source:'timy',deviceTimeUs:43200e6}}},timeReferences:[
+ {sessionId:'s',pageClockId:'p',mapId:'m',source:'rvfc-presentationTime',mediaUs:10e6,clientUs:20e6,callbackClientUs:20e6+10000,samples:Array(5).fill({}),
+  map:{sessionId:'s',offsetUs:1e6,sampledClientUs:20e6},device:{id:'anchor',sessionId:'s',deviceId:'usb',connectionId:'c',source:'timy',deviceTimeUs:43210e6,hostUs:21e6}}
+]});
+test('manual review derives frame device time and elapsed from captured frame reference, not recorder button time',()=>{
+ const c=make(),result=reviewTime(c,2.1e6,.1e6);assert.equal(result.elapsedUs,12e6);assert.equal(result.finishDeviceTimeUs,43212e6);assert.equal(result.evidence.originalOriginPtsUs,.1e6);
+ c.recorderStartedClientUs=-999;assert.equal(reviewTime(c,2.1e6,.1e6).elapsedUs,12e6);assert.match(result.quality,/估算/);
+});
+test('restoring persisted metadata keeps the same offline manual estimate without a live PC connection',()=>{
+ const c=make();assert.deepEqual(reviewTime(JSON.parse(JSON.stringify(c)),2e6,0),reviewTime(c,2e6,0));
+});
+test('missing mapping, device replug, wrong session and late extrapolation cannot invent totals',()=>{
+ assert.equal(reviewTime({},2e6,0).elapsedUs,undefined);
+ const old=make();delete old.timeReferences;assert.equal(reviewTime(old,2e6,0).elapsedUs,undefined);
+ for(const [key,value] of [['connectionId','other'],['deviceId','other'],['sessionId','other'],['id','']]){const c=make();c.timeReferences[0].device[key]=value;assert.equal(reviewTime(c,2e6,0).elapsedUs,undefined);}
+ assert.equal(reviewTime(make(),100e6,0).elapsedUs,undefined);
+ const delayed=make();delayed.timeReferences[0].device.hostUs-=4e6;assert.equal(reviewTime(delayed,2e6,0).elapsedUs,undefined);
+});
+test('file PTS offset, reverse frames and midnight stay explicit; cut/up/round use group display rules',()=>{
+ assert.equal(reviewTime(make(),0,1).elapsedUs,undefined);
+ const c=make();c.view.heat.start.deviceTimeUs=86399e6;assert.equal(reviewTime(c,2e6,0).elapsedUs,undefined);
+ assert.equal(elapsedTime(12345678,{unitUs:10000,rounding:'cut'}),'12.34');assert.equal(elapsedTime(12345678,{unitUs:10000,rounding:'up'}),'12.35');assert.equal(elapsedTime(12345678,{unitUs:10000,rounding:'round'}),'12.35');
+ assert.equal(deviceTime(43210190000),'12:00:10.19');assert.equal(deviceTime(undefined),'—');
+});

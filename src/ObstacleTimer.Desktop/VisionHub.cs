@@ -18,8 +18,9 @@ public sealed partial class TimingHub
         string text=Environment.MachineName+"|"+Environment.OSVersion+"|"+usb+"|"+(File.Exists(dll)?Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(dll))):"no-sdk")+"|vision-v4-pixels-session-v3";
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
     }
-    private string SyncProof(string device,string id,long t1,long t2,long t3)=>Convert.ToHexString(HMACSHA256.HashData(Encoding.UTF8.GetBytes(PairSecret),
-        Encoding.UTF8.GetBytes($"{Engine.SessionId}|{device}|{id}|{t1}|{t2}|{t3}"))).ToLowerInvariant();
+    private string SyncProof(string device,string id,long t1,long t2,long t3)=>SyncProofFor(Engine.SessionId,device,id,t1,t2,t3);
+    private string SyncProofFor(string session,string device,string id,long t1,long t2,long t3)=>Convert.ToHexString(HMACSHA256.HashData(syncProofKey,
+        Encoding.UTF8.GetBytes($"{session}|{device}|{id}|{t1}|{t2}|{t3}"))).ToLowerInvariant();
     private bool VerifyNetwork(VisionSubmission s)=>s.Clock!=null && s.Clock.SessionId==Engine.SessionId && s.Clock.Samples.Length>=5 && s.Clock.Samples.All(t=>t!=null&&
         t.T4>=t.T1 && t.T3>=t.T2 && t.Proof==SyncProof(s.DeviceId,t.Id,t.T1,t.T2,t.T3));
     public void AssignVision(string heat,string vision,string run,int version,string note)=>Mutate("visionAssigned",()=>{Engine.AssignVision(heat,vision,run,version,note);return true;});

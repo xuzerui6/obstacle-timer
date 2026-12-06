@@ -64,8 +64,11 @@ public sealed class FinishEvent
 public record RecordingReady(string HeatId, string RecordingId, string DeviceId, string VideoMime, double Fps, int Width, int Height, int SavedChunks, string Model = "", string CaptureFingerprint = "", VisionSettings? Vision = null);
 public record RecordingStatus(string HeatId, string RecordingId, bool Recording, bool Complete, string Note, int SavedChunks);
 public record ReviewSubmission(string RequestId, string HeatId, string RunId, string RecordingId, string DeviceId,
-    int ExpectedReviewRevision, long FramePtsUs, double FinishLine, string EvidenceId, string Note, string VisionEventId = "");
-public record VideoReview(int Revision, ReviewSubmission Submission, DateTimeOffset CreatedAt);
+    int ExpectedReviewRevision, long FramePtsUs, double FinishLine, string EvidenceId, string Note, string VisionEventId = "", ManualTimingEvidence? TimingEvidence = null);
+public record ManualTimingEvidence(string DeviceClockId, FrameClockEvidence ReferenceFrame,
+    long LiveOriginMediaUs, long OriginalOriginPtsUs, string Mapping = "preview-origin-estimate-v1");
+public record ManualTimingResult(long? FinishDeviceTimeUs, long? ElapsedUs, string Quality, string[] Reasons);
+public record VideoReview(int Revision, ReviewSubmission Submission, DateTimeOffset CreatedAt, ManualTimingResult? Timing = null);
 public record BindingChange(string Id, string HeatId, string Action, string Note, DateTimeOffset CreatedAt,
     Dictionary<string, string?> Bindings, Dictionary<string, bool>? Ignored = null, Dictionary<string, string>? EventReviews = null,
     Dictionary<string,string?>? VisionBindings=null,Dictionary<string,string>? OfficialSources=null);
@@ -370,7 +373,7 @@ public sealed partial class RaceEngine
         return 1 + scope.Count(r => r.TimingMethod is "timy-device" or "camera-primary" && r.State == RunState.Confirmed && r.Start?.Source != "simulation" &&
             r.ElapsedUs.HasValue && r.Profile != null && r.Profile.Round(r.ElapsedUs.Value) < score);
     }
-    public VideoReview SubmitReview(ReviewSubmission s)
+    public VideoReview SubmitReview(ReviewSubmission s, ManualTimingResult? timing = null)
     {
         var h = GetHeat(s.HeatId); var r = Get(s.RunId);
         if (h.DeviceId != s.DeviceId || r.HeatId != h.Id || s.RecordingId != h.RecordingId || h.RecordingId.Length == 0)
@@ -378,7 +381,7 @@ public sealed partial class RaceEngine
         var previous = Runs.SelectMany(run => run.Reviews).SingleOrDefault(v => v.Submission.RequestId == s.RequestId);
         if (previous != null)
         {
-            if (previous.Submission != s) throw new DomainException("同一请求标识的内容不能改变");
+            if (System.Text.Json.JsonSerializer.Serialize(previous.Submission,Wire.Json) != System.Text.Json.JsonSerializer.Serialize(s,Wire.Json)) throw new DomainException("同一请求标识的内容不能改变");
             return previous;
         }
         if (s.ExpectedReviewRevision != r.Reviews.Count) throw new DomainException("判读版本已改变，请刷新后再提交");
@@ -390,7 +393,7 @@ public sealed partial class RaceEngine
             if(v.RunId!=r.Id)throw new DomainException("视觉事件与选手不符");
             v.ManualFramePtsUs=s.FramePtsUs;v.ManualReviewNote=s.Note;v.Revision++;EvaluateVision(v);
         }
-        var review = new VideoReview(r.Reviews.Count + 1, s, DateTimeOffset.UtcNow); r.Reviews.Add(review); return review;
+        var review = new VideoReview(r.Reviews.Count + 1, s, DateTimeOffset.UtcNow, timing); r.Reviews.Add(review); return review;
     }
     private void RecoverHeats()
     {

@@ -155,7 +155,8 @@ public partial class MainWindow : Window
                 StateName(r.State), r.ElapsedUs.HasValue ? r.Profile?.Format(r.ElapsedUs.Value) ?? (r.ElapsedUs.Value / 1_000_000m).ToString("F2") : "—",
                 r.Revision, r.Quality, r.Reviews.Count.ToString(), score ?? long.MaxValue,
                 VideoTime(r), r.BackupElapsedUs.HasValue?(r.BackupElapsedUs.Value/1_000_000m).ToString("F4"):"—", DeltaTime(r),
-                r.OfficialSource switch { "camera"=>"视频主成绩", "photocell-backup"=>"裁判确认备份", _=>r.TimingMethod=="timy-device"?"历史设备成绩":"待核验" });
+                r.OfficialSource switch { "camera"=>"视频主成绩", "photocell-backup"=>"裁判确认备份", _=>r.TimingMethod=="timy-device"?"历史设备成绩":"待核验" },
+                r.Reviews.LastOrDefault()?.Timing?.ElapsedUs is { } manual ? r.Profile?.Format(manual) ?? (manual/1_000_000m).ToString("F2") : "—");
         }).ToArray();
     }
     private VisionEvent? VisionOf(RaceRun r)=>heats.SelectMany(h=>h.VisionEvents).FirstOrDefault(v=>v.Id==r.VisionEventId);
@@ -238,7 +239,7 @@ public partial class MainWindow : Window
     }
     private sealed class AthletePick(Athlete athlete) { public Athlete Athlete { get; } = athlete; public bool Selected { get; set; } }
     private sealed record PrecisionChoice(string Name, long Unit);
-    private sealed record ResultRow(string Id, string Heat, string Rank, string Bib, string Name, string Status, string Time, int Revision, string Quality, string Reviews, long SortUs, string Video, string Backup, string Delta, string Source) { public string Label => Bib+" · "+Name; }
+    private sealed record ResultRow(string Id, string Heat, string Rank, string Bib, string Name, string Status, string Time, int Revision, string Quality, string Reviews, long SortUs, string Video, string Backup, string Delta, string Source, string Manual) { public string Label => Bib+" · "+Name; }
     private sealed record VisionRow(string Id,string Track,string Bib,string Time,string Status,int Revision);
     private sealed record FinishRow(string Id, int Number, string DeviceTime, string Status);
 }

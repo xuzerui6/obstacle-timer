@@ -1,10 +1,10 @@
 import {PROTOCOL,APP_VERSION} from './protocol';
 import {HttpFailure,UploadYield,retryable,failed,acknowledged} from './retry-policy.mjs';
 import {estimateClock} from './clock.mjs';
-import {id,nowUs,type ClockMap,type Snapshot,type Outbox} from './types';
+import {id,nowUs,type ClockMap,type Snapshot,type Outbox,type DeviceClockPacket} from './types';
 import {getClip,listClips,listOutbox,saveClip,saveOutbox,videoBlob,listVision,saveVision,patchClip} from './storage';
 type Sample={id:string;proof:string;t1:number;t2:number;t3:number;t4:number};
-type View={connected:boolean;status:string;snapshot:Snapshot|null;clock:ClockMap|null;updateAvailable?:boolean};
+type View={connected:boolean;status:string;snapshot:Snapshot|null;clock:ClockMap|null;deviceClock?:DeviceClockPacket;updateAvailable?:boolean};
 class PhoneLink {
  uploadError='';recording=false;analysisBusy=false;private largeBusy=false;private verificationBusy=false;private needsPair=false;
  readonly deviceId=localStorage.getItem('obstacle-device')??id();
@@ -53,8 +53,14 @@ class PhoneLink {
     const {type,data}=JSON.parse(message.data);
     if(type==='state'){
      if(data.protocol!==PROTOCOL){ws.close();this.notify('电脑与网页协议不同，请结束录像后更新至 v4');return;}
-     if(this.view.snapshot?.sessionId!==data.sessionId){this.samples=[];this.requests.clear();for(let i=0;i<30;i++)setTimeout(()=>this.sync(),i*50);}
-     this.publish({snapshot:data,updateAvailable:data.appVersion&&data.appVersion!==APP_VERSION});
+     if(this.view.snapshot?.sessionId!==data.sessionId){this.samples=[];this.requests.clear();this.publish({clock:null,deviceClock:undefined});for(let i=0;i<30;i++)setTimeout(()=>this.sync(),i*50);}
+     const current=this.view.deviceClock;
+     const incoming=data.deviceClock;
+     this.publish({snapshot:data,updateAvailable:data.appVersion&&data.appVersion!==APP_VERSION,
+      deviceClock:incoming&&incoming.sessionId===data.sessionId?current?.reading.id===incoming.id?current:{sessionId:data.sessionId,reading:incoming,receivedClientUs:t4}:undefined});
+    }else if(type==='deviceClock'){
+     if(data.sessionId===this.view.snapshot?.sessionId&&data.reading?.sessionId===data.sessionId&&Number.isSafeInteger(data.reading.deviceTimeUs))
+      this.publish({deviceClock:{...data,receivedClientUs:t4}});
     }else if(type==='sync'){
      const t1=this.requests.get(data.id);this.requests.delete(data.id);
      if(t1===data.t1&&data.sessionId===this.view.snapshot?.sessionId){
@@ -112,7 +118,8 @@ class PhoneLink {
    }
    for(const item of (await listOutbox()).filter(v=>!v.reviewUploaded&&v.payload.heatId&&retryable(v))){
     try{
-     const ack=await this.api('/api/reviews',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(item.payload)});item.acceptedRevision=ack.review.revision;await saveOutbox(item);
+     const ack=await this.api('/api/reviews',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(item.payload)});item.acceptedRevision=ack.review.revision;item.acceptedTiming=ack.review.timing;await saveOutbox(item);
+     if(item.payload.timingEvidence&&ack.review.timing?.elapsedUs==null)this.notify(`电脑已保存判读，时间对应待核验：${ack.review.timing?.reasons?.join('；')??'缺少有效时间证据'}`);
      await this.upload(item.clipId,item.payload.evidenceId,item.payload.heatId,'image',item.image);await this.upload(item.clipId,item.payload.evidenceId,item.payload.heatId,'metadata',item.metadata);
      Object.assign(item,acknowledged(item),{reviewUploaded:true});await saveOutbox(item);
     }catch(error){await saveOutbox(failed(item,error));failures.push((error as Error).message);if(this.needsPair)break;}

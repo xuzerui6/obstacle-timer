@@ -48,7 +48,7 @@ public sealed partial class TimingHub
         {
             var s = await JsonSerializer.DeserializeAsync<ReviewSubmission>(c.Request.Body, Wire.Json) ?? throw new DomainException("缺少判读");
             if (s.DeviceId != Device(c) || !SafeId(s.RequestId) || !SafeId(s.EvidenceId)) throw new DomainException("手机或证据标识无效");
-            var review = Mutate("videoReviewed", () => Engine.SubmitReview(s));
+            var review = Mutate("videoReviewed", () => Engine.SubmitReview(s, CalculateManualTiming(s)));
             await c.Response.WriteAsJsonAsync(new { accepted = true, review }, Wire.Json);
         });
         app.MapMethods("/api/heat-evidence/{id}/{kind}", ["GET", "POST"], UploadEvidence);

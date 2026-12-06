@@ -3,9 +3,11 @@ import {vision,MODEL,defaultVision} from './vision';
 import {listClips,saveClip,saveChunk,patchClip} from './storage';
 import {APP_VERSION} from './protocol';
 import {link} from './link';
+import {CaptureTimeline} from './capture-timeline';
 export class CameraCapture {
  stream?:MediaStream;recorder?:MediaRecorder;clip?:Clip;private saved=Promise.resolve();private chunk=0;private stopping=false;private wake?:WakeLockSentinel;
  private phase:(phase:string)=>void;private changed:()=>void;private firstSaved?:()=>void;private saveError?:Error;private pulse?:ReturnType<typeof setInterval>;private readySent=false;
+ private timeline=new CaptureTimeline();
  constructor(phase:(phase:string)=>void,changed:()=>void){this.phase=phase;this.changed=changed;}
  async open(video:HTMLVideoElement){
   if(!window.isSecureContext||!navigator.mediaDevices?.getUserMedia)throw new Error('相机需要安全连接，请扫码完成证书信任并打开 HTTPS 页面');
@@ -26,6 +28,8 @@ export class CameraCapture {
    captureFingerprint:JSON.stringify({ua:navigator.userAgent,device:link.deviceId,width:settings.width,height:settings.height,fps:settings.frameRate,camera:settings.deviceId,mime,model:MODEL,adapter:'rvfc-pixels-session-v3',app:APP_VERSION,analysisMaxEdge:320,analysisPolicy:'latest-ready-v2'})};
   this.clip=clip;this.chunk=0;this.saved=Promise.resolve();this.saveError=undefined;this.stopping=false;this.readySent=false;await saveClip(clip);
   this.recorder=new MediaRecorder(this.stream,{mimeType:mime,videoBitsPerSecond:6_000_000});
+  const owningRecorder=this.recorder;
+  this.recorder.onstart=()=>{if(this.recorder===owningRecorder&&owningRecorder.state==='recording'&&video)this.timeline.start(video,clip);};
   const initialSaved=new Promise<void>(resolve=>{this.firstSaved=resolve;});
   this.recorder.ondataavailable=event=>{
    if(!event.data.size)return;const index=this.chunk++;
@@ -49,9 +53,9 @@ export class CameraCapture {
   }catch(error){this.stop(true);throw error;}finally{if(timeout)clearTimeout(timeout);}
  }
  closePreview(){if(this.recorder?.state!=='recording'){this.stream?.getTracks().forEach(t=>t.stop());this.stream=undefined;this.changed();}}
- stop(early=false){if(this.recorder?.state==='recording'&&!this.stopping){this.stopping=true;vision.stop();if(this.clip){this.clip.recordingEndClientUs=nowUs();this.clip.earlyStop=early;}this.recorder.stop();}}
+ stop(early=false){if(this.recorder?.state==='recording'&&!this.stopping){this.stopping=true;vision.stop();this.timeline.stop();if(this.clip){this.clip.recordingEndClientUs=nowUs();this.clip.earlyStop=early;}this.recorder.stop();}}
  private async finish(clip:Clip){
-  if(this.pulse)clearInterval(this.pulse);await this.saved;clip.complete=!this.saveError;clip.status=this.saveError?'storage-error':'review';clip.recordingEndClientUs??=nowUs();clip.statusPending=clip.chunkCount>0;
+  this.timeline.stop();await this.timeline.flush();if(this.pulse)clearInterval(this.pulse);await this.saved;clip.complete=!this.saveError;clip.status=this.saveError?'storage-error':'review';clip.recordingEndClientUs??=nowUs();clip.statusPending=clip.chunkCount>0;
   await patchClip(clip.id,{complete:clip.complete,status:clip.status,recordingEndClientUs:clip.recordingEndClientUs,statusPending:clip.statusPending,earlyStop:clip.earlyStop});await this.wake?.release();this.wake=undefined;this.stream?.getTracks().forEach(t=>t.stop());this.stream=undefined;link.recording=false;
   this.phase('review');this.changed();void link.retry();
  }

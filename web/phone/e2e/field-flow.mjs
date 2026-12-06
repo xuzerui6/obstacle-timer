@@ -12,7 +12,7 @@ host.stdout.setEncoding('utf8');host.stdout.on('data',text=>{incoming+=text;whil
 function command(type,body={}){return new Promise((resolve,reject)=>{const id='qa-'+(++counter);pending.set(id,{resolve,reject});host.stdin.write(JSON.stringify({id,type,...body})+'\n');setTimeout(()=>{if(pending.delete(id))reject(Error('Command timeout '+type));},10000).unref();});}
 async function until(fn,label,timeout=25000){const end=Date.now()+timeout;while(Date.now()<end){if(await fn())return;await new Promise(r=>setTimeout(r,150));}throw Error('Timeout '+label);}
 function pass(name){checks.push(name);console.log('PASS '+name);}
-let browser,context,page;
+let browser,context,page,clockTimer;
 try{
  await until(()=>existsSync(join(data,'headless-pair.json')),'host');const pair=JSON.parse(readFileSync(join(data,'headless-pair.json'),'utf8'));
  browser=await chromium.launch({headless:true,args:['--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream','--autoplay-policy=no-user-gesture-required']});
@@ -41,6 +41,10 @@ try{
  async function runHeat(number,offline){
   const h=await command('prepareHeat',{athleteIds:[a.id,b.id]});await page.getByRole('heading',{name:'网页测试组 · 2 人'}).waitFor();
   assert.equal(h.requireRecordingBeforeStart,false);await command('armHeat',{heatId:h.id});const minute=number===1?'00':'01';await command('impulse',{raw:`0001 C0M 12:${minute}:00.00 00`});
+  const startedAt=Date.now(),startDevice=(12*3600+Number(minute)*60)*10000;
+  const sendClock=()=>command('impulse',{raw:`TIMY: ${startDevice+Math.floor((Date.now()-startedAt)*10)}`});
+  await sendClock();clockTimer=setInterval(()=>void sendClock().catch(()=>{}),800);
+  await until(()=>page.locator('.timy-panel>strong').innerText().then(t=>t.startsWith(`12:${minute}:`)),'phone USB clock');pass(`heat ${number}: phone receives device clock before camera starts`);
   assert.equal(await page.evaluate(()=>window.__cameraCalls),0);assert.equal(await page.evaluate(()=>Array.from(document.querySelectorAll('video')).every(v=>!v.srcObject||!v.srcObject.getTracks().some(t=>t.readyState==='live'))),true);
   pass(`heat ${number}: Timy3 starts before camera permission/request; camera remains off`);
   await page.screenshot({path:join(output,mode+'-before-manual-camera.png'),fullPage:true});
@@ -59,8 +63,10 @@ try{
   await until(()=>page.locator('[aria-label="本组设备成绩"]').innerText().then(t=>t.includes('1.70 s')&&t.includes('2.11 s')),'device scores');
   if(offline){await context.setOffline(true);await until(async()=>!(await page.locator('.connection').innerText()).includes('电脑已连接'),'offline WebSocket');}
   await page.getByRole('button',{name:'结束整组录像',exact:true}).click();await page.getByRole('combobox',{name:'截图所属选手'}).waitFor();await until(()=>page.locator('.frame-label').innerText().then(t=>/帧 1 \/ [1-9]/.test(t)),'presented frame');
+  await until(()=>page.locator('.manual-timing strong').innerText().then(t=>/^\d+\.\d+ 秒$/.test(t)),'manual total from recording reference');pass(`heat ${number}: selected frame displays start, estimated finish device time and total`);
   await page.getByRole('button',{name:'下一帧',exact:true}).click();await until(()=>page.locator('.frame-label').innerText().then(t=>t.startsWith('帧 2 /')),'next actual frame');
   await page.screenshot({path:join(output,`${mode}-heat-${number}-review.png`),fullPage:true});
+  await page.locator('.manual-timing').screenshot({path:join(output,`${mode}-heat-${number}-timing-panel.png`)});
   const initialUploads=uploads.length;
   for(const run of runs){await page.getByRole('combobox',{name:'截图所属选手'}).selectOption(run.id);await page.getByRole('button',{name:'保存此人的过线证据',exact:true}).click();}
   pass(`heat ${number}: shared clip, independent per-athlete frame reviews`);
@@ -68,6 +74,8 @@ try{
   await until(async()=>{const rows=await outbox();return rows.filter(x=>x.heatId===h.id&&x.complete).length===2;},'both screenshots and original acknowledged',35000);
   assert.equal(uploads.length-initialUploads,1);pass(`heat ${number}: both screenshots acknowledged, shared original uploaded once`);
   const final=await command('snapshot');assert.deepEqual(final.currentHeat.runs.map(r=>r.elapsedUs),[2110000,1700000]);assert.deepEqual(final.currentHeat.runs.map(r=>r.revision),[1,1]);assert.deepEqual(final.currentHeat.runs.map(r=>r.reviews.length),[1,1]);pass(`heat ${number}: video evidence cannot change hardware time or timing revisions`);
+  assert.ok(final.currentHeat.runs.every(r=>r.reviews[0].timing?.elapsedUs>0&&r.reviews[0].timing.quality.includes('估算')));pass(`heat ${number}: PC validates captured clock proof and stores manual total separately from adopted backup`);
+  clearInterval(clockTimer);clockTimer=undefined;
   await command('closeHeat',{heatId:h.id});return h;
  }
  await page.getByText('本地躯干模型就绪 · WASM',{exact:true}).waitFor({timeout:90000});assert.equal(await page.evaluate(()=>window.__cameraCalls),0);pass('local BodyPix model preloads without opening camera');
@@ -78,4 +86,4 @@ try{
  writeFileSync(join(output,mode+'-qa-results.json'),JSON.stringify({browser:'Playwright Chromium; Browser plugin not available',mode,syntheticCamera:true,physicalPhoneValidated:false,viewports:['390x844','768x1024'],checks,data},null,2));
  console.log(`${checks.length} checks passed (${mode})`);
 }catch(error){writeFileSync(join(output,mode+'-failure.json'),JSON.stringify({error:String(error),checks,errors,data},null,2));if(page)await page.screenshot({path:join(output,mode+'-failure.png'),fullPage:true}).catch(()=>{});console.error(error);process.exitCode=1;}
-finally{await context?.close();await browser?.close();try{await command('shutdown');}catch{}host.kill();}
+finally{clearInterval(clockTimer);await context?.close();await browser?.close();try{await command('shutdown');}catch{}host.kill();}

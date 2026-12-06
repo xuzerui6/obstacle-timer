@@ -1,9 +1,10 @@
 import {useEffect,useRef,useState,useSyncExternalStore,type PointerEvent as ReactPointerEvent} from 'react';
 import {vision,defaultVision} from './vision';
 import {APP_VERSION} from './protocol';
+import {deviceTime,elapsedTime,reviewTime} from './manual-time.mjs';
 import {offlineAnalysis,saveManualCandidate} from './offline-analysis';
 import {link} from './link';import {CameraCapture} from './capture';import {frameTimes,presentedFrame} from './frame-index';
-import {listClips,listOutbox,listVision,patchClip,saveOutbox,videoBlob} from './storage';import {id,allCaptured,formatTime,type Clip,type Submission,type HeatView} from './types';
+import {listClips,listOutbox,listVision,patchClip,saveOutbox,videoBlob} from './storage';import {id,nowUs,allCaptured,formatTime,type Clip,type Submission,type HeatView} from './types';
 function CameraIcon(){return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M4 7h4l2-3h4l2 3h4v13H4z"/><circle cx="12" cy="13" r="4"/></svg>;}
 export default function App(){
  const connection=useSyncExternalStore(link.subscribe,link.snapshot);const modelStatus=useSyncExternalStore(vision.subscribe,vision.snapshot);const [detection,setDetection]=useState(defaultVision);const [phase,setPhase]=useState('idle');const [,render]=useState(0);
@@ -68,11 +69,12 @@ export default function App(){
    const screenshot=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(new Error('截图失败')),'image/jpeg',.95));
    const pending=(await listOutbox()).filter(item=>item.payload.heatId&&item.payload.runId===runnerId&&!item.blocked);
    const revision=Math.max(run.reviews?.length??0,...pending.map(item=>item.payload.expectedReviewRevision+1));
+   const timing=reviewTime(current,selected.mediaUs,Math.round(frames[0]*1e6));
    const payload:Submission={requestId:id(),heatId:current.heatId,runId:runnerId,recordingId:current.id,deviceId:link.deviceId,expectedReviewRevision:revision,
-    framePtsUs:selected.mediaUs,finishLine:line,evidenceId:id(),visionEventId:run.visionEventId??'',note:`裁判逐帧更正 #${index+1}；修改视频判定帧后需重新核验时间映射`};
-   const metadata=new Blob([JSON.stringify({heatId:current.heatId,recordingId:current.id,runId:runnerId,framePtsUs:selected.mediaUs,finishLine:line,videoMime:current.mime,officialTiming:'camera-primary',captureTimestampVerified:false})],{type:'application/json'});
+    framePtsUs:selected.mediaUs,finishLine:line,evidenceId:id(),visionEventId:run.visionEventId??'',note:`裁判逐帧确认 #${index+1}；视频时间估算需核验`,timingEvidence:timing.evidence};
+   const metadata=new Blob([JSON.stringify({heatId:current.heatId,recordingId:current.id,runId:runnerId,framePtsUs:selected.mediaUs,finishLine:line,videoMime:current.mime,manualTimingPreview:timing,captureTimestampVerified:false})],{type:'application/json'});
    await saveOutbox({id:payload.requestId,clipId:current.id,payload,image:screenshot,metadata,complete:false,created:Date.now()});
-   link.notify(`号码 ${run.athlete.bib} 的截图已保存在本机；判读已提交，电脑核验主成绩条件`);void link.retry();
+   link.notify(`号码 ${run.athlete.bib} 已保存在本机${timing.elapsedUs==null?'；时间对应待核验':`；估算总用时 ${elapsedTime(timing.elapsedUs,current.view.heat.profile)} 秒，待电脑核验`}；恢复连接后自动补传`);void link.retry();
   }catch(error){report(error);}finally{setBusy(false);}
  }
  async function recovery(){try{setSavedClips(await listClips());setModal('recovery');}catch(error){report(error);}}
@@ -81,9 +83,14 @@ export default function App(){
  const move=(e:ReactPointerEvent)=>{if(zoom>1&&pointer.current){setPan(p=>({x:p.x+e.clientX-pointer.current!.x,y:p.y+e.clientY-pointer.current!.y}));pointer.current={x:e.clientX,y:e.clientY};}};
  const canCapture=connection.connected&&!!active&&!active.heat.recordingStopped&&active.heat.state!=='closed'&&
   (active.heat.state!=='pending'||active.heat.acceptingFinishes)&&!busy;
+ const packet=connection.deviceClock,device=packet?.reading;
+ const clockFresh=!!packet&&connection.connected&&nowUs()-packet.receivedClientUs<3e6&&!!connection.clock&&Math.abs(nowUs()+connection.clock.offsetUs-packet.reading.hostUs)<3e6;
+ const manual=reviewing?reviewTime(clip,selected?.mediaUs,frames.length?Math.round(frames[0]*1e6):undefined):undefined;
+ const recordingOrigin=recording?reviewTime(camera.current?.clip,0,0):undefined;
  return <div className="app"><header><span className="brand">终点相机 · v{APP_VERSION}</span><span className={`connection ${connection.connected?'online':''}`}><i/>{connection.connected?'电脑已连接':'电脑未连接'}</span></header><main>
   {connection.updateAvailable&&<p className="notice">电脑与网页版本不同；请在结束录像后刷新页面，本机文件保留。{!recording&&<button onClick={()=>location.reload()}>刷新网页</button>}</p>}
   <section className="intro"><h1>{group?`${group.heat.name} · ${group.runs.length} 人`:'等待电脑创建组次'}</h1><p>{reviewing?'逐人复核躯干过线帧，更正追加版本':recording?'请持续拍摄至最后一人过线':active?.heat.start?'Timy3 已起跑，接近终点时手动开启相机': '先在电脑发令，选手接近终点时再开启相机'}</p></section>
+  <section className="timy-panel" aria-label="Timy3 手机时间"><span>Timy3 最新设备时间</span><strong>{deviceTime(device?.deviceTimeUs)}</strong><small>{clockFresh?'USB约每秒更新 · 不在报文间补走':device?'设备时间未更新或同步中 · 数字已保持':'等待电脑传送设备时间'}</small><div><span>本组起跑</span><b>{deviceTime(group?.heat.start?.deviceTimeUs)}</b></div>{recording&&<div><span>录像首帧对应（估算）</span><b>{deviceTime(recordingOrigin?.finishDeviceTimeUs)}</b></div>}</section>
   <div className="stage" ref={stage}><div className="media-content" style={{width:mediaWidth,height:mediaHeight,transform:`translate(${pan.x}px,${pan.y}px) scale(${zoom})`}} onPointerDown={e=>{if(zoom>1){pointer.current={x:e.clientX,y:e.clientY};e.currentTarget.setPointerCapture(e.pointerId);}}} onPointerMove={move} onPointerUp={()=>{pointer.current=undefined;}}>
    <video ref={live} autoPlay muted playsInline hidden={reviewing}/><video ref={movie} src={movieUrl||undefined} muted playsInline preload="auto" hidden={!reviewing} onLoadedData={initializeMovie}/>{(recording||reviewing||settings)&&<span className="finish-line" style={{left:`${line*100}%`}}/>}{!reviewing&&settings&&<span className="detection-region" style={{left:`${detection.left*100}%`,right:`${(1-detection.right)*100}%`,top:`${detection.top*100}%`,bottom:`${(1-detection.bottom)*100}%`}}/>}</div>
    {phase==='idle'&&<div className="empty-camera"><CameraIcon/><span>相机尚未开启</span></div>}{recording&&<span className="recording-indicator"><b/>整组录像中</span>}
@@ -100,6 +107,7 @@ export default function App(){
    <input aria-label="视频帧" type="range" min="0" max={Math.max(0,frames.length-1)} value={index} disabled={busy||!frames.length} onChange={e=>{setIndex(Number(e.target.value));setSelected(undefined);}} onPointerUp={()=>void seek(index)} onKeyUp={()=>void seek(index)}/>
    <div className="frame-actions"><button onClick={()=>void seek(index-1)} disabled={busy||index===0}>上一帧</button><button onClick={()=>void seek(index+1)} disabled={busy||index>=frames.length-1}>下一帧</button><button onClick={()=>setZoom(z=>z>=4?1:z+.5)}>{zoom>=4?'还原':'放大'}</button></div>
    <label className="line-control">终点参考线<input aria-label="终点参考线" type="range" min="0" max="1" step="0.001" value={line} onChange={e=>setLine(Number(e.target.value))}/></label>
+   <section className="manual-timing" aria-label="手动撞线计时"><p>所选撞线画面 · 人工复核</p><div><span>起跑设备时刻</span><b>{deviceTime(clip?.view?.heat.start?.deviceTimeUs)}</b></div><div><span>撞线设备时刻（估算）</span><b>{deviceTime(manual?.finishDeviceTimeUs)}</b></div><div><span>总用时（估算）</span><strong>{elapsedTime(manual?.elapsedUs,clip?.view?.heat.profile)}{manual?.elapsedUs==null?'':' 秒'}</strong></div><small>{manual?.reason}。估算与截图一起保存，待核验，不自动改变已采用成绩。</small></section>
    <button className="primary" onClick={()=>void confirm()} disabled={!selected||busy||!runnerId}>保存此人的过线证据</button>
    {clip?.view?.heat.finishAuthority==='camera-primary'&&<><button className="secondary" disabled={busy||index<1||index>=frames.length-1} onClick={()=>{setBusy(true);void saveManualCandidate(clip,frames,index,line).then(()=>link.notify('人工候选已保存；无有效时钟映射，不生成正式用时')).catch(report).finally(()=>setBusy(false));}}>将此帧保存为人工候选（待复核）</button><details className="offline-controls"><summary>重新检测原片（不打开相机）</summary><label>开始秒<input aria-label="补检开始秒" type="number" min="0" step="0.1" value={scanFrom} onChange={e=>setScanFrom(e.target.value)}/></label><label>结束秒<input aria-label="补检结束秒" type="number" min="0" step="0.1" value={scanTo} onChange={e=>setScanTo(e.target.value)}/></label><button disabled={busy||!clip.complete||job?.state==='running'} onClick={()=>void offlineAnalysis.start(clip,Math.round(Number(scanFrom)*1e6),Math.round(Number(scanTo)*1e6)).catch(report)}>开始原片补检</button><p>逐帧处理，可暂停或续检；开始新组录像时自动让出资源。缺少采集时钟的结果始终待复核。</p></details></>}
    <a className="download" href={movieUrl} download={`${clip?.view?.heat.name??'旧版录像'}.${clip?.mime.includes('webm')?'webm':'mp4'}`}>导出整组原片</a><button className="secondary" onClick={returnCamera}>返回相机，准备下一组</button>
@@ -107,6 +115,7 @@ export default function App(){
   {group?.heat.evidenceIncomplete&&<p className="notice" role="note">{group.heat.recordingNote||'本组录像证据可能不完整，请核查是否漏拍。'}</p>}
   {group?.heat.visionEvents&&<section className="group-list" aria-label="视频过线候选"><p>视频躯干过线候选 · 电脑匹配号码</p>{group.heat.visionEvents.map(v=><div key={v.id}><span>{v.runId?'已绑定':'待匹配'} · {v.eligible?'已核验':v.reasons.join('；')}</span><strong>{v.estimatedElapsedUs==null?'待映射':`${(v.estimatedElapsedUs/1e6).toFixed(4)} s`}</strong></div>)}</section>}
   {group&&<section className="group-list" aria-label="本组设备成绩"><p>当前采用成绩 · 视频候选与光电门备份分别保存</p>{group.runs.map(r=><div key={r.id}><span>{r.athlete.bib} · {r.athlete.name}</span><strong>{formatTime(r,group.heat)}{r.elapsedUs==null?'':' s'}</strong></div>)}</section>}
+  {group&&group.runs.some(r=>r.reviews.some(v=>v.timing))&&<section className="group-list" aria-label="人工复核估算记录"><p>人工复核总用时 · 待核验</p>{group.runs.map(r=>{const result=r.reviews.at(-1)?.timing;return result?<div key={r.id}><span>{r.athlete.bib} · {r.athlete.name} · 复核 v{r.reviews.at(-1)!.revision}</span><strong>{elapsedTime(result.elapsedUs,group.heat.profile)}{result.elapsedUs==null?'':' 秒'}</strong></div>:null;})}</section>}
   <div className="utilities"><button onClick={()=>void recovery()} disabled={recording}>恢复本机录像</button><button onClick={()=>setModal('settings')} disabled={recording}>连接设置</button></div>
   <p className="notice" aria-label="文件补传状态">{queueState}</p>{queueErrors.length>0&&<details className="notice"><summary>待处理记录与冲突原因（本机文件保留）</summary>{queueErrors.map(text=><p key={text}>{text}</p>)}</details>}<button className="model-retry" disabled={recording} onClick={()=>void link.retryVerification(true).catch(report)}>重新核验已上传原片</button>
   {connection.status&&<p className="notice" role="status">{connection.status}</p>}<p className="precision">视频主计时 · 无实测达标配置时自动确认关闭 · 光电门仅经裁判确认作为备份</p>

@@ -1,6 +1,6 @@
-#define MyAppVersion "0.5.3"
+#define MyAppVersion "0.5.4"
 #ifndef AppSource
-  #define AppSource "..\artifacts\windows-0.5.3"
+  #define AppSource "..\artifacts\windows-0.5.4"
 #endif
 [Setup]
 AppId={{AF1EF518-75A5-4A64-A41A-15B41565016D}
@@ -10,7 +10,7 @@ AppPublisher=Obstacle Timer
 DefaultDirName={localappdata}\Programs\ObstacleTimer
 DefaultGroupName=Obstacle Timer
 OutputDir=..\artifacts
-OutputBaseFilename=ObstacleTimer-Setup-0.5.3-win-x64
+OutputBaseFilename=ObstacleTimer-Setup-0.5.4-win-x64
 Compression=lzma2
 SolidCompression=yes
 PrivilegesRequired=lowest

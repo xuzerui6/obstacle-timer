@@ -30,6 +30,7 @@ public sealed partial class TimingHub : IAsyncDisposable
     private CancellationTokenSource lifetime = new();
     private bool stopping;
     private readonly Dictionary<string, DeviceClockReading> deviceClocks = [];
+    private readonly byte[] syncProofKey;
     public RaceEngine Engine { get; }
     public string PairSecret { get; } = Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
     public int Port { get; }
@@ -50,6 +51,10 @@ public sealed partial class TimingHub : IAsyncDisposable
         Port = port; Simulation = simulation; Engine = new RaceEngine(Wire.Id());
         Engine.RigFingerprint = RigId();
         store = new Store(directory); store.Load(Engine);
+        string proofFile = Path.Combine(directory, "sync-proof.key");
+        if (!File.Exists(proofFile)) File.WriteAllBytes(proofFile, RandomNumberGenerator.GetBytes(32));
+        syncProofKey = File.ReadAllBytes(proofFile);
+        if (syncProofKey.Length != 32) throw new DomainException("时钟验证密钥损坏，请从备份恢复 sync-proof.key；录像未删除");
         foreach(var heat in Engine.Heats)foreach(var candidate in heat.VisionEvents)candidate.OriginalReceived=store.HasEvidence(heat.RecordingId,"video",heat.Id);
         store.Save(Engine, "hostStarted", new { Engine.SessionId });
         certificates = new LocalCertificates(directory);
@@ -134,16 +139,19 @@ public sealed partial class TimingHub : IAsyncDisposable
     private void HandleDeviceClock(string raw, string device, string connection, long hostUs, string source = "timy")
     {
         if (hostUs <= 0 || !TimyUsbClockDecoder.TryParse(raw, out long deviceTimeUs)) return;
+        DeviceClockReading reading;
         lock (gate)
         {
             string key = device + ":" + connection;
             if (deviceClocks.TryGetValue(key, out var old) && hostUs <= old.HostUs) return;
-            var reading = new DeviceClockReading(device, connection, deviceTimeUs, hostUs, raw, source);
+            reading = new DeviceClockReading(device, connection, deviceTimeUs, hostUs, raw, source, Wire.Id(), Engine.SessionId);
             deviceClocks[key] = reading;
-            store.Log("deviceClock", reading);
+            store.Log("deviceClock", reading, eventId: reading.Id);
         }
         // The display timer reads this immutable snapshot. No result mutation,
-        // full list refresh, phone broadcast, or interpolation for clock ticks.
+        // full list refresh or interpolation for clock ticks.
+        foreach (var peer in sockets.Values)
+            _ = peer.Send(Wire.Pack("deviceClock", new { sessionId = Engine.SessionId, reading }), lifetime.Token);
     }
     public async Task StartAsync()
     {
@@ -474,11 +482,11 @@ public sealed partial class TimingHub : IAsyncDisposable
         static string Cell(string? s) => "\"" + (s ?? "").Replace("\"", "\"\"") + "\"";
         lock (gate)
         {
-            var rows = new List<string> { "组次,组内名次,场次,号码,姓名,队伍,状态,原始微秒,显示秒,精度微秒,舍入,版本,计时质量,终点事件,判读版本,备注,视频事件,视频候选微秒,备份微秒,视频减备份微秒,采用来源,视频核验状态,验证配置,候选来源,原片帧微秒,文件核验状态" };
+            var rows = new List<string> { "组次,组内名次,场次,号码,姓名,队伍,状态,原始微秒,显示秒,精度微秒,舍入,版本,计时质量,终点事件,判读版本,备注,视频事件,视频候选微秒,备份微秒,视频减备份微秒,采用来源,视频核验状态,验证配置,候选来源,原片帧微秒,文件核验状态,人工估算原始微秒,人工估算显示秒,撞线设备时刻估算,人工复核状态" };
             foreach (var r in Engine.Runs)
                 rows.Add(string.Join(',', new[] { Cell(r.HeatId == null ? "旧版记录" : Engine.GetHeat(r.HeatId).Name), RaceEngine.RankOf(r, Engine.Runs.Where(member => member.HeatId == r.HeatId))?.ToString() ?? "", Cell(r.Id), Cell(r.Athlete.Bib), Cell(r.Athlete.Name), Cell(r.Athlete.Team), Cell(r.State.ToString()),
                     r.ElapsedUs?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "", r.ElapsedUs.HasValue ? r.Profile?.Format(r.ElapsedUs.Value) ?? (r.ElapsedUs.Value / 1_000_000d).ToString("F2", System.Globalization.CultureInfo.InvariantCulture) : "",
-                    r.Profile?.UnitUs.ToString() ?? "", r.Profile?.Rounding.ToString() ?? "", r.Revision.ToString(), Cell(r.Quality), Cell(r.FinishEventId), r.Reviews.Count.ToString(), Cell(r.Revisions.LastOrDefault()?.Note), Cell(r.VisionEventId), Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.EstimatedElapsedUs?.ToString()??"", r.BackupElapsedUs?.ToString()??"", (Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.EstimatedElapsedUs-r.BackupElapsedUs)?.ToString()??"",Cell(r.OfficialSource),Cell(r.VisionStatus),Cell(Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.ValidationId),Cell(Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.Submission.Origin),Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.Submission.OriginalFramePtsUs?.ToString()??"",Cell(Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.FileVerificationState) }));
+                    r.Profile?.UnitUs.ToString() ?? "", r.Profile?.Rounding.ToString() ?? "", r.Revision.ToString(), Cell(r.Quality), Cell(r.FinishEventId), r.Reviews.Count.ToString(), Cell(r.Revisions.LastOrDefault()?.Note), Cell(r.VisionEventId), Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.EstimatedElapsedUs?.ToString()??"", r.BackupElapsedUs?.ToString()??"", (Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.EstimatedElapsedUs-r.BackupElapsedUs)?.ToString()??"",Cell(r.OfficialSource),Cell(r.VisionStatus),Cell(Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.ValidationId),Cell(Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.Submission.Origin),Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.Submission.OriginalFramePtsUs?.ToString()??"",Cell(Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.FileVerificationState), r.Reviews.LastOrDefault()?.Timing?.ElapsedUs?.ToString()??"", r.Reviews.LastOrDefault()?.Timing?.ElapsedUs is {} manual ? r.Profile?.Format(manual)??(manual/1_000_000m).ToString("F2",System.Globalization.CultureInfo.InvariantCulture):"", r.Reviews.LastOrDefault()?.Timing?.FinishDeviceTimeUs is {} finish ? LiveRaceClock.FormatDeviceTime(finish):"", Cell(r.Reviews.LastOrDefault()?.Timing?.Quality) }));
             File.WriteAllLines(path, rows, new UTF8Encoding(true));
         }
     }

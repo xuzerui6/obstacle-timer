@@ -87,12 +87,19 @@ public sealed class Store : IDisposable
         cmd.CommandText = $"INSERT INTO {table}(id,json) VALUES($id,$json) ON CONFLICT(id) DO UPDATE SET json=excluded.json";
         cmd.Parameters.AddWithValue("$id", id); cmd.Parameters.AddWithValue("$json", json); cmd.ExecuteNonQuery();
     }
-    public void Log(string kind, object detail, SqliteTransaction? tx = null)
+    public void Log(string kind, object detail, SqliteTransaction? tx = null, string? eventId = null)
     {
         using var cmd = db.CreateCommand(); cmd.Transaction = tx;
         cmd.CommandText = "INSERT INTO events VALUES($id,$created,$kind,$json)";
-        cmd.Parameters.AddWithValue("$id", Wire.Id()); cmd.Parameters.AddWithValue("$created", DateTimeOffset.UtcNow.ToString("O"));
+        cmd.Parameters.AddWithValue("$id", eventId ?? Wire.Id()); cmd.Parameters.AddWithValue("$created", DateTimeOffset.UtcNow.ToString("O"));
         cmd.Parameters.AddWithValue("$kind", kind); cmd.Parameters.AddWithValue("$json", JsonSerializer.Serialize(detail, Wire.Json)); cmd.ExecuteNonQuery();
+    }
+    public DeviceClockReading? FindDeviceClock(string id)
+    {
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "SELECT json FROM events WHERE id=$id AND kind='deviceClock'";
+        cmd.Parameters.AddWithValue("$id", id);
+        return cmd.ExecuteScalar() is string json ? JsonSerializer.Deserialize<DeviceClockReading>(json, Wire.Json) : null;
     }
     public void AddEvidence(string id, string kind, string runId, string hash, long length, string path)
     {
