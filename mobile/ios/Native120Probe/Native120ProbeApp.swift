@@ -215,7 +215,7 @@ struct Native120Screen: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    Text("120fps · 有线同步与原片 0.3.0").font(.title2.bold())
+                    Text("120fps · 有线同步与原片 0.3.1").font(.title2.bold())
                     Text("不使用Safari采集，不插帧，不自动降级。录完后按实际原片PTS检查帧率。").foregroundStyle(.secondary)
                     Text(model.link.status).font(.callout)
                     Text(model.link.transportLabel).font(.headline)
@@ -256,10 +256,6 @@ struct Native120Screen: View {
                     }
                     if model.recording {
                         Text("录像中 · \(model.elapsed)秒").font(.headline).monospacedDigit()
-                        Button("停止并检查原片") { model.stop() }.buttonStyle(.borderedProminent).disabled(model.preparing)
-                    } else {
-                        Button("开始120fps验机录像") { model.start() }.buttonStyle(.borderedProminent)
-                            .disabled(model.preparing || model.modes.isEmpty)
                     }
                     if let report = model.report {
                         Group {
@@ -292,7 +288,9 @@ struct Native120Screen: View {
                         .disabled(model.recording || model.preparing)
                     Text("手机手动录像后可在电脑“手机实时画面”监看；预览最高5fps，原片保持120fps目标。停录后原片自动补传，确认前手机保留文件。软件对齐仍未完成端到端精度验收，不自动写入正式排名。").font(.footnote).foregroundStyle(.secondary)
                 }.padding()
-            }.navigationTitle("120帧验机").task { await model.inspect() }
+            }.navigationTitle("终点相机").navigationBarTitleDisplayMode(.inline)
+                .safeAreaInset(edge: .bottom) { NativeCameraControls(model: model) }
+                .task { await model.inspect() }
                 .onReceive(timer) { _ in model.tick() }
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
                     if model.recording { model.stop() }
@@ -302,6 +300,24 @@ struct Native120Screen: View {
                     NativePairScanner { text in model.showScanner = false; Task { await model.link.pair(text) } }
                 }
         }
+    }
+}
+private struct NativeCameraControls: View {
+    @ObservedObject var model: Native120Model
+    var body: some View {
+        VStack(spacing: 6) {
+            Button {
+                if model.recording { model.stop() } else { model.start() }
+            } label: {
+                Label(model.preparing ? "正在处理，请稍候…" : model.recording ? "停止录像并检查原片" : "开启相机并录像",
+                      systemImage: model.recording ? "stop.circle.fill" : "video.fill")
+                    .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 5)
+            }.buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("primaryCameraAction")
+                .disabled(model.preparing || model.link.pairing || !model.recording && model.modes.isEmpty)
+            Text(model.recording ? "原片120fps目标 · 录完会自动同步到电脑" : "手动开启相机 · 固定120fps目标，不自动降级")
+                .font(.caption).foregroundStyle(.secondary)
+        }.padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 8).background(.regularMaterial)
     }
 }
 private final class Native120PreviewView: UIView {
