@@ -17,6 +17,10 @@ try{
  await until(()=>existsSync(join(data,'headless-pair.json')),'host');const pair=JSON.parse(readFileSync(join(data,'headless-pair.json'),'utf8'));
  browser=await chromium.launch({headless:true,args:['--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream','--autoplay-policy=no-user-gesture-required']});
  context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:390,height:844},permissions:['camera']});
+ if(process.env.INJECT_BAD_FRAME_CLOCK==='1')await context.addInitScript(()=>{
+  const original=HTMLVideoElement.prototype.requestVideoFrameCallback;
+  HTMLVideoElement.prototype.requestVideoFrameCallback=function(callback){return original.call(this,(now,meta)=>callback(now,{...meta,mediaTime:meta.mediaTime,captureTime:0,presentationTime:0}));};
+ });
  if(process.env.PORTRAIT==='1')await context.addInitScript(()=>{const original=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);navigator.mediaDevices.getUserMedia=c=>original({...c,video:{...c.video,width:{exact:480},height:{exact:854}}});});
  if(process.env.SEED_V2==='1')await context.addInitScript(()=>{
   if(localStorage.getItem('qa-seeded-v2'))return;localStorage.setItem('qa-seeded-v2','1');
@@ -40,31 +44,35 @@ try{
  const outbox=()=>page.evaluate(()=>new Promise((resolve,reject)=>{const request=indexedDB.open('obstacle-finish-v1',3);request.onsuccess=()=>{const db=request.result,r=db.transaction('outbox').objectStore('outbox').getAll();r.onsuccess=()=>{db.close();resolve(r.result.map(x=>({complete:x.complete,runId:x.payload.runId,heatId:x.payload.heatId})));};r.onerror=()=>reject(r.error);};request.onerror=()=>reject(request.error);}));
  async function runHeat(number,offline){
   const h=await command('prepareHeat',{athleteIds:[a.id,b.id]});await page.getByRole('heading',{name:'网页测试组 · 2 人'}).waitFor();
-  assert.equal(h.requireRecordingBeforeStart,false);await command('armHeat',{heatId:h.id});const minute=number===1?'00':'01';await command('impulse',{raw:`0001 C0M 12:${minute}:00.00 00`});
+  const early=process.env.START_AFTER_RECORDING==='1';
+  const stamp=us=>{const cs=Math.floor(us/10000);return `${String(Math.floor(cs/360000)).padStart(2,'0')}:${String(Math.floor(cs/6000)%60).padStart(2,'0')}:${String(Math.floor(cs/100)%60).padStart(2,'0')}.${String(cs%100).padStart(2,'0')}`;};
+  assert.equal(h.requireRecordingBeforeStart,false);await command('armHeat',{heatId:h.id});const minute=number===1?'00':'01';let actualStart=(12*3600+Number(minute)*60)*1e6;if(!early)await command('impulse',{raw:`0001 C0M ${stamp(actualStart)} 00`});
   const startedAt=Date.now(),startDevice=(12*3600+Number(minute)*60)*10000;
   const sendClock=()=>command('impulse',{raw:`TIMY: ${startDevice+Math.floor((Date.now()-startedAt)*10)}`});
   await sendClock();clockTimer=setInterval(()=>void sendClock().catch(()=>{}),800);
   await until(()=>page.locator('.timy-panel>strong').innerText().then(t=>t.startsWith(`12:${minute}:`)),'phone USB clock');pass(`heat ${number}: phone receives device clock before camera starts`);
   assert.equal(await page.evaluate(()=>window.__cameraCalls),0);assert.equal(await page.evaluate(()=>Array.from(document.querySelectorAll('video')).every(v=>!v.srcObject||!v.srcObject.getTracks().some(t=>t.readyState==='live'))),true);
-  pass(`heat ${number}: Timy3 starts before camera permission/request; camera remains off`);
+  pass(`heat ${number}: ${early?'armed group allows pre-start recording':'Timy3 starts before camera permission/request'}; camera remains off until manual action`);
   await page.screenshot({path:join(output,mode+'-before-manual-camera.png'),fullPage:true});
-  if(number===1){await page.evaluate(()=>{window.__failCameraOnce=true;});await page.getByRole('button',{name:'开启相机并录像',exact:true}).click();await page.getByRole('status').filter({hasText:'模拟相机权限拒绝'}).waitFor();const failureState=await command('snapshot');assert.equal(failureState.currentHeat.heat.state,'running');assert.equal(failureState.currentHeat.heat.recordingId,'');pass('permission failure leaves hardware race running and permits manual retry');await page.evaluate(()=>{window.__dropReady=true;});}
+  if(number===1){await page.evaluate(()=>{window.__failCameraOnce=true;});await page.getByRole('button',{name:'开启相机并录像',exact:true}).click();await page.getByRole('status').filter({hasText:'模拟相机权限拒绝'}).waitFor();const failureState=await command('snapshot');assert.equal(failureState.currentHeat.heat.state,early?'armed':'running');assert.equal(failureState.currentHeat.heat.recordingId,'');pass('permission failure preserves group state and permits manual retry');await page.evaluate(()=>{window.__dropReady=true;});}
   await page.getByRole('button',{name:'开启相机并录像',exact:true}).click();
-  await until(async()=>{const state=await command('snapshot');return state.currentHeat.heat.state==='running'&&state.currentHeat.heat.recordingId.length>0;},'late recording acknowledgment');
+  await until(async()=>{const state=await command('snapshot');return state.currentHeat.heat.state===(early?'armed':'running')&&state.currentHeat.heat.recordingId.length>0;},'late recording acknowledgment');
+  if(early){await new Promise(r=>setTimeout(r,2300));actualStart=Math.floor((startDevice+(Date.now()-startedAt)*10)/100)*10000;await command('impulse',{raw:`0001 C0M ${stamp(actualStart)} 00`});pass(`heat ${number}: actual shared START arrives after recording and saved time references`);}
   pass(`heat ${number}: one manual click opens and records after C0 without resetting race`);
   if(process.env.PORTRAIT==='1'){const state=await command('snapshot');assert.ok(state.currentHeat.heat.capture.height>state.currentHeat.heat.capture.width);pass(`heat ${number}: portrait camera dimensions remain portrait in raw metadata`);}
-  await new Promise(r=>setTimeout(r,700));let s=await command('impulse',{raw:`0001 C1M 12:${minute}:01.70 00`});
+  await new Promise(r=>setTimeout(r,700));let s=await command('impulse',{raw:`0001 C1M ${stamp(actualStart+1700000)} 00`});
   await page.locator('.recording-indicator').waitFor();assert.equal(await page.getByRole('button',{name:'结束整组录像',exact:true}).isVisible(),true);pass(`heat ${number}: first finish does not stop group recording`);
-  await new Promise(r=>setTimeout(r,700));s=await command('impulse',{raw:`0002 C1M 12:${minute}:02.11 00`});
+  await new Promise(r=>setTimeout(r,700));s=await command('impulse',{raw:`0002 C1M ${stamp(actualStart+2110000)} 00`});
   const runs=s.currentHeat.runs,finishes=s.currentHeat.heat.finishes;
   await command('assign',{heatId:h.id,eventId:finishes[0].id,runId:runs[1].id});await command('assign',{heatId:h.id,eventId:finishes[1].id,runId:runs[0].id});
   const beforeSource=await command('snapshot');assert.ok(beforeSource.currentHeat.runs.every(r=>r.elapsedUs==null&&r.backupElapsedUs>0));pass('C1 binding alone produces no official camera score');
   for(const run of runs)await command('selectSource',{heatId:h.id,runId:run.id,source:'photocell-backup'});
   await until(()=>page.locator('[aria-label="本组设备成绩"]').innerText().then(t=>t.includes('1.70 s')&&t.includes('2.11 s')),'device scores');
   if(offline){await context.setOffline(true);await until(async()=>!(await page.locator('.connection').innerText()).includes('电脑已连接'),'offline WebSocket');}
-  await page.getByRole('button',{name:'结束整组录像',exact:true}).click();await page.getByRole('combobox',{name:'截图所属选手'}).waitFor();await until(()=>page.locator('.frame-label').innerText().then(t=>/帧 1 \/ [1-9]/.test(t)),'presented frame');
+  await page.getByRole('button',{name:'结束整组录像',exact:true}).click();await page.getByRole('combobox',{name:'截图所属选手'}).waitFor();await until(()=>page.locator('.frame-label').innerText().then(t=>early?/帧 [1-9]\d* \/ [1-9]/.test(t):/帧 1 \/ [1-9]/.test(t)),'presented frame');
   await until(()=>page.locator('.manual-timing strong').innerText().then(t=>/^\d+\.\d+ 秒$/.test(t)),'manual total from recording reference');pass(`heat ${number}: selected frame displays start, estimated finish device time and total`);
-  await page.getByRole('button',{name:'下一帧',exact:true}).click();await until(()=>page.locator('.frame-label').innerText().then(t=>t.startsWith('帧 2 /')),'next actual frame');
+  const initialIndex=Number((await page.locator('.frame-label').innerText()).match(/帧 (\d+)/)[1]);if(early){assert.ok(initialIndex>1);pass(`heat ${number}: pre-start movie opens at a post-start frame automatically`);}
+  await page.getByRole('button',{name:'下一帧',exact:true}).click();await until(()=>page.locator('.frame-label').innerText().then(t=>t.startsWith(`帧 ${initialIndex+1} /`)),'next actual frame');
   await page.screenshot({path:join(output,`${mode}-heat-${number}-review.png`),fullPage:true});
   await page.locator('.manual-timing').screenshot({path:join(output,`${mode}-heat-${number}-timing-panel.png`)});
   const initialUploads=uploads.length;
@@ -80,7 +88,7 @@ try{
  }
  await page.getByText('本地躯干模型就绪 · WASM',{exact:true}).waitFor({timeout:90000});assert.equal(await page.evaluate(()=>window.__cameraCalls),0);pass('local BodyPix model preloads without opening camera');
  const first=await runHeat(1,false);
- await page.reload();await page.getByRole('button',{name:'恢复本机录像',exact:true}).click();await page.getByRole('button',{name:/网页测试组/}).click();await page.getByRole('combobox',{name:'截图所属选手'}).waitFor();await until(()=>page.locator('.frame-label').innerText().then(t=>t.startsWith('帧 1 /')),'reload frame index');pass('page reload restores one group clip and both athlete reviews');
+ await page.reload();await page.getByRole('button',{name:'恢复本机录像',exact:true}).click();await page.getByRole('button',{name:/网页测试组/}).click();await page.getByRole('combobox',{name:'截图所属选手'}).waitFor();await until(()=>page.locator('.frame-label').innerText().then(t=>process.env.START_AFTER_RECORDING==='1'?/帧 [1-9]\d* \//.test(t):t.startsWith('帧 1 /')),'reload frame index');pass('page reload restores one group clip and both athlete reviews');
  await page.getByRole('button',{name:'返回相机，准备下一组',exact:true}).click();await runHeat(2,true);
  assert.deepEqual(errors,[]);pass('no unexpected console errors or unhandled page errors');
  writeFileSync(join(output,mode+'-qa-results.json'),JSON.stringify({browser:'Playwright Chromium; Browser plugin not available',mode,syntheticCamera:true,physicalPhoneValidated:false,viewports:['390x844','768x1024'],checks,data},null,2));

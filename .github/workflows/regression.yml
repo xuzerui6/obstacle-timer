@@ -31,6 +31,8 @@ jobs:
           pnpm --dir web/phone exec playwright install chromium
       - name: Verify bundled models and run web unit checks
         run: ./scripts/build-web.ps1
+      - name: Measured accuracy report safety checks
+        run: python -m unittest discover -s tests -p test_accuracy_report.py
       - name: Core, SQLite and HTTP regression (simulation)
         run: dotnet run --project tests/ObstacleTimer.Tests -c Release
       - name: Native WPF interaction regression
@@ -42,6 +44,12 @@ jobs:
       - name: WebM field flow
         env:
           FORCE_WEBM: '1'
+        run: node web/phone/e2e/field-flow.mjs
+      - name: Pre-start recording and invalid native frame clocks
+        env:
+          INJECT_BAD_FRAME_CLOCK: '1'
+          START_AFTER_RECORDING: '1'
+          E2E_OUTPUT: ${{ github.workspace }}\artifacts\ci-browser\frame-clock
         run: node web/phone/e2e/field-flow.mjs
       - name: Real BodyPix, offline reanalysis, reload and preemption
         run: node web/phone/e2e/candidate-flow.mjs

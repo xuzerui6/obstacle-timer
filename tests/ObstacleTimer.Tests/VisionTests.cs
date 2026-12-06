@@ -39,6 +39,8 @@ internal static class VisionTests
         invalid.Measurements.RemoveAt(0);reject(()=>e.AddValidation(invalid),"99 measurements cannot pass the 100 comparison gate");
         invalid.Measurements.Add(new("over-limit","normal",2010001,2000000,500,"test"));reject(()=>e.AddValidation(invalid),"one error above 10ms rejects the entire profile");
         invalid.Measurements[^1]=new("over-limit","normal",2010000,2000000,1500,"test");reject(()=>e.AddValidation(invalid),"unreliable independent reference cannot validate a profile");
+        invalid.Measurements[^1]=new("over-limit","normal",2010000,2000000,1,"test");reject(()=>e.AddValidation(invalid),"reference uncertainty consumes the 10ms end-to-end error budget");
+        invalid.Measurements[^1]=new("boundary","normal",2009000,2000000,1000,"test");check(invalid.Passes,"9ms measured error plus 1ms reference uncertainty meets the numeric boundary only");
         e.AddValidation(profile);e.EvaluateVision(v);
         check(v.EstimatedElapsedUs==2000200&&!v.Eligible,"USB and camera corrections apply once but cannot bypass original frame correspondence");
         var proof=new FrameCorrespondence("proof",v.Id,100000,108333,116666,0,8,submission.FrameHashes,new('a',64));

@@ -1,4 +1,5 @@
 import {estimateClock} from './clock.mjs';
+import {selectFrameClock} from './frame-clock.mjs';
 import {link} from './link';
 import {patchClip} from './storage';
 import {nowUs,type Clip,type FrameReference} from './types';
@@ -11,13 +12,11 @@ export class CaptureTimeline {
   const next=(_time:number,meta:VideoFrameCallbackMetadata)=>{
    if(ticket!==this.generation)return;this.handle=video.requestVideoFrameCallback(next);
    if(meta.mediaTime-last<2)return;last=meta.mediaTime;
-   const extra=meta as VideoFrameCallbackMetadata&{captureTime?:number};
-   const source=Number.isFinite(extra.captureTime)?'rvfc-captureTime':'rvfc-presentationTime';
-   const clientUs=Math.round((source==='rvfc-captureTime'?extra.captureTime!:meta.presentationTime)*1000);
+   const timing=selectFrameClock(meta,nowUs()),clientUs=timing.clientUs;
    const evidence=link.clockEvidence(clip.pageClockId),packet=link.snapshot().deviceClock;
-   const samples=evidence.samples.filter(s=>Math.abs(s.t4-clientUs)<=30e6).slice(-20)
+   const samples=evidence.samples.filter(s=>Math.abs(s.t4-timing.callbackClientUs)<=30e6).slice(-20)
     .sort((a,b)=>((a.t4-a.t1)-(a.t3-a.t2))-((b.t4-b.t1)-(b.t3-b.t2))).slice(0,5);
-   const ref:FrameReference={...evidence,samples,source,clientUs,mediaUs:Math.round(meta.mediaTime*1e6),callbackClientUs:nowUs()};
+   const ref:FrameReference={...evidence,...timing,samples,mediaUs:Math.round(meta.mediaTime*1e6)};
    try{ref.map=estimateClock(evidence.sessionId,samples);}catch{/* Save missing sync explicitly. */}
    if(packet?.sessionId===evidence.sessionId)ref.device=structuredClone(packet.reading);
    if(clip.timeReferences!.length<3600)clip.timeReferences!.push(ref);

@@ -54,6 +54,18 @@ internal static class ManualTimingTests
             var review=await Review(http,s);
             check(Math.Abs(review.Timing!.ElapsedUs!.Value-12_000_000)<=1&&review.Timing.Quality.Contains("估算"),"PC computes selected-frame finish and 12s total using a stored Timy anchor, signed network samples and actual PTS");
             check(run.ElapsedUs==null&&run.Revision==0&&!hub.Engine.Ranking().Any(),"manual estimate stays separate from official time, ranking and result revisions");
+            using var diagnostic=await Post(http,"/api/recording-time-diagnostics",new{heatId=h.Id,recordingId="original",references=4,mapped=0,anchored=4,sources=new{invalid=4}});diagnostic.EnsureSuccessStatusCode();
+            check(run.Reviews.Count==1&&run.Revision==0,"phone time-reference diagnostics never create a review or score");
+            using var foreignDiagnostic=await Post(http,"/api/recording-time-diagnostics",new{heatId=h.Id,recordingId="another"});
+            check(!foreignDiagnostic.IsSuccessStatusCode,"timing diagnostics require the paired recording's ownership");
+            var originalStart=h.Start!;
+            try{
+                h.Start=originalStart with{DeviceTimeUs=originalStart.DeviceTimeUs+15_000_000,HostUs=clock.HostUs+5_000_000};
+                var calculate=typeof(TimingHub).GetMethod("CalculateManualTiming",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!;
+                var before=(ManualTimingResult)calculate.Invoke(hub,[s])!;
+                var after=(ManualTimingResult)calculate.Invoke(hub,[s with{FramePtsUs=7_100_000}])!;
+                check(before.ElapsedUs==null&&before.Reasons.Any(v=>v.Contains("起跑前"))&&Math.Abs(after.ElapsedUs!.Value-2_000_000)<=1,"pre-start recording maps frames after START without declaring its earlier reference a rollback");
+            }finally{h.Start=originalStart;}
             var replay=JsonSerializer.Deserialize<ReviewSubmission>(JsonSerializer.Serialize(s,Wire.Json),Wire.Json)!;
             check((await Review(http,replay)).Revision==1&&run.Reviews.Count==1,"JSON roundtrip and repeated review with nested clock arrays are idempotent");
             using var conflict=await Post(http,"/api/reviews",s with{FramePtsUs=3_100_000});check(!conflict.IsSuccessStatusCode&&run.Reviews.Count==1,"immutable request identifier cannot silently change its chosen frame");
@@ -63,8 +75,9 @@ internal static class ManualTimingTests
             var noAnchor=await Review(http,s with{RequestId="no-anchor",EvidenceId="no-anchor-image",ExpectedReviewRevision=2,TimingEvidence=evidence with{DeviceClockId="unknown"}});
             check(noAnchor.Timing!.ElapsedUs==null,"missing device-clock audit record cannot fabricate a total");
             hub.SetStatus(run.Id,RunState.Dnf,"明确未完成");
-            saved=s with{RequestId="manual-correction",EvidenceId="correction-image",ExpectedReviewRevision=3,FramePtsUs=3_100_000};
+            saved=s with{RequestId="manual-correction",EvidenceId="correction-image",ExpectedReviewRevision=3,FramePtsUs=3_100_000,TimingEvidence=evidence with{ReferenceFrame=frame with{Source="rvfc-callback-estimate"}}};
             check((await Review(http,saved)).Revision==4&&hub.Engine.Get(run.Id).State==RunState.Dnf&&hub.Engine.Get(run.Id).ElapsedUs==null,"append-only frame correction cannot undo DNF or adopt an estimated score");
+            check(hub.Engine.Get(run.Id).Reviews.Last().Timing!.Reasons.Any(v=>v.Contains("回调")),"callback timestamp fallback is explicitly estimated and never described as sensor capture time");
             string csv=Path.Combine(folder,"manual.csv");hub.ExportCsv(csv);check(File.ReadAllText(csv).Contains("人工估算原始微秒")&&File.ReadAllText(csv).Contains("人工视频估算"),"CSV keeps manual-review time and quality in independent columns");
             ws.Abort();
         }

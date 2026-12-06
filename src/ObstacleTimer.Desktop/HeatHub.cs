@@ -51,6 +51,16 @@ public sealed partial class TimingHub
             var review = Mutate("videoReviewed", () => Engine.SubmitReview(s, CalculateManualTiming(s)));
             await c.Response.WriteAsJsonAsync(new { accepted = true, review }, Wire.Json);
         });
+        app.MapPost("/api/recording-time-diagnostics", async (HttpContext c) =>
+        {
+            using var doc=await JsonDocument.ParseAsync(c.Request.Body,new JsonDocumentOptions{MaxDepth=16},c.RequestAborted);
+            var data=doc.RootElement;
+            if(data.GetRawText().Length>16384)throw new DomainException("时间诊断过大");
+            lock(gate){var h=Engine.GetHeat(data.GetProperty("heatId").GetString()!);
+                if(h.DeviceId!=Device(c)||h.RecordingId!=data.GetProperty("recordingId").GetString())throw new DomainException("录像归属不符");
+                store.Log("phoneTimingDiagnostic",data);}
+            await c.Response.WriteAsJsonAsync(new{accepted=true},Wire.Json);
+        });
         app.MapMethods("/api/heat-evidence/{id}/{kind}", ["GET", "POST"], UploadEvidence);
     }
 }

@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState,useSyncExternalStore,type PointerEvent as ReactPointerEvent} from 'react';
 import {vision,defaultVision} from './vision';
 import {APP_VERSION} from './protocol';
-import {deviceTime,elapsedTime,reviewTime} from './manual-time.mjs';
+import {deviceTime,elapsedTime,reviewTime,firstTimedFrameIndex,referenceDiagnostics} from './manual-time.mjs';
 import {offlineAnalysis,saveManualCandidate} from './offline-analysis';
 import {link} from './link';import {CameraCapture} from './capture';import {frameTimes,presentedFrame} from './frame-index';
 import {listClips,listOutbox,listVision,patchClip,saveOutbox,videoBlob} from './storage';import {id,nowUs,allCaptured,formatTime,type Clip,type Submission,type HeatView} from './types';
@@ -12,7 +12,7 @@ export default function App(){
  const [clip,setClip]=useState<Clip>();const clipRef=useRef<Clip|undefined>(undefined);const [movieUrl,setMovieUrl]=useState('');const urlRef=useRef('');
  const live=useRef<HTMLVideoElement>(null),movie=useRef<HTMLVideoElement>(null),stage=useRef<HTMLDivElement>(null);
  const [dimensions,setDimensions]=useState({width:350,height:262.5}),[frames,setFrames]=useState<number[]>([]),[index,setIndex]=useState(0);
- const [selected,setSelected]=useState<{mediaUs:number;image:Blob}>(),[busy,setBusy]=useState(false);const generation=useRef(0),initializedMovie=useRef('');
+ const [selected,setSelected]=useState<{mediaUs:number;image:Blob}>(),[busy,setBusy]=useState(false);const generation=useRef(0),initializedMovie=useRef(''),initialFrame=useRef(0);
  const [line,setLine]=useState(.5),[zoom,setZoom]=useState(1),[pan,setPan]=useState({x:0,y:0});const pointer=useRef<{x:number;y:number}|undefined>(undefined);
  const [modal,setModal]=useState<'settings'|'recovery'|null>(null),[savedClips,setSavedClips]=useState<Clip[]>([]),[secret,setSecret]=useState(''),[runnerId,setRunnerId]=useState('');const dialog=useRef<HTMLDialogElement>(null);
  const camera=useRef<CameraCapture|null>(null);
@@ -39,7 +39,8 @@ export default function App(){
   if(ticket!==generation.current)return;
   clipRef.current=next;setClip(next);setRunnerId(next.view?.runs[0]?.id??'');setPhase('review');
   const blob=await videoBlob(next);if(ticket!==generation.current)return;if(urlRef.current)URL.revokeObjectURL(urlRef.current);const url=URL.createObjectURL(blob);urlRef.current=url;setMovieUrl(url);
-  const times=await frameTimes(blob);if(ticket!==generation.current)return;setFrames(times);setIndex(0);setScanFrom('0');setScanTo(times.at(-1)?.toFixed(6)??'');setBusy(false);link.notify(`已建立 ${times.length} 个视频时间点；选帧更正需重新核验帧时间映射`);
+  const times=await frameTimes(blob);if(ticket!==generation.current)return;initialFrame.current=firstTimedFrameIndex(next,times);setFrames(times);setIndex(initialFrame.current);setScanFrom('0');setScanTo(times.at(-1)?.toFixed(6)??'');setBusy(false);link.notify(`已建立 ${times.length} 个视频时间点${initialFrame.current?'；已定位起跑后画面':''}；选帧更正需重新核验帧时间映射`);
+  if(next.heatId&&connection.connected)void link.api('/api/recording-time-diagnostics',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({heatId:next.heatId,recordingId:next.id,...referenceDiagnostics(next)})}).catch(()=>{});
  }
  async function seek(frame:number){
   if(!movie.current||!frames.length)return;const target=Math.max(0,Math.min(frame,frames.length-1));setSelected(undefined);setBusy(true);setIndex(target);const ticket=++generation.current;
@@ -47,7 +48,7 @@ export default function App(){
    if(Math.abs(frames[nearest]-t)>.1)throw new Error('呈现帧与索引不一致，请重试');setIndex(nearest);setSelected(actual);
   }catch(error){if(ticket===generation.current)report(error);}finally{if(ticket===generation.current)setBusy(false);}
  }
- function initializeMovie(){if(movieUrl&&frames.length&&movie.current&&movie.current.currentSrc===movieUrl&&movie.current.readyState>=2&&initializedMovie.current!==movieUrl){initializedMovie.current=movieUrl;void seek(0);}}
+ function initializeMovie(){if(movieUrl&&frames.length&&movie.current&&movie.current.currentSrc===movieUrl&&movie.current.readyState>=2&&initializedMovie.current!==movieUrl){initializedMovie.current=movieUrl;void seek(initialFrame.current);}}
  useEffect(()=>{initializeMovie();},[movieUrl,frames.length]);
  async function startManual(){
   if(busy||recording)return;
@@ -72,7 +73,7 @@ export default function App(){
    const timing=reviewTime(current,selected.mediaUs,Math.round(frames[0]*1e6));
    const payload:Submission={requestId:id(),heatId:current.heatId,runId:runnerId,recordingId:current.id,deviceId:link.deviceId,expectedReviewRevision:revision,
     framePtsUs:selected.mediaUs,finishLine:line,evidenceId:id(),visionEventId:run.visionEventId??'',note:`裁判逐帧确认 #${index+1}；视频时间估算需核验`,timingEvidence:timing.evidence};
-   const metadata=new Blob([JSON.stringify({heatId:current.heatId,recordingId:current.id,runId:runnerId,framePtsUs:selected.mediaUs,finishLine:line,videoMime:current.mime,manualTimingPreview:timing,captureTimestampVerified:false})],{type:'application/json'});
+   const metadata=new Blob([JSON.stringify({heatId:current.heatId,recordingId:current.id,runId:runnerId,framePtsUs:selected.mediaUs,finishLine:line,videoMime:current.mime,manualTimingPreview:timing,timingDiagnostics:referenceDiagnostics(current),captureTimestampVerified:false})],{type:'application/json'});
    await saveOutbox({id:payload.requestId,clipId:current.id,payload,image:screenshot,metadata,complete:false,created:Date.now()});
    link.notify(`号码 ${run.athlete.bib} 已保存在本机${timing.elapsedUs==null?'；时间对应待核验':`；估算总用时 ${elapsedTime(timing.elapsedUs,current.view.heat.profile)} 秒，待电脑核验`}；恢复连接后自动补传`);void link.retry();
   }catch(error){report(error);}finally{setBusy(false);}

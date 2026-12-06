@@ -71,7 +71,7 @@ public sealed class CameraValidationProfile
         MaxFrameGapUs is > 0 and <= 20_000 && MinimumConfidence is >= .7 and <= 1 &&
         Math.Abs(UsbDelayCorrectionUs) <= 2_000_000 && Math.Abs(CameraDelayCorrectionUs) <= 2_000_000 &&
         Measurements.Count >= 100 && Measurements.Select(m=>m.Id).Distinct().Count() == Measurements.Count &&
-        Measurements.All(m=>m.Evidence.Length > 0 && m.ReferenceUncertaintyUs is >= 0 and <= 1000 && m.EstimatedUs > 0 && m.ReferenceUs > 0 && Math.Abs(m.EstimatedUs-m.ReferenceUs) <= 10_000) &&
+        Measurements.All(m=>m.Evidence.Length > 0 && m.ReferenceUncertaintyUs is >= 0 and <= 1000 && m.EstimatedUs > 0 && m.ReferenceUs > 0 && Math.Abs(m.EstimatedUs-m.ReferenceUs) <= 10_000 - m.ReferenceUncertaintyUs) &&
         new[]{"normal","congested","long","frame-gap"}.All(c=>Measurements.Any(m=>m.Condition==c));
 }
 
