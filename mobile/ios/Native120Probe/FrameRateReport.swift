@@ -3,7 +3,7 @@ import Foundation
 struct FrameRateReport: Codable {
     let targetFPS = 120
     let frames: Int
-    let dropped: Int
+    let dropped: Int?
     let durationUs: Int64
     let averageFPS: Double?
     let p95GapUs: Int64?
@@ -13,11 +13,13 @@ struct FrameRateReport: Codable {
     let meets120CaptureCheck: Bool
     let timingAccuracyVerified = false
 
-    init(pts: [Int64], dropped: Int) {
+    init(pts: [Int64], dropped: Int?) {
         frames = pts.count; self.dropped = dropped
-        let gaps = zip(pts.dropFirst(), pts).map { $0 - $1 }
-        orderedPTS = !gaps.isEmpty && gaps.allSatisfy { $0 > 0 }
-        durationUs = orderedPTS ? (pts.last! - pts.first!) : 0
+        let differences = zip(pts.dropFirst(), pts).map { $0.subtractingReportingOverflow($1) }
+        let gaps = differences.map(\.partialValue)
+        let span = (pts.last ?? 0).subtractingReportingOverflow(pts.first ?? 0)
+        orderedPTS = !gaps.isEmpty && !span.overflow && differences.allSatisfy { !$0.overflow && $0.partialValue > 0 }
+        durationUs = orderedPTS ? span.partialValue : 0
         averageFPS = durationUs > 0 ? Double(pts.count - 1) * 1_000_000 / Double(durationUs) : nil
         let sorted = gaps.sorted()
         p95GapUs = orderedPTS ? sorted[Int(ceil(Double(sorted.count) * 0.95)) - 1] : nil

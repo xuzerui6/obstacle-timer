@@ -13,4 +13,6 @@ check(!FrameRateReport(pts: Array(pts.prefix(50)), dropped: 0).meets120CaptureCh
 check(!FrameRateReport(pts: [0, 8333, 8333, 16667], dropped: 0).orderedPTS, "duplicate timestamps are not invented unique frames")
 check(FrameRateReport(pts: [], dropped: 0).averageFPS == nil, "empty input has no fabricated frame rate")
 check(!FrameRateReport(pts: [100, 0], dropped: 0).meets120CaptureCheck, "reversed clock timestamps cannot pass")
-print("9 native capture statistics checks passed; synthetic data only")
+check(!FrameRateReport(pts: pts, dropped: nil).meets120CaptureCheck, "recovered recordings with unknown capture drops cannot pass")
+check(!FrameRateReport(pts: [Int64.min, Int64.max], dropped: 0).orderedPTS, "overflowing timestamp spans are rejected without trapping")
+print("11 native capture statistics checks passed; synthetic data only")

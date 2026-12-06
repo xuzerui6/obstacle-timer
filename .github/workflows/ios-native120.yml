@@ -17,6 +17,10 @@ jobs:
           mkdir -p artifacts
           swiftc mobile/ios/Native120Probe/FrameRateReport.swift scripts/native120-tests/main.swift -o artifacts/native120-tests
           artifacts/native120-tests
+      - name: Reproduce and prevent stop-processing timestamp traps
+        run: |
+          swiftc mobile/ios/FinishCamera/MediaFrameIndex.swift mobile/ios/Native120Probe/FrameRateReport.swift scripts/native120-tests/media/main.swift -o artifacts/native120-media-tests
+          artifacts/native120-media-tests
       - name: Build unsigned iPhone app
         run: |
           xcodebuild -project mobile/ios/Native120Probe.xcodeproj -scheme Native120Probe -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath artifacts/ios-120 CODE_SIGNING_ALLOWED=NO build
@@ -28,11 +32,10 @@ jobs:
           ditto -c -k --keepParent Payload Native120Probe-unsigned.ipa
           shasum -a 256 Native120Probe-unsigned.ipa > SHA256.txt
           printf '%s\n' 'UNSIGNED: must be signed before iPhone installation.' 'Probe only: no Timy3 timing, desktop preview, or score submission.' 'A successful build does not validate physical 120fps or timing accuracy.' > READ-BEFORE-INSTALL.txt
-      - name: Preserve symbols and map the original stop-processing trap
+      - name: Preserve release symbols for crash diagnosis
         run: |
           DSYM=artifacts/ios-120/Build/Products/Release-iphoneos/Native120Probe.app.dSYM
           xcrun dwarfdump --uuid "$DSYM"
-          xcrun atos -arch arm64 -o "$DSYM/Contents/Resources/DWARF/Native120Probe" -l 0x100000000 0x100007700 | tee artifacts/native120/stop-symbol.txt
           xcrun llvm-objdump --macho --disassemble --demangle artifacts/ios-120/Build/Products/Release-iphoneos/Native120Probe.app/Native120Probe > artifacts/native120/disassembly.txt
           ditto -c -k --keepParent "$DSYM" artifacts/native120/Native120Probe-symbols.zip
       - uses: actions/upload-artifact@v4
@@ -42,7 +45,6 @@ jobs:
             artifacts/native120/Native120Probe-unsigned.ipa
             artifacts/native120/SHA256.txt
             artifacts/native120/READ-BEFORE-INSTALL.txt
-            artifacts/native120/stop-symbol.txt
             artifacts/native120/disassembly.txt
             artifacts/native120/Native120Probe-symbols.zip
           retention-days: 14

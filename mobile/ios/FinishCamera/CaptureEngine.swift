@@ -107,11 +107,12 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard writing, let mode = mode, let writer = writer, CMSampleBufferDataIsReady(sampleBuffer), let image = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        guard MediaFrameIndex.microseconds(pts) != nil else { reportFailure("相机帧时间戳无效，已保留原片"); return }
         var clientUs = monoUs()
         if let captureClock = session.synchronizationClock {
             let converted = CMSyncConvertTime(pts, from: captureClock, to: CMClockGetHostTimeClock())
-            if converted.isValid && converted.isNumeric {
-                clientUs = Int64((CMTimeGetSeconds(converted) * 1_000_000).rounded())
+            if let convertedUs = MediaFrameIndex.microseconds(converted) {
+                clientUs = convertedUs
                 if abs(clientUs - monoUs()) > 5_000_000 { verified = false }
             } else { verified = false }
         } else { verified = false }
@@ -151,21 +152,28 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                 self.queue.async {
                     do {
                         guard writer.status == .completed else { throw writer.error ?? failure("录像结束失败") }
-                        let video = folder.appendingPathComponent("recording.mp4"), asset = AVURLAsset(url: video)
-                        guard let track = asset.tracks(withMediaType: .video).first else { throw failure("录像缺少视频轨道") }
-                        let reader = try AVAssetReader(asset: asset), output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
-                        reader.add(output); guard reader.startReading() else { throw reader.error ?? failure("无法建立帧索引") }
-                        var pts: [Int64] = []
-                        while let buffer = output.copyNextSampleBuffer() { pts.append(Int64((CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(buffer)) * 1_000_000).rounded())) }
-                        guard reader.status == .completed, !pts.isEmpty else { throw failure("读取视频帧索引失败") }
-                        var valid = self.verified && pts.count == self.captureTimes.count
+                        let video = folder.appendingPathComponent("recording.mp4")
+                        // Persist capture evidence before indexing so a failed index can
+                        // be retried without losing the original or claiming zero drops.
+                        try saveJSON(folder.appendingPathComponent("capture-session.json"), [
+                            "fps": mode.fps, "dropped": self.dropped,
+                            "frameClientUs": self.captureTimes,
+                            "cameraMappingVerified": self.verified,
+                            "startClientUs": self.captureStart, "endClientUs": self.captureEnd])
+                        let pts = try MediaFrameIndex.read(video)
+                        guard pts.count == self.captureTimes.count, pts.count == self.sourcePTS.count else {
+                            throw failure("原片帧数与采集索引不一致；未补造帧时钟，可恢复原片帧率报告")
+                        }
+                        var valid = self.verified
                         if let first = self.sourcePTS.first, pts.count == self.sourcePTS.count {
                             for (i, source) in self.sourcePTS.enumerated() {
-                                let relative = Int64((CMTimeGetSeconds(CMTimeSubtract(source, first)) * 1_000_000).rounded())
+                                guard let relative = MediaFrameIndex.microseconds(CMTimeSubtract(source, first)) else {
+                                    throw failure("采集帧时间戳无效，原片已保留")
+                                }
                                 if abs((pts[i] - pts[0]) - relative) > 500 { valid = false }
                             }
                         }
-                        let times = pts.count == self.captureTimes.count ? self.captureTimes : pts.map { self.captureStart + $0 - pts[0] }
+                        let times = self.captureTimes
                         let record = CaptureRecord(folder: folder, video: video, pts: pts, clientTimes: times, verified: valid,
                             startUs: times[0], endUs: self.captureEnd, fps: mode.fps, width: self.videoWidth, height: self.videoHeight, dropped: self.dropped)
                         try saveJSON(folder.appendingPathComponent("frames.json"), record.metadata)

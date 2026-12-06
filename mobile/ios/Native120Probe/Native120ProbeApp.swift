@@ -52,8 +52,46 @@ import Combine
         } catch { preparing = false; status = "无法保存原片：\(error.localizedDescription)" }
     }
     func tick() { if recording, let start = started { elapsed = Int(Date().timeIntervalSince(start)) } }
-    func stop() { status = "正在封装原片并读取实际帧时间戳…"; capture.stop() }
+    func stop() {
+        guard recording, !preparing else { return }
+        preparing = true; status = "正在封装原片并读取实际帧时间戳…"; capture.stop()
+    }
+    func recoverLastOriginal() {
+        guard !recording, !preparing else { return }
+        preparing = true; status = "正在读取上次原片；不会开启相机…"
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                let base = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                    .appendingPathComponent("Native120Runs", isDirectory: true)
+                let folders = try FileManager.default.contentsOfDirectory(at: base, includingPropertiesForKeys: [.contentModificationDateKey])
+                let originals = try folders.map { folder -> (URL, Date) in
+                    let video = folder.appendingPathComponent("recording.mp4")
+                    let date = try? video.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+                    return (video, date ?? .distantPast)
+                }.filter { FileManager.default.fileExists(atPath: $0.0.path) }.sorted { $0.1 > $1.1 }
+                guard let video = originals.first?.0 else { throw failure("没有可恢复原片") }
+                let pts = try MediaFrameIndex.read(video)
+                let folder = video.deletingLastPathComponent()
+                let sessionFile = folder.appendingPathComponent("capture-session.json")
+                let metadata = try? readJSON(sessionFile)
+                let dropped = (metadata?["dropped"] as? NSNumber)?.intValue
+                let result = FrameRateReport(pts: pts, dropped: dropped)
+                let reportFile = folder.appendingPathComponent("recovered-cadence-report.json")
+                try JSONEncoder().encode(result).write(to: reportFile, options: .atomic)
+                let files = [video, reportFile] + [sessionFile, folder.appendingPathComponent("frames.json")]
+                    .filter { FileManager.default.fileExists(atPath: $0.path) }
+                DispatchQueue.main.async {
+                    self.preparing = false; self.report = result; self.exports = files
+                    self.status = dropped == nil ? "原片帧率报告已恢复；旧版未保存采集丢帧计数，不判定采集通过，也不恢复计时时钟" :
+                        "原片帧率报告已恢复；不补造帧时钟，不生成比赛成绩"
+                }
+            } catch {
+                DispatchQueue.main.async { self.preparing = false; self.status = "原片保留，恢复未完成：\(error.localizedDescription)" }
+            }
+        }
+    }
     private func finished(_ record: CaptureRecord) {
+        preparing = false
         let result = FrameRateReport(pts: record.pts, dropped: record.dropped)
         report = result
         let file = record.folder.appendingPathComponent("cadence-report.json")
@@ -73,7 +111,7 @@ struct Native120Screen: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    Text("必须120fps · 原生相机验机版").font(.title2.bold())
+                    Text("必须120fps · 原生相机验机版 0.1.1").font(.title2.bold())
                     Text("不使用Safari采集，不插帧，不自动降级。录完后按实际原片PTS检查帧率。").foregroundStyle(.secondary)
                     Native120Preview(session: model.capture.session).frame(height: 310).background(.black).clipShape(RoundedRectangle(cornerRadius: 12))
                     Text(model.status).accessibilityIdentifier("captureStatus")
@@ -84,7 +122,7 @@ struct Native120Screen: View {
                     }
                     if model.recording {
                         Text("录像中 · \(model.elapsed)秒").font(.headline).monospacedDigit()
-                        Button("停止并检查原片") { model.stop() }.buttonStyle(.borderedProminent)
+                        Button("停止并检查原片") { model.stop() }.buttonStyle(.borderedProminent).disabled(model.preparing)
                     } else {
                         Button("开始120fps验机录像") { model.start() }.buttonStyle(.borderedProminent)
                             .disabled(model.preparing || model.modes.isEmpty)
@@ -95,12 +133,14 @@ struct Native120Screen: View {
                             Text("平均采集帧率：\(report.averageFPS.map { String(format: "%.3f fps", $0) } ?? "无有效时间轴")")
                             Text("P95帧间隔：\(report.p95GapUs.map { String(format: "%.3f ms", Double($0)/1000) } ?? "—")")
                             Text("最大帧间隔：\(report.maximumGapUs.map { String(format: "%.3f ms", Double($0)/1000) } ?? "—")")
-                            Text("采集/编码丢帧：\(report.dropped)")
+                            Text("采集/编码丢帧：\(report.dropped.map(String.init) ?? "未知（旧录像）")")
                         }.font(.callout).monospacedDigit()
                     }
                     if !model.exports.isEmpty {
                         Button("导出原片与逐帧报告") { model.showExport = true }.buttonStyle(.bordered)
                     }
+                    Button("恢复上次原片报告") { model.recoverLastOriginal() }.buttonStyle(.bordered)
+                        .disabled(model.recording || model.preparing)
                     Text("本版仅验证120fps采集，没有连接Timy3、电脑实时预览或成绩上传。所有原片保留在本机，可通过USB文件共享取回。").font(.footnote).foregroundStyle(.secondary)
                 }.padding()
             }.navigationTitle("120帧验机").task { await model.inspect() }

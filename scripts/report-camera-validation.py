@@ -24,5 +24,7 @@ report={'measurementCount':len(rows),'biasUs':statistics.mean(errors) if errors 
  'conditions':sorted(conditions),'numericThresholdPassed':not failures,'failures':failures,
  'profileSha256':hashlib.sha256(raw).hexdigest(),'note':'仅审核所提供数据的数值条件；实测真实性、参考躯干事件与配置一致性须人工核对。此报告不导入配置，不修改成绩。'}
 a.output.parent.mkdir(parents=True,exist_ok=True);a.output.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
-print(json.dumps(report,ensure_ascii=False,indent=2))
+# Keep diagnostics safe on Windows consoles with a legacy encoding. The report
+# file above remains UTF-8; console encoding must not turn a passing report into 1.
+print(json.dumps(report,ensure_ascii=True,indent=2))
 raise SystemExit(1 if failures else 0)

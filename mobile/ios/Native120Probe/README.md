@@ -10,7 +10,7 @@
 
 ## 没有Mac时的构建
 
-仓库中的[iOS云构建](../../../.github/workflows/ios-native120.yml)使用GitHub标准macOS runner，先运行9项纯时间戳统计回归，再用Xcode构建iPhone App。产物`Native120Probe-unsigned.ipa`与SHA256保存在Actions附件中；没有签名，不能直接点击安装。云端不需要Apple密码、证书或比赛数据。
+仓库中的[iOS云构建](../../../.github/workflows/ios-native120.yml)使用GitHub标准macOS runner，先运行11项纯时间戳统计回归、无效时间戳崩溃复现及真实编码/读取回归，再用Xcode构建iPhone App。产物`Native120Probe-unsigned.ipa`与SHA256保存在Actions附件中；没有签名，不能直接点击安装。云端不需要Apple密码、证书或比赛数据。
 
 本地Mac也可执行：
 
@@ -33,3 +33,11 @@ xcodebuild -project mobile/ios/Native120Probe.xcodeproj -scheme Native120Probe -
 5. 先确认真实原片达到120fps；后续才能将原生采集接入v4多人组次、手机/电脑时间映射、实时预览和复核。此验机包不完成这些比赛功能，也不创建达标配置。
 
 官方依据：[iPhone 17 Pro规格](https://support.apple.com/en-us/125090)、[AVFoundation帧间隔](https://developer.apple.com/documentation/avfoundation/avcapturedevice/activevideominframeduration)、[GitHub标准runner](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)、[Sideloadly安装与签名说明](https://sideloadly.io/faq)。
+
+## 0.1.1 停录修复
+
+两份实机崩溃均为读取原片PTS时的Swift数值转换陷阱。改用有校验的CoreMedia有理数转换；零帧结束标记不当作画面，多帧缓冲区逐样本读取。真实画面的无效时间戳报可恢复错误，不伪造时间或删除原片。封装后先保存采集计数，再建立索引；重复点停录不会重复处理。
+
+「恢复上次原片报告」不打开相机，可读取旧版闪退后留下的最新原片。旧版没有保存的丢帧计数显示未知，不据此宣告采集通过，不重建或估算计时时钟。更新须使用原签名身份覆盖安装，勿卸载原App。
+
+2026-12-06通过USB取回的两段1080×1920原片，按实际MP4样本PTS测得：2228帧、平均119.785fps、P95间隔8.333ms、最大33.333ms；3097帧、平均119.760fps、P95间隔8.333ms、最大50ms。证明原生高帧率采集已经发生，但两段均存在帧间隔缺口，不能宣告稳定120fps验收或10ms计时精度达标。原片与崩溃日志仅留本地，不提交仓库。
