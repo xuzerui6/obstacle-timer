@@ -32,11 +32,13 @@ public sealed partial class TimingHub
                 frame.CallbackClientUs - frame.ClientUs > 2_000_000 || Math.Abs(frame.ClientUs - map.SampledClientUs) > 60_000_000 ||
                 Math.Abs(hostUs - anchor.HostUs) > 3_000_000 || Math.Abs(delta) > 60_000_000)
                 return Missing("帧、USB或网络时间对应已过期/超出可估算范围");
-            long finish = checked(anchor.DeviceTimeUs + hostUs - anchor.HostUs + delta);
+            if(evidence.DelayCorrectionUs is < -2_000_000 or > 2_000_000)return Missing("试验校正超出允许范围（±2000ms）");
+            long uncorrected = checked(anchor.DeviceTimeUs + hostUs - anchor.HostUs + delta);
+            long finish = checked(uncorrected - evidence.DelayCorrectionUs);
             if (finish < start.DeviceTimeUs) return Missing("所选画面在起跑前，请选择起跑后的撞线画面");
             if (finish >= 86_400_000_000) return Missing("起止时间跨午夜，需要人工核验");
             return new(finish, finish - start.DeviceTimeUs, "人工视频估算 · 待核验",
-                ["USB接收延迟未校准", "录像首帧与预览帧对应未验证", frame.Source == "rvfc-captureTime" ? "采集时间来源尚未实测验证" : frame.Source == "rvfc-presentationTime" ? "使用浏览器呈现时间，含相机链路延迟" : "使用帧回调时间估算，含浏览器与相机链路延迟"]);
+                ["USB接收延迟未校准", "录像首帧与预览帧对应未验证", $"试验固定校正{evidence.DelayCorrectionUs/1000d:F3}ms；未经精度验收", frame.Source == "rvfc-captureTime" ? "采集时间来源尚未实测验证" : frame.Source == "rvfc-presentationTime" ? "使用浏览器呈现时间，含相机链路延迟" : "使用帧回调时间估算，含浏览器与相机链路延迟"],uncorrected,evidence.DelayCorrectionUs);
         }
         catch (Exception ex) when (ex is DomainException or OverflowException or ArgumentException)
         { return Missing("时间映射不能计算：" + ex.Message); }

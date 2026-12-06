@@ -38,3 +38,9 @@ test('legacy invalid frame clock can recover from its saved callback and signed 
  const result=reviewTime(c,2.1e6,.1e6);assert.equal(result.elapsedUs,12e6);assert.equal(result.evidence.referenceFrame.source,'rvfc-callback-estimate');assert.equal(c.timeReferences[0].clientUs,0);
  assert.equal(referenceDiagnostics(c).mapped,1);
 });
+test('experimental fixed correction is subtracted once and keeps the uncorrected timestamp',()=>{
+ const c=make();c.delayCorrectionUs=50000;const r=reviewTime(c,2.1e6,.1e6);
+ assert.equal(r.elapsedUs,11950000);assert.equal(r.uncorrectedFinishDeviceTimeUs-r.finishDeviceTimeUs,50000);
+ assert.equal(r.evidence.delayCorrectionUs,50000);assert.equal(c.timeReferences[0].device.deviceTimeUs,43210e6);
+ c.delayCorrectionUs=2e6+1;assert.equal(reviewTime(c,2.1e6,.1e6).elapsedUs,undefined);
+});

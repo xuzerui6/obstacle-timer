@@ -61,8 +61,9 @@ public sealed partial class TimingHub : IAsyncDisposable
     }
     public static string[] Addresses() => NetworkInterface.GetAllNetworkInterfaces()
         .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType != NetworkInterfaceType.Loopback)
-        .OrderBy(n => n.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 ? 0 :
-            n.GetIPProperties().GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork && !g.Address.Equals(IPAddress.Any)) ? 1 : 2)
+        .OrderBy(n => n.Description.Contains("Apple Mobile Device",StringComparison.OrdinalIgnoreCase) ? 0 :
+            n.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 ? 1 :
+            n.GetIPProperties().GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork && !g.Address.Equals(IPAddress.Any)) ? 2 : 3)
         .SelectMany(n => n.GetIPProperties().UnicastAddresses).Where(a => a.Address.AddressFamily == AddressFamily.InterNetwork)
         .Select(a => a.Address.ToString()).Distinct().ToArray();
     public object Snapshot(string? deviceId = null)
@@ -185,6 +186,7 @@ public sealed partial class TimingHub : IAsyncDisposable
         {
             try
             {
+                if(ctx.Request.Path=="/live"||ctx.Request.Path=="/api/live-view/ws") { await next(ctx); return; }
                 if (ctx.Request.Path != "/api/health" && ctx.Request.Path != "/api/pair" && ctx.Request.Path != "/setup" &&
                     ctx.Request.Path != "/camera-ca.cer" && ctx.Request.Path != "/camera-ca.mobileconfig" && ctx.Request.Path != "/" && ctx.Request.Path != "/favicon.ico")
                 {
@@ -237,6 +239,7 @@ public sealed partial class TimingHub : IAsyncDisposable
         server.MapMethods("/api/evidence/{id}/{kind}", ["GET", "POST"], UploadEvidence);
         MapHeatEndpoints(server);
         MapVisionEndpoints(server);
+        MapLivePreview(server);
         await server.StartAsync(lifetime.Token);
         if (Simulation) Engine.TimyOnline = true;
         else bridgeTask = Task.Run(() => WatchBridge(lifetime.Token));
@@ -301,6 +304,7 @@ public sealed partial class TimingHub : IAsyncDisposable
                     else if (type == "recordingStatus")
                         Mutate("recordingStatus", () => { Engine.RecordingUpdate(data.Deserialize<RecordingStatus>(Wire.Json)!, device); return true; });
                     else if(type=="visionStatus")ReceiveVisionDiagnostic(data,device);
+                    else if(type=="previewSignal")await ForwardPreview(data,device);
                     else if (type == "ready")
                     {
                         var ready = data.Deserialize<PhoneReady>(Wire.Json)!;
@@ -491,11 +495,11 @@ public sealed partial class TimingHub : IAsyncDisposable
         static string Cell(string? s) => "\"" + (s ?? "").Replace("\"", "\"\"") + "\"";
         lock (gate)
         {
-            var rows = new List<string> { "组次,组内名次,场次,号码,姓名,队伍,状态,原始微秒,显示秒,精度微秒,舍入,版本,计时质量,终点事件,判读版本,备注,视频事件,视频候选微秒,备份微秒,视频减备份微秒,采用来源,视频核验状态,验证配置,候选来源,原片帧微秒,文件核验状态,人工估算原始微秒,人工估算显示秒,撞线设备时刻估算,人工复核状态" };
+            var rows = new List<string> { "组次,组内名次,场次,号码,姓名,队伍,状态,原始微秒,显示秒,精度微秒,舍入,版本,计时质量,终点事件,判读版本,备注,视频事件,视频候选微秒,备份微秒,视频减备份微秒,采用来源,视频核验状态,验证配置,候选来源,原片帧微秒,文件核验状态,人工估算原始微秒,人工估算显示秒,撞线设备时刻估算,人工复核状态,校正前撞线设备微秒,试验固定校正微秒" };
             foreach (var r in Engine.Runs)
                 rows.Add(string.Join(',', new[] { Cell(r.HeatId == null ? "旧版记录" : Engine.GetHeat(r.HeatId).Name), RaceEngine.RankOf(r, Engine.Runs.Where(member => member.HeatId == r.HeatId))?.ToString() ?? "", Cell(r.Id), Cell(r.Athlete.Bib), Cell(r.Athlete.Name), Cell(r.Athlete.Team), Cell(r.State.ToString()),
                     r.ElapsedUs?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "", r.ElapsedUs.HasValue ? r.Profile?.Format(r.ElapsedUs.Value) ?? (r.ElapsedUs.Value / 1_000_000d).ToString("F2", System.Globalization.CultureInfo.InvariantCulture) : "",
-                    r.Profile?.UnitUs.ToString() ?? "", r.Profile?.Rounding.ToString() ?? "", r.Revision.ToString(), Cell(r.Quality), Cell(r.FinishEventId), r.Reviews.Count.ToString(), Cell(r.Revisions.LastOrDefault()?.Note), Cell(r.VisionEventId), Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.EstimatedElapsedUs?.ToString()??"", r.BackupElapsedUs?.ToString()??"", (Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.EstimatedElapsedUs-r.BackupElapsedUs)?.ToString()??"",Cell(r.OfficialSource),Cell(r.VisionStatus),Cell(Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.ValidationId),Cell(Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.Submission.Origin),Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.Submission.OriginalFramePtsUs?.ToString()??"",Cell(Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.FileVerificationState), r.Reviews.LastOrDefault()?.Timing?.ElapsedUs?.ToString()??"", r.Reviews.LastOrDefault()?.Timing?.ElapsedUs is {} manual ? r.Profile?.Format(manual)??(manual/1_000_000m).ToString("F2",System.Globalization.CultureInfo.InvariantCulture):"", r.Reviews.LastOrDefault()?.Timing?.FinishDeviceTimeUs is {} finish ? LiveRaceClock.FormatDeviceTime(finish):"", Cell(r.Reviews.LastOrDefault()?.Timing?.Quality) }));
+                    r.Profile?.UnitUs.ToString() ?? "", r.Profile?.Rounding.ToString() ?? "", r.Revision.ToString(), Cell(r.Quality), Cell(r.FinishEventId), r.Reviews.Count.ToString(), Cell(r.Revisions.LastOrDefault()?.Note), Cell(r.VisionEventId), Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.EstimatedElapsedUs?.ToString()??"", r.BackupElapsedUs?.ToString()??"", (Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.EstimatedElapsedUs-r.BackupElapsedUs)?.ToString()??"",Cell(r.OfficialSource),Cell(r.VisionStatus),Cell(Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.ValidationId),Cell(Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.Submission.Origin),Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.Submission.OriginalFramePtsUs?.ToString()??"",Cell(Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.FileVerificationState), r.Reviews.LastOrDefault()?.Timing?.ElapsedUs?.ToString()??"", r.Reviews.LastOrDefault()?.Timing?.ElapsedUs is {} manual ? r.Profile?.Format(manual)??(manual/1_000_000m).ToString("F2",System.Globalization.CultureInfo.InvariantCulture):"", r.Reviews.LastOrDefault()?.Timing?.FinishDeviceTimeUs is {} finish ? LiveRaceClock.FormatDeviceTime(finish):"", Cell(r.Reviews.LastOrDefault()?.Timing?.Quality), r.Reviews.LastOrDefault()?.Timing?.UncorrectedFinishDeviceTimeUs?.ToString()??"", r.Reviews.LastOrDefault()?.Timing?.DelayCorrectionUs.ToString()??"" }));
             File.WriteAllLines(path, rows, new UTF8Encoding(true));
         }
     }
@@ -503,6 +507,7 @@ public sealed partial class TimingHub : IAsyncDisposable
     {
         if (stopping) return; stopping = true; lifetime.Cancel();
         foreach (var p in sockets.Values) p.Abort();
+        Interlocked.Exchange(ref liveViewer,null)?.Peer.Abort();
         try { if (bridge is { HasExited: false }) bridge.Kill(true); } catch (InvalidOperationException) { }
         if (server != null) { await server.StopAsync(); await server.DisposeAsync(); }
         if (bridgeTask != null) await bridgeTask;

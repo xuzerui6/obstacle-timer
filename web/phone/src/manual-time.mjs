@@ -34,7 +34,7 @@ export function elapsedTime(us,profile={unitUs:10000,rounding:'cut'}){
  return (rounded/1e6).toFixed(Math.round(Math.log10(1e6/q)));
 }
 export function reviewTime(clip,framePtsUs,originalOriginPtsUs){
- const missing=(reason,finishDeviceTimeUs=undefined)=>({reason,quality:'时间对应待核验',finishDeviceTimeUs,elapsedUs:undefined,evidence:undefined}),start=clip?.view?.heat?.start,refs=referencesFor(clip);
+ const missing=(reason,finishDeviceTimeUs=undefined)=>({reason,quality:'时间对应待核验',finishDeviceTimeUs,uncorrectedFinishDeviceTimeUs:undefined,delayCorrectionUs:clip?.delayCorrectionUs??0,elapsedUs:undefined,evidence:undefined}),start=clip?.view?.heat?.start,refs=referencesFor(clip);
  if(!start)return missing('缺少本组 Timy3 起跑事件');
  if(!refs?.length)return missing('此录像没有采集时保存的计时器时间对应');
  if(!Number.isSafeInteger(framePtsUs)||!Number.isSafeInteger(originalOriginPtsUs)||framePtsUs<originalOriginPtsUs)return missing('请先选择有效视频帧');
@@ -49,13 +49,16 @@ export function reviewTime(clip,framePtsUs,originalOriginPtsUs){
   if(device.hostUs>=start.hostUs&&device.deviceTimeUs<start.deviceTimeUs||device.hostUs<start.hostUs&&device.deviceTimeUs-start.deviceTimeUs>3e6)continue;
   const hostUs=Math.round(ref.clientUs+map.offsetUs),delta=framePtsUs-originalOriginPtsUs-(ref.mediaUs-liveOriginMediaUs);
   if(Math.abs(hostUs-device.hostUs)>3e6||Math.abs(delta)>60e6||Math.abs(ref.clientUs-map.sampledClientUs)>60e6||ref.callbackClientUs<ref.clientUs||ref.callbackClientUs-ref.clientUs>2e6)continue;
-  const finishDeviceTimeUs=Math.round(device.deviceTimeUs+hostUs-device.hostUs+delta);
+  const delayCorrectionUs=clip.delayCorrectionUs??0;
+  if(!Number.isSafeInteger(delayCorrectionUs)||Math.abs(delayCorrectionUs)>2e6)return missing('试验校正无效或超过±2000ms');
+  const uncorrectedFinishDeviceTimeUs=Math.round(device.deviceTimeUs+hostUs-device.hostUs+delta);
+  const finishDeviceTimeUs=uncorrectedFinishDeviceTimeUs-delayCorrectionUs;
   if(finishDeviceTimeUs<start.deviceTimeUs){beforeStart??=missing('所选画面在起跑前，请移到起跑后的撞线画面',finishDeviceTimeUs);continue;}
   if(finishDeviceTimeUs>=86400e6)continue;
   const {map:_map,device:_device,...referenceFrame}=ref;
-  return {finishDeviceTimeUs,elapsedUs:finishDeviceTimeUs-start.deviceTimeUs,quality:'人工视频估算 · 待核验',
+  return {finishDeviceTimeUs,uncorrectedFinishDeviceTimeUs,delayCorrectionUs,elapsedUs:finishDeviceTimeUs-start.deviceTimeUs,quality:'人工视频估算 · 待核验',
    reason:'USB延迟、相机链路及录像首帧对应未实测核验',
-   evidence:{deviceClockId:device.id,referenceFrame,liveOriginMediaUs,originalOriginPtsUs,mapping:'preview-origin-estimate-v1'}};
+   evidence:{deviceClockId:device.id,referenceFrame,liveOriginMediaUs,originalOriginPtsUs,mapping:'preview-origin-estimate-v1',delayCorrectionUs}};
  }
  return beforeStart??missing('设备已重连、时钟过期或跨会话；保留截图，不能推算用时');
 }

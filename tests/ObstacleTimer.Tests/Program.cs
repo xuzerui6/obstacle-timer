@@ -160,4 +160,5 @@ MigrationV4Tests.Run(Check);
 await PairingTests.Run(Check);
 await DeviceClockTests.Run(Check);
 await ManualTimingTests.Run(Check);
+await LivePreviewTests.Run(Check);
 Console.WriteLine($"\n{passed} checks passed. Test data: {directory}");

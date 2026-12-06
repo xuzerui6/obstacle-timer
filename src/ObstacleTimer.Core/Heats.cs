@@ -66,8 +66,9 @@ public record RecordingStatus(string HeatId, string RecordingId, bool Recording,
 public record ReviewSubmission(string RequestId, string HeatId, string RunId, string RecordingId, string DeviceId,
     int ExpectedReviewRevision, long FramePtsUs, double FinishLine, string EvidenceId, string Note, string VisionEventId = "", ManualTimingEvidence? TimingEvidence = null);
 public record ManualTimingEvidence(string DeviceClockId, FrameClockEvidence ReferenceFrame,
-    long LiveOriginMediaUs, long OriginalOriginPtsUs, string Mapping = "preview-origin-estimate-v1");
-public record ManualTimingResult(long? FinishDeviceTimeUs, long? ElapsedUs, string Quality, string[] Reasons);
+    long LiveOriginMediaUs, long OriginalOriginPtsUs, string Mapping = "preview-origin-estimate-v1", long DelayCorrectionUs = 0);
+public record ManualTimingResult(long? FinishDeviceTimeUs, long? ElapsedUs, string Quality, string[] Reasons,
+    long? UncorrectedFinishDeviceTimeUs = null, long DelayCorrectionUs = 0);
 public record VideoReview(int Revision, ReviewSubmission Submission, DateTimeOffset CreatedAt, ManualTimingResult? Timing = null);
 public record BindingChange(string Id, string HeatId, string Action, string Note, DateTimeOffset CreatedAt,
     Dictionary<string, string?> Bindings, Dictionary<string, bool>? Ignored = null, Dictionary<string, string>? EventReviews = null,

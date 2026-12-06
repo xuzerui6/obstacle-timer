@@ -12,10 +12,10 @@ host.stdout.setEncoding('utf8');host.stdout.on('data',text=>{incoming+=text;whil
 function command(type,body={}){return new Promise((resolve,reject)=>{const id='qa-'+(++counter);pending.set(id,{resolve,reject});host.stdin.write(JSON.stringify({id,type,...body})+'\n');setTimeout(()=>{if(pending.delete(id))reject(Error('Command timeout '+type));},10000).unref();});}
 async function until(fn,label,timeout=25000){const end=Date.now()+timeout;while(Date.now()<end){if(await fn())return;await new Promise(r=>setTimeout(r,150));}throw Error('Timeout '+label);}
 function pass(name){checks.push(name);console.log('PASS '+name);}
-let browser,context,page,clockTimer;
+let browser,context,page,clockTimer,viewerContext,viewer;
 try{
  await until(()=>existsSync(join(data,'headless-pair.json')),'host');const pair=JSON.parse(readFileSync(join(data,'headless-pair.json'),'utf8'));
- browser=await chromium.launch({headless:true,args:['--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream','--autoplay-policy=no-user-gesture-required']});
+ browser=await chromium.launch({headless:true,args:['--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream=fps=30','--autoplay-policy=no-user-gesture-required']});
  context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:390,height:844},permissions:['camera']});
  if(process.env.INJECT_BAD_FRAME_CLOCK==='1')await context.addInitScript(()=>{
   const original=HTMLVideoElement.prototype.requestVideoFrameCallback;
@@ -28,7 +28,7 @@ try{
   open.onsuccess=()=>{const d=open.result,tx=d.transaction(['clips','chunks','outbox','vision'],'readwrite');tx.objectStore('clips').put({id:'legacy-clip',created:1,chunkCount:1,complete:false,registrationPending:true,mime:'video/webm',width:640,height:480,fps:30,run:{athlete:{name:'旧版保留原片'}}});tx.objectStore('chunks').put({clipId:'legacy-clip',index:0,blob:new Blob(['saved-old-chunk'])});tx.objectStore('outbox').put({id:'legacy-review',clipId:'legacy-clip',created:1,payload:{requestId:'immutable-old-review'},complete:false});tx.objectStore('vision').put({id:'legacy-vision',clipId:'legacy-clip',created:1,payload:{requestId:'immutable-old-vision'},complete:false});tx.oncomplete=()=>d.close();};
  });
  if(mode==='webm')await context.addInitScript(()=>{const original=MediaRecorder.isTypeSupported.bind(MediaRecorder);Object.defineProperty(MediaRecorder,'isTypeSupported',{value:type=>!type.startsWith('video/mp4')&&original(type)});});
- await context.addInitScript(()=>{window.__cameraCalls=0;window.__failCameraOnce=false;window.__dropReady=false;if(navigator.mediaDevices){const original=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);navigator.mediaDevices.getUserMedia=(...args)=>{window.__cameraCalls++;if(window.__failCameraOnce){window.__failCameraOnce=false;return Promise.reject(new DOMException('模拟相机权限拒绝','NotAllowedError'));}return original(...args);};}const send=WebSocket.prototype.send;WebSocket.prototype.send=function(data){if(window.__dropReady){try{if(JSON.parse(data).type==='recordingReady'){window.__dropReady=false;return;}}catch{}}return send.call(this,data);};});
+ await context.addInitScript(()=>{window.__cameraCalls=0;window.__failCameraOnce=false;window.__dropReady=false;window.__reject120=false;if(navigator.mediaDevices){const original=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);navigator.mediaDevices.getUserMedia=(...args)=>{window.__cameraCalls++;if(window.__reject120&&args[0]?.video?.frameRate?.exact===120)return Promise.reject(new DOMException('模拟不支持120fps','OverconstrainedError'));if(window.__failCameraOnce){window.__failCameraOnce=false;return Promise.reject(new DOMException('模拟相机权限拒绝','NotAllowedError'));}return original(...args);};}const send=WebSocket.prototype.send;WebSocket.prototype.send=function(data){if(window.__dropReady){try{if(JSON.parse(data).type==='recordingReady'){window.__dropReady=false;return;}}catch{}}return send.call(this,data);};});
  page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error'&&!m.text().includes('ERR_INTERNET_DISCONNECTED'))errors.push(m.text());});
  page.on('request',r=>{if(r.method()==='POST'&&r.url().includes('/video?'))uploads.push(r.url());});
  await page.goto(pair.https+'/phone/');await page.getByRole('heading',{name:'等待电脑创建组次'}).waitFor();assert.match(await page.title(),/终点相机/);
@@ -43,6 +43,9 @@ try{
  const a=await command('athlete',{bib:'1',name:'集体选手甲'}),b=await command('athlete',{bib:'2',name:'集体选手乙'});
  const outbox=()=>page.evaluate(()=>new Promise((resolve,reject)=>{const request=indexedDB.open('obstacle-finish-v1',3);request.onsuccess=()=>{const db=request.result,r=db.transaction('outbox').objectStore('outbox').getAll();r.onsuccess=()=>{db.close();resolve(r.result.map(x=>({complete:x.complete,runId:x.payload.runId,heatId:x.payload.heatId})));};r.onerror=()=>reject(r.error);};request.onerror=()=>reject(request.error);}));
  async function runHeat(number,offline){
+  // Fake camera flow deliberately opts into 30fps; it is never a 120fps validation.
+  await page.getByLabel('录像帧率',{exact:true}).selectOption('30');
+  if(process.env.E2E_PREVIEW==='1')await page.getByLabel('固定延迟校正毫秒').fill('50');
   const h=await command('prepareHeat',{athleteIds:[a.id,b.id]});await page.getByRole('heading',{name:'网页测试组 · 2 人'}).waitFor();
   const early=process.env.START_AFTER_RECORDING==='1';
   const stamp=us=>{const cs=Math.floor(us/10000);return `${String(Math.floor(cs/360000)).padStart(2,'0')}:${String(Math.floor(cs/6000)%60).padStart(2,'0')}:${String(Math.floor(cs/100)%60).padStart(2,'0')}.${String(cs%100).padStart(2,'0')}`;};
@@ -59,6 +62,17 @@ try{
   await until(async()=>{const state=await command('snapshot');return state.currentHeat.heat.state===(early?'armed':'running')&&state.currentHeat.heat.recordingId.length>0;},'late recording acknowledgment');
   if(early){await new Promise(r=>setTimeout(r,2300));actualStart=Math.floor((startDevice+(Date.now()-startedAt)*10)/100)*10000;await command('impulse',{raw:`0001 C0M ${stamp(actualStart)} 00`});pass(`heat ${number}: actual shared START arrives after recording and saved time references`);}
   pass(`heat ${number}: one manual click opens and records after C0 without resetting race`);
+  if(viewer){
+   const visible=()=>viewer.evaluate(()=>{const v=document.querySelector('video');return !!v.srcObject&&v.videoWidth>0&&v.currentTime>0;});
+   await until(visible,'real WebRTC preview frames',30000);assert.match(await viewer.title(),/手机实时画面/);
+   assert.equal(await viewer.locator('vite-error-overlay').count(),0);assert.equal(await viewer.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+   await viewer.screenshot({path:join(output,`desktop-live-heat-${number}.png`),fullPage:true});pass('real peer-to-peer video renders in the local desktop viewer');
+   if(number===1){
+    await viewer.close();assert.equal(await page.locator('.recording-indicator').isVisible(),true);pass('closing desktop preview never stops the independent original recording');
+    viewer=await viewerContext.newPage();viewer.on('pageerror',e=>errors.push(e.message));await viewer.goto(`http://127.0.0.1:${port}/live`);await until(visible,'reopened preview');pass('reopening desktop preview reconnects to the existing camera without another capture request');
+    await page.getByRole('button',{name:'采样连接延迟与波动',exact:true}).click();await until(()=>page.getByLabel('有线时间诊断').innerText().then(t=>/次采样/.test(t)),'timing probe',12000);pass('connection probe collects real browser round trips without an automatic one-way correction');
+   }
+  }
   if(process.env.PORTRAIT==='1'){const state=await command('snapshot');assert.ok(state.currentHeat.heat.capture.height>state.currentHeat.heat.capture.width);pass(`heat ${number}: portrait camera dimensions remain portrait in raw metadata`);}
   await new Promise(r=>setTimeout(r,700));let s=await command('impulse',{raw:`0001 C1M ${stamp(actualStart+1700000)} 00`});
   await page.locator('.recording-indicator').waitFor();assert.equal(await page.getByRole('button',{name:'结束整组录像',exact:true}).isVisible(),true);pass(`heat ${number}: first finish does not stop group recording`);
@@ -71,6 +85,7 @@ try{
   if(offline){await context.setOffline(true);await until(async()=>!(await page.locator('.connection').innerText()).includes('电脑已连接'),'offline WebSocket');}
   await page.getByRole('button',{name:'结束整组录像',exact:true}).click();await page.getByRole('combobox',{name:'截图所属选手'}).waitFor();await until(()=>page.locator('.frame-label').innerText().then(t=>early?/帧 [1-9]\d* \/ [1-9]/.test(t):/帧 1 \/ [1-9]/.test(t)),'presented frame');
   await until(()=>page.locator('.manual-timing strong').innerText().then(t=>/^\d+\.\d+ 秒$/.test(t)),'manual total from recording reference');pass(`heat ${number}: selected frame displays start, estimated finish device time and total`);
+  await page.getByLabel('原片帧率核验').waitFor();pass('original cadence is reported from actual file timestamps separately from requested fps');
   const initialIndex=Number((await page.locator('.frame-label').innerText()).match(/帧 (\d+)/)[1]);if(early){assert.ok(initialIndex>1);pass(`heat ${number}: pre-start movie opens at a post-start frame automatically`);}
   await page.getByRole('button',{name:'下一帧',exact:true}).click();await until(()=>page.locator('.frame-label').innerText().then(t=>t.startsWith(`帧 ${initialIndex+1} /`)),'next actual frame');
   await page.screenshot({path:join(output,`${mode}-heat-${number}-review.png`),fullPage:true});
@@ -83,10 +98,20 @@ try{
   assert.equal(uploads.length-initialUploads,1);pass(`heat ${number}: both screenshots acknowledged, shared original uploaded once`);
   const final=await command('snapshot');assert.deepEqual(final.currentHeat.runs.map(r=>r.elapsedUs),[2110000,1700000]);assert.deepEqual(final.currentHeat.runs.map(r=>r.revision),[1,1]);assert.deepEqual(final.currentHeat.runs.map(r=>r.reviews.length),[1,1]);pass(`heat ${number}: video evidence cannot change hardware time or timing revisions`);
   assert.ok(final.currentHeat.runs.every(r=>r.reviews[0].timing?.elapsedUs>0&&r.reviews[0].timing.quality.includes('估算')));pass(`heat ${number}: PC validates captured clock proof and stores manual total separately from adopted backup`);
+  if(viewer){assert.ok(final.currentHeat.runs.every(r=>{const t=r.reviews[0].timing;return t.delayCorrectionUs===50000&&t.uncorrectedFinishDeviceTimeUs-t.finishDeviceTimeUs===50000;}));pass('PC recomputes and preserves original time while applying the selected 50ms experimental correction exactly once');}
   clearInterval(clockTimer);clockTimer=undefined;
   await command('closeHeat',{heatId:h.id});return h;
  }
  await page.getByText('本地躯干模型就绪 · WASM',{exact:true}).waitFor({timeout:90000});assert.equal(await page.evaluate(()=>window.__cameraCalls),0);pass('local BodyPix model preloads without opening camera');
+ if(process.env.E2E_PREVIEW==='1'){
+  assert.equal(await page.getByLabel('录像帧率',{exact:true}).inputValue(),'120');await page.evaluate(()=>{window.__reject120=true;});
+  await page.getByRole('button',{name:'手动预览并校准终点线',exact:true}).click();await page.getByRole('status').filter({hasText:'无法提供120fps'}).waitFor();
+  assert.equal(await page.evaluate(()=>Array.from(document.querySelectorAll('video')).every(v=>!v.srcObject||!v.srcObject.getTracks().some(t=>t.readyState==='live'))),true);
+  await page.evaluate(()=>{window.__reject120=false;window.__cameraCalls=0;});pass('unsupported mandatory 120fps does not silently record a lower mode');
+  viewerContext=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:1280,height:860}});viewer=await viewerContext.newPage();viewer.on('pageerror',e=>errors.push(e.message));
+  await viewer.goto(`http://127.0.0.1:${port}/live`);await viewer.getByText('相机关闭；等待手机手动开启',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>window.__cameraCalls),0);pass('opening the desktop viewer cannot open the phone camera');
+ }
  const first=await runHeat(1,false);
  await page.reload();await page.getByRole('button',{name:'恢复本机录像',exact:true}).click();await page.getByRole('button',{name:/网页测试组/}).click();await page.getByRole('combobox',{name:'截图所属选手'}).waitFor();await until(()=>page.locator('.frame-label').innerText().then(t=>process.env.START_AFTER_RECORDING==='1'?/帧 [1-9]\d* \//.test(t):t.startsWith('帧 1 /')),'reload frame index');pass('page reload restores one group clip and both athlete reviews');
  await page.getByRole('button',{name:'返回相机，准备下一组',exact:true}).click();await runHeat(2,true);
@@ -94,4 +119,4 @@ try{
  writeFileSync(join(output,mode+'-qa-results.json'),JSON.stringify({browser:'Playwright Chromium; Browser plugin not available',mode,syntheticCamera:true,physicalPhoneValidated:false,viewports:['390x844','768x1024'],checks,data},null,2));
  console.log(`${checks.length} checks passed (${mode})`);
 }catch(error){writeFileSync(join(output,mode+'-failure.json'),JSON.stringify({error:String(error),checks,errors,data},null,2));if(page)await page.screenshot({path:join(output,mode+'-failure.png'),fullPage:true}).catch(()=>{});console.error(error);process.exitCode=1;}
-finally{clearInterval(clockTimer);await context?.close();await browser?.close();try{await command('shutdown');}catch{}host.kill();}
+finally{clearInterval(clockTimer);await viewerContext?.close();await context?.close();await browser?.close();try{await command('shutdown');}catch{}host.kill();}

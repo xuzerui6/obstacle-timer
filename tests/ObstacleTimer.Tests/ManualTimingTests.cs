@@ -54,6 +54,11 @@ internal static class ManualTimingTests
             var review=await Review(http,s);
             check(Math.Abs(review.Timing!.ElapsedUs!.Value-12_000_000)<=1&&review.Timing.Quality.Contains("估算"),"PC computes selected-frame finish and 12s total using a stored Timy anchor, signed network samples and actual PTS");
             check(run.ElapsedUs==null&&run.Revision==0&&!hub.Engine.Ranking().Any(),"manual estimate stays separate from official time, ranking and result revisions");
+            var calculator=typeof(TimingHub).GetMethod("CalculateManualTiming",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!;
+            var corrected=(ManualTimingResult)calculator.Invoke(hub,[s with{TimingEvidence=evidence with{DelayCorrectionUs=50000}}])!;
+            check(corrected.ElapsedUs==11_950_000&&corrected.UncorrectedFinishDeviceTimeUs-corrected.FinishDeviceTimeUs==50000&&corrected.DelayCorrectionUs==50000,"fixed experimental delay is subtracted once while preserving the independently computed original time");
+            var outOfRange=(ManualTimingResult)calculator.Invoke(hub,[s with{TimingEvidence=evidence with{DelayCorrectionUs=2_000_001}}])!;
+            check(outOfRange.ElapsedUs==null&&run.ElapsedUs==null&&run.Revision==0,"out-of-range corrections cannot create candidate or official elapsed times");
             using var diagnostic=await Post(http,"/api/recording-time-diagnostics",new{heatId=h.Id,recordingId="original",references=4,mapped=0,anchored=4,sources=new{invalid=4}});diagnostic.EnsureSuccessStatusCode();
             check(run.Reviews.Count==1&&run.Revision==0,"phone time-reference diagnostics never create a review or score");
             using var foreignDiagnostic=await Post(http,"/api/recording-time-diagnostics",new{heatId=h.Id,recordingId="another"});

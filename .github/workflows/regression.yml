@@ -45,6 +45,11 @@ jobs:
         env:
           FORCE_WEBM: '1'
         run: node web/phone/e2e/field-flow.mjs
+      - name: Desktop live preview, explicit capture modes and timing probe
+        env:
+          E2E_PREVIEW: '1'
+          E2E_OUTPUT: ${{ github.workspace }}\artifacts\ci-browser\preview
+        run: node web/phone/e2e/field-flow.mjs
       - name: Pre-start recording and invalid native frame clocks
         env:
           INJECT_BAD_FRAME_CLOCK: '1'

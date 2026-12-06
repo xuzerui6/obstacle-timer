@@ -15,7 +15,7 @@ export interface Snapshot {protocol:number;appVersion?:string;sessionId:string;t
 export interface Clip extends RetryState {
  id:string;heatId?:string;view?:HeatView;run?:{athlete:Athlete};created:number;recorderStartedClientUs:number;recordingEndClientUs?:number;
  clock?:ClockMap;mime:string;width:number;height:number;fps:number;chunkCount:number;complete:boolean;
- timeReferences?:FrameReference[];timeReferenceIssue?:string;
+ timeReferences?:FrameReference[];timeReferenceIssue?:string;delayCorrectionUs?:number;targetFps?:number;cadence?:any;
  pageClockId:string;previewFrames:{mediaUs:number;presentationUs:number}[];status:string;earlyStop?:boolean;statusPending?:boolean;serverAcknowledged?:boolean;registrationPending?:boolean;model?:string;vision?:VisionSettings;captureFingerprint?:string;frameGeometry?:{width:number;height:number;hashVersion:string};
 }
 export interface Submission {requestId:string;heatId:string;runId:string;recordingId:string;deviceId:string;expectedReviewRevision:number;framePtsUs:number;finishLine:number;evidenceId:string;note:string;visionEventId?:string;timingEvidence?:any}

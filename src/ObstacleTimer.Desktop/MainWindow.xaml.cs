@@ -24,6 +24,11 @@ public partial class MainWindow : Window
     private bool refreshing;
     private int simulatedNumber;
     private Heat? Current => heats.FirstOrDefault(h => h.Id == selectedHeat);
+    private void OpenLivePreview(object sender, RoutedEventArgs e)
+    {
+        try { Process.Start(new ProcessStartInfo($"http://127.0.0.1:{hub.Port}/live") { UseShellExecute = true }); }
+        catch(Exception ex) { MessageLabel.Text="预览未打开："+ex.Message; }
+    }
     public MainWindow(TimingHub hub, Func<long>? displayNow = null)
     {
         this.hub = hub; this.displayNow = displayNow ?? Wire.NowUs; InitializeComponent();Title="障碍竞速 · "+Wire.AppVersion;

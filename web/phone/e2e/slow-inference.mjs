@@ -26,12 +26,13 @@ try{
   window.Worker=class {onmessage=null;onerror=null;constructor(...args){this.inner=new NativeWorker(...args);this.inner.onmessage=e=>setTimeout(()=>this.onmessage?.(e),e.data.type==='analyzed'?1200:0);this.inner.onerror=e=>this.onerror?.(e);}postMessage(data,...rest){if(data.type==='frame'&&window.__forceModelErrors){window.__modelErrors++;queueMicrotask(()=>this.onmessage?.({data:{type:'error',message:'QA 模型故障',requestId:data.requestId,sessionId:data.sessionId}}));}else this.inner.postMessage(data,...rest);}terminate(){this.inner.terminate();}};
   navigator.mediaDevices.getUserMedia=async()=>{
    const bitmap=await createImageBitmap(await (await fetch('/qa-person.jpg')).blob());const canvas=document.createElement('canvas');canvas.width=480;canvas.height=480;const ctx=canvas.getContext('2d');const origin=performance.now();
-   function draw(){ctx.fillStyle='#bcbcbc';ctx.fillRect(0,0,480,480);const x=20+Math.max(0,Math.min(230,(performance.now()-origin-2000)/100));ctx.drawImage(bitmap,690,0,362,861,x,15,190,450);requestAnimationFrame(draw);}draw();return canvas.captureStream(15);
+   function draw(){ctx.fillStyle='#bcbcbc';ctx.fillRect(0,0,480,480);const x=20+Math.max(0,Math.min(230,(performance.now()-origin-2000)/100));ctx.drawImage(bitmap,690,0,362,861,x,15,190,450);requestAnimationFrame(draw);}draw();return canvas.captureStream(30);
   };
  });
  await page.goto(pair.https+'/phone/#secret='+pair.secret);await page.getByText('本地躯干模型就绪 · WASM',{exact:true}).waitFor({timeout:90000});
+ await page.getByLabel('录像帧率',{exact:true}).selectOption('30');
  const a=await command('athlete',{bib:'100',name:'自动候选链路回归'});const h=await command('prepareHeat',{athleteIds:[a.id]});await command('armHeat',{heatId:h.id});await command('impulse',{raw:'0001 C0 12:00:00.00 00'});
- await page.getByLabel('手机已固定在终点线延长线上侧拍').check();await page.getByRole('button',{name:'开启相机并录像',exact:true}).click();
+ await page.getByLabel('手机已固定在终点线延长线上侧拍').check();await page.getByLabel('录像帧率',{exact:true}).selectOption('30');await page.getByRole('button',{name:'开启相机并录像',exact:true}).click();
  await until(async()=>{const state=await command('snapshot'),d=state.visionDiagnostics[0];return d?.captured>100&&d?.analyzed>=3;},'slow inference telemetry',30000);
  const slow=await command('snapshot'),d=slow.visionDiagnostics[0];assert.ok(d.queued<=1);assert.ok(d.captured>d.analyzed*5);assert.equal(slow.currentHeat.heat.recordingLive,true);
  assert.ok(!(await page.locator('main').innerText()).includes('缓冲区过载'));

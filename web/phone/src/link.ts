@@ -1,17 +1,21 @@
 import {PROTOCOL,APP_VERSION} from './protocol';
 import {HttpFailure,UploadYield,retryable,failed,acknowledged} from './retry-policy.mjs';
 import {estimateClock} from './clock.mjs';
+import {LivePreviewPublisher} from './live-preview';
+import {summarizeTimingProbe} from './timing-probe.mjs';
 import {id,nowUs,type ClockMap,type Snapshot,type Outbox,type DeviceClockPacket} from './types';
 import {getClip,listClips,listOutbox,saveClip,saveOutbox,videoBlob,listVision,saveVision,patchClip} from './storage';
 type Sample={id:string;proof:string;t1:number;t2:number;t3:number;t4:number};
-type View={connected:boolean;status:string;snapshot:Snapshot|null;clock:ClockMap|null;deviceClock?:DeviceClockPacket;updateAvailable?:boolean};
+type View={connected:boolean;status:string;snapshot:Snapshot|null;clock:ClockMap|null;deviceClock?:DeviceClockPacket;updateAvailable?:boolean;previewStatus?:string;timingProbe?:any};
 class PhoneLink {
+ readonly preview=new LivePreviewPublisher(data=>this.send('previewSignal',data),previewStatus=>this.publish({previewStatus}));
  uploadError='';recording=false;analysisBusy=false;private largeBusy=false;private verificationBusy=false;private needsPair=false;
  readonly deviceId=localStorage.getItem('obstacle-device')??id();
  private token=localStorage.getItem('obstacle-token')??'';
  private ws?:WebSocket; private listeners=new Set<()=>void>();private samples:Sample[]=[];private requests=new Map<string,number>();
  private view:View={connected:false,status:'',snapshot:null,clock:null};private initialized=false;private uploading=false;
  private lastReceivedUs=0;
+ private probe?:{session:string;samples:Sample[];anchors:any[]};
  constructor(){localStorage.setItem('obstacle-device',this.deviceId);}
  subscribe=(fn:()=>void)=>{this.listeners.add(fn);return()=>this.listeners.delete(fn);};
  snapshot=()=>this.view;
@@ -59,25 +63,45 @@ class PhoneLink {
      this.publish({snapshot:data,updateAvailable:data.appVersion&&data.appVersion!==APP_VERSION,
       deviceClock:incoming&&incoming.sessionId===data.sessionId?current?.reading.id===incoming.id?current:{sessionId:data.sessionId,reading:incoming,receivedClientUs:t4}:undefined});
     }else if(type==='deviceClock'){
+     if(this.probe&&data.sessionId===this.probe.session)this.probe.anchors.push(data.reading);
      if(data.sessionId===this.view.snapshot?.sessionId&&data.reading?.sessionId===data.sessionId&&Number.isSafeInteger(data.reading.deviceTimeUs))
       this.publish({deviceClock:{...data,receivedClientUs:t4}});
     }else if(type==='sync'){
      const t1=this.requests.get(data.id);this.requests.delete(data.id);
      if(t1===data.t1&&data.sessionId===this.view.snapshot?.sessionId){
       this.samples.push({id:data.id,proof:data.proof,t1:t1!,t2:data.t2,t3:data.t3,t4});this.samples=this.samples.slice(-120);
+      if(this.probe&&this.probe.session===data.sessionId)this.probe.samples.push(this.samples.at(-1)!);
       if(this.samples.length>=5)this.publish({clock:estimateClock(data.sessionId,this.samples)});
      }
-    }else if(type==='error')this.notify(data.message);
+    }else if(type==='previewSignal'){void this.preview.receive(data);}
+    else if(type==='error')this.notify(data.message);
     else if(type==='recordingAccepted')this.notify('电脑已确认本组录像；拍到最后一人后再结束录像');
    }catch(error){this.notify(`消息处理失败：${(error as Error).message}`);}
   };
-  ws.onclose=()=>{if(this.ws===ws)this.publish({connected:false,status:'连接已断开，正在保留本机录像；恢复后补传'});};
+  ws.onclose=()=>{if(this.ws===ws){this.preview.disconnected();this.publish({connected:false,status:'连接已断开，正在保留本机录像；恢复后补传'});}};
   ws.onerror=()=>{this.notify('连接失败，文件保留；正在检查配对状态');void this.api('/api/state').catch(()=>{});};
  }
- private disconnect(status:string){const old=this.ws;this.ws=undefined;old?.close();this.publish({connected:false,status});}
+ private disconnect(status:string){const old=this.ws;this.ws=undefined;old?.close();this.preview.disconnected();this.publish({connected:false,status});}
  private sync(){const request=id(),t1=nowUs();this.requests.set(request,t1);for(const [key,time]of this.requests)if(t1-time>1e7)this.requests.delete(key);this.send('sync',{id:request,t1});}
  clock():ClockMap{
   const map=this.view.clock;if(!map||map.samples<5||nowUs()-map.sampledClientUs>6e7)throw new Error('时钟尚未同步，请等待数秒');return structuredClone(map);
+ }
+ async runTimingProbe(){
+  if(this.probe)throw new Error('时间诊断正在进行');
+  if(!this.view.connected||!this.view.snapshot)throw new Error('请先连接电脑');
+  const probe={session:this.view.snapshot.sessionId,samples:[] as Sample[],anchors:[] as any[]};this.probe=probe;
+  this.publish({timingProbe:{running:true,samples:0}});
+  try{
+   for(let i=0;i<60;i++){
+    if(!this.view.connected||this.view.snapshot?.sessionId!==probe.session)throw new Error('连接或电脑会话已改变，请重新采样');
+    this.sync();await new Promise(resolve=>setTimeout(resolve,100));
+   }
+   await new Promise(resolve=>setTimeout(resolve,500));
+   if(!this.view.connected||this.view.snapshot?.sessionId!==probe.session)throw new Error('连接已改变，请重新采样');
+   const result={...summarizeTimingProbe(probe.samples,probe.anchors),running:false,origin:location.origin,created:Date.now()};
+   this.publish({timingProbe:result});return result;
+  }catch(error){this.publish({timingProbe:{running:false,error:(error as Error).message}});throw error;}
+  finally{if(this.probe===probe)this.probe=undefined;}
  }
  clockEvidence(pageClockId:string){return {sessionId:this.view.snapshot?.sessionId??'',pageClockId,mapId:id(),samples:structuredClone(this.samples)};}
  send(type:string,data:unknown){if(this.ws?.readyState===WebSocket.OPEN)this.ws.send(JSON.stringify({type,data}));}

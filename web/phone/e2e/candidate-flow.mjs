@@ -23,12 +23,13 @@ try{
  await page.addInitScript(()=>{
   navigator.mediaDevices.getUserMedia=async()=>{
    const bitmap=await createImageBitmap(await (await fetch('/qa-person.jpg')).blob());const canvas=document.createElement('canvas');canvas.width=480;canvas.height=480;const ctx=canvas.getContext('2d');const origin=performance.now();
-   function draw(){ctx.fillStyle='#bcbcbc';ctx.fillRect(0,0,480,480);const x=20+Math.max(0,Math.min(230,(performance.now()-origin-2000)/100));ctx.drawImage(bitmap,690,0,362,861,x,15,190,450);requestAnimationFrame(draw);}draw();return canvas.captureStream(15);
+   function draw(){ctx.fillStyle='#bcbcbc';ctx.fillRect(0,0,480,480);const x=20+Math.max(0,Math.min(230,(performance.now()-origin-2000)/100));ctx.drawImage(bitmap,690,0,362,861,x,15,190,450);requestAnimationFrame(draw);}draw();return canvas.captureStream(30);
   };
  });
  await page.goto(pair.https+'/phone/#secret='+pair.secret);await page.getByText('本地躯干模型就绪 · WASM',{exact:true}).waitFor({timeout:90000});
+ await page.getByLabel('录像帧率',{exact:true}).selectOption('30');
  const a=await command('athlete',{bib:'100',name:'自动候选链路回归'});const h=await command('prepareHeat',{athleteIds:[a.id]});await command('armHeat',{heatId:h.id});await command('impulse',{raw:'0001 C0 12:00:00.00 00'});
- await page.getByLabel('手机已固定在终点线延长线上侧拍').check();await page.getByRole('button',{name:'开启相机并录像',exact:true}).click();
+ await page.getByLabel('手机已固定在终点线延长线上侧拍').check();await page.getByLabel('录像帧率',{exact:true}).selectOption('30');await page.getByRole('button',{name:'开启相机并录像',exact:true}).click();
  await until(async()=>{const s=await command('snapshot');return s.currentHeat.heat.visionEvents.length>0;},'real BodyPix crossing through complete phone/store/HTTP pipeline',90000);
  await until(async()=>{const state=await command('snapshot');return state.visionDiagnostics.some(d=>d.analyzed>0&&d.generated>0);},'diagnostics after candidate persistence',10000);
  const state=await command('snapshot'),v=state.currentHeat.heat.visionEvents[0];assert.equal(v.eligible,false);assert.ok(v.reasons.some(r=>r.includes('100次')));assert.equal(state.currentHeat.runs[0].elapsedUs,null);
@@ -61,7 +62,7 @@ try{
  await page.getByText('重新检测原片（不打开相机）',{exact:true}).click();await page.getByRole('button',{name:'开始原片补检',exact:true}).click();
  await until(async()=>{const r=await records();return r.analysisJobs.some(j=>j.state==='running');},'second scan starts');
  const next=await command('prepareHeat',{athleteIds:[a.id]});await command('armHeat',{heatId:next.id});await command('impulse',{raw:'0002 C0 12:01:00.00 00'});
- await page.getByRole('button',{name:'返回相机，准备下一组',exact:true}).click();await page.getByRole('button',{name:'开启相机并录像',exact:true}).click();
+ await page.getByRole('button',{name:'返回相机，准备下一组',exact:true}).click();await page.getByLabel('录像帧率',{exact:true}).selectOption('30');await page.getByRole('button',{name:'开启相机并录像',exact:true}).click();
  await until(async()=>{const r=await records();return r.analysisJobs.some(j=>j.state==='paused'&&j.pauseReason==='live');},'live recording preempts offline analysis');
  await command('closeForReview',{heatId:next.id});
  await until(async()=>{const r=await records();return r.analysisJobs.every(j=>j.state==='complete');},'old clip resumes after new recording finishes',120000);
