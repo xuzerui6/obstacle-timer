@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import Darwin
 
 // Only the local fixture's generated CA is trusted in this test transport.
 // Production uses URLSession.shared and the system certificate trust policy.
@@ -16,12 +17,13 @@ final class FixtureTrust: NSObject, URLSessionDelegate {
     }
 }
 @main struct NativeLinkNetworkTests {
-    @MainActor static func wait(_ message: String, _ predicate: () -> Bool) async throws {
+    @MainActor static func wait(_ message: String, _ predicate: () -> Bool, detail: () -> String = { "" }) async throws {
         let deadline = monoUs() + 12_000_000
         while !predicate(), monoUs() < deadline { try await Task.sleep(nanoseconds: 50_000_000) }
-        precondition(predicate(), message); print("PASS \(message)")
+        precondition(predicate(), message + " " + detail()); print("PASS \(message)")
     }
     @MainActor static func main() async throws {
+        setbuf(stdout, nil)
         let folder = URL(fileURLWithPath: CommandLine.arguments[1]), port = try String(contentsOf: folder.appendingPathComponent("port.txt"), encoding: .utf8)
         let trust = FixtureTrust(try Data(contentsOf: folder.appendingPathComponent("root.der")))
         let transport = URLSession(configuration: .ephemeral, delegate: trust, delegateQueue: nil)
@@ -50,7 +52,7 @@ final class FixtureTrust: NSObject, URLSessionDelegate {
         precondition(uploader.status.contains("停录后"))
         print("PASS active capture pauses raw-video transfer")
         uploader.paused = false; await uploader.retry()
-        try await wait("native uploader resumes a lost acknowledgement and confirms the exact original", { uploader.status.contains("完整确认") })
+        try await wait("native uploader resumes a lost acknowledgement and confirms the exact original", { uploader.status.contains("完整确认") }, detail: { uploader.status })
         precondition(FileManager.default.fileExists(atPath: recording.appendingPathComponent("recording.mp4").path))
         print("PASS phone retains the original after computer acknowledgement")
         try await wait("desktop transport is labeled by the actual endpoint interface", { link.transportLabel == "local fixture transport" })

@@ -4,6 +4,7 @@ import https from 'node:https';
 import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
+import {isDeepStrictEqual} from 'node:util';
 const folder=process.argv[2];mkdirSync(folder,{recursive:true});
 writeFileSync(`${folder}/openssl.cnf`,'[req]\ndistinguished_name=dn\nx509_extensions=ext\nprompt=no\n[dn]\nCN=127.0.0.1\n[ext]\nsubjectAltName=IP:127.0.0.1\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,digitalSignature,keyEncipherment,keyCertSign\nextendedKeyUsage=serverAuth\n');
 execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',`${folder}/key.pem`,'-out',`${folder}/root.pem`,'-days','1','-config',`${folder}/openssl.cnf`],{stdio:'ignore'});
@@ -34,7 +35,7 @@ const server=https.createServer({key:readFileSync(`${folder}/key.pem`),cert:read
   if(req.url.startsWith('/api/native/preview')){previewFrames++;return res.end('{"accepted":true}');}
   if(req.url==='/api/native/recordings'){
    const value=JSON.parse(body),old=manifests.get(value.recordingId);
-   if(old&&JSON.stringify(old)!==JSON.stringify(value)){res.statusCode=409;return res.end('{"error":"manifest conflict"}');}
+   if(old&&!isDeepStrictEqual(old,value)){res.statusCode=409;return res.end('{"error":"manifest conflict"}');}
    manifests.set(value.recordingId,value);return res.end('{"accepted":true}');
   }
   const url=new URL(req.url,'https://localhost'),match=url.pathname.match(/^\/api\/native\/recordings\/([^/]+)\/([^/]+)$/);
