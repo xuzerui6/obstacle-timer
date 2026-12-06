@@ -160,8 +160,17 @@ public sealed partial class TimingHub : IAsyncDisposable
         builder.Logging.AddConsole().SetMinimumLevel(LogLevel.Error);
         builder.WebHost.ConfigureKestrel(options =>
         {
-            options.ListenAnyIP(Port);
-            options.ListenAnyIP(HttpsPort, endpoint => endpoint.UseHttps(certificates.Server));
+            if (Simulation)
+            {
+                // Regression hosts never need LAN access or a Windows public-network prompt.
+                options.Listen(IPAddress.Loopback, Port);
+                options.Listen(IPAddress.Loopback, HttpsPort, endpoint => endpoint.UseHttps(certificates.Server));
+            }
+            else
+            {
+                options.ListenAnyIP(Port);
+                options.ListenAnyIP(HttpsPort, endpoint => endpoint.UseHttps(certificates.Server));
+            }
         });
         builder.Services.Configure<Microsoft.AspNetCore.Server.Kestrel.Core.KestrelServerOptions>(o => o.Limits.MaxRequestBodySize = 8 * 1024 * 1024);
         server = builder.Build(); server.UseWebSockets();

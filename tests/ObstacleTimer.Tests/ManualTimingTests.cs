@@ -26,7 +26,10 @@ internal static class ManualTimingTests
         int port=TestPorts.Pair();
         await using(var hub=new TimingHub(folder,port,true))
         {
-            await hub.StartAsync();using var http=await Client(hub,port);using var ws=new ClientWebSocket();ws.Options.RemoteCertificateValidationCallback=(_,_,_,_)=>true;
+            await hub.StartAsync();
+            var listeners=System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Where(p=>p.Port==port||p.Port==port+1).ToArray();
+            check(listeners.Length==2&&listeners.All(p=>p.Address.Equals(System.Net.IPAddress.Loopback)),"simulation regression services bind only loopback and never expose LAN/public listeners");
+            using var http=await Client(hub,port);using var ws=new ClientWebSocket();ws.Options.RemoteCertificateValidationCallback=(_,_,_,_)=>true;
             await ws.ConnectAsync(new Uri($"wss://127.0.0.1:{port+1}/api/ws?access_token={http.DefaultRequestHeaders.Authorization!.Parameter}"),default);
             async Task<JsonElement> Receive(string type)
             {
