@@ -5,25 +5,45 @@ import {APP_VERSION} from './protocol';
 import {link} from './link';
 import {CaptureTimeline} from './capture-timeline';
 import {captureConstraints,validateCaptureRate} from './capture-policy.mjs';
+import {cameraTimeout,cameraError} from './camera-open.mjs';
 export class CameraCapture {
  stream?:MediaStream;recorder?:MediaRecorder;clip?:Clip;private saved=Promise.resolve();private chunk=0;private stopping=false;private wake?:WakeLockSentinel;
  private phase:(phase:string)=>void;private changed:()=>void;private firstSaved?:()=>void;private saveError?:Error;private pulse?:ReturnType<typeof setInterval>;private readySent=false;
  private timeline=new CaptureTimeline();
+ opening=false;issue='';capabilityFps?:number;private previewOnly=false;private openGeneration=0;
  constructor(phase:(phase:string)=>void,changed:()=>void){this.phase=phase;this.changed=changed;}
- async open(video:HTMLVideoElement,targetFps=120){
+ async open(video:HTMLVideoElement,targetFps=120,purpose:'record'|'preview'='record'){
   if(!window.isSecureContext||!navigator.mediaDevices?.getUserMedia)throw new Error('相机需要安全连接，请扫码完成证书信任并打开 HTTPS 页面');
   if(!window.MediaRecorder||!video.requestVideoFrameCallback)throw new Error('浏览器缺少录像或逐帧接口，请使用较新 Safari / Chrome');
-  this.stream?.getTracks().forEach(t=>t.stop());
+  const ticket=++this.openGeneration;this.opening=true;this.issue='';this.changed();
+  link.preview.setStream();this.stream?.getTracks().forEach(t=>t.stop());this.stream=undefined;video.srcObject=null;
   try{
-   this.stream=await navigator.mediaDevices.getUserMedia(captureConstraints(targetFps));
-   validateCaptureRate(this.settings(),targetFps);sessionStorage.setItem('obstacle-target-fps',String(targetFps));
-   video.srcObject=this.stream;await video.play();link.preview.setStream(this.stream);this.phase('preview');this.changed();
-  }catch(error){this.stream?.getTracks().forEach(t=>t.stop());this.stream=undefined;link.preview.setStream();
-   if((error as Error).name==='OverconstrainedError')throw new Error(`当前浏览器无法提供${targetFps}fps，未开始录像。请在采集模式中明确选择60/30fps测试，或改用支持120fps的采集方式`);throw error;}
+   const stream=await cameraTimeout(navigator.mediaDevices.getUserMedia(captureConstraints(targetFps,purpose)),12000,
+    `相机请求超时（${targetFps}fps${purpose==='preview'?'预览':'录像'}）；未开始录像。请查看Safari权限提示，或先用普通预览检查相机能力`,(late:MediaStream)=>late.getTracks().forEach(t=>t.stop())) as MediaStream;
+   if(ticket!==this.openGeneration){stream.getTracks().forEach(t=>t.stop());throw new Error('相机开启已取消');}
+   this.stream=stream;this.previewOnly=purpose==='preview';
+   this.capabilityFps=stream.getVideoTracks()[0]?.getCapabilities?.().frameRate?.max;
+   if(purpose==='record')validateCaptureRate(this.settings(),targetFps);sessionStorage.setItem('obstacle-target-fps',String(targetFps));
+   video.srcObject=stream;await cameraTimeout(video.play(),6000,'相机已取得，但画面启动超时；请重试普通预览');
+   if(ticket!==this.openGeneration)throw new Error('相机开启已取消');
+   link.preview.setStream(stream);this.phase('preview');this.changed();
+  }catch(error){
+   if(ticket===this.openGeneration){this.stream?.getTracks().forEach(t=>t.stop());this.stream=undefined;video.srcObject=null;link.preview.setStream();this.issue=cameraError(error,targetFps,purpose);this.phase('idle');this.changed();}
+   throw new Error(cameraError(error,targetFps,purpose));
+  }finally{if(ticket===this.openGeneration){this.opening=false;this.changed();}}
+ }
+ async prepareRecording(video:HTMLVideoElement,targetFps:number){
+  if(this.stream&&this.capabilityFps!=null&&this.capabilityFps<targetFps-1){
+   this.issue=`当前预览相机的浏览器能力上限为${this.capabilityFps}fps，无法提供${targetFps}fps录像；未开始录像。关闭预览后可重新尝试，或明确选择其他录像模式`;
+   this.changed();throw new Error(this.issue);
+  }
+  if(!this.stream||this.previewOnly)await this.open(video,targetFps,'record');
+  else validateCaptureRate(this.settings(),targetFps);
  }
  settings(){return this.stream?.getVideoTracks()[0]?.getSettings();}
  async start(view:HeatView,video?:HTMLVideoElement,visionSettings:VisionSettings=defaultVision,delayCorrectionUs=0,targetFps=120):Promise<void>{
   if(!this.stream)throw new Error('请先开启相机');if(this.recorder?.state==='recording')throw new Error('已经在录像');
+  if(this.previewOnly)throw new Error('当前为普通预览，请先验证所选录像帧率');validateCaptureRate(this.settings(),targetFps);
   if((await listClips()).some(c=>c.heatId===view.heat.id))throw new Error('本组已有原片，不会覆盖；请恢复录像或新建组次');
   if(!link.snapshot().connected)throw new Error('手机未连接电脑');
   const mime=['video/mp4;codecs=avc1.42E01E','video/mp4','video/webm;codecs=vp8','video/webm'].find(t=>MediaRecorder.isTypeSupported(t));
@@ -57,7 +77,7 @@ export class CameraCapture {
    link.notify('已开始整组录像与躯干候选检测；尚无实测达标配置时保持待核验');
   }catch(error){this.stop(true);throw error;}finally{if(timeout)clearTimeout(timeout);}
  }
- closePreview(){if(this.recorder?.state!=='recording'){link.preview.setStream();this.stream?.getTracks().forEach(t=>t.stop());this.stream=undefined;this.changed();}}
+ closePreview(){if(this.recorder?.state!=='recording'){this.openGeneration++;this.opening=false;link.preview.setStream();this.stream?.getTracks().forEach(t=>t.stop());this.stream=undefined;this.changed();}}
  stop(early=false){if(this.recorder?.state==='recording'&&!this.stopping){this.stopping=true;vision.stop();this.timeline.stop();if(this.clip){this.clip.recordingEndClientUs=nowUs();this.clip.earlyStop=early;}this.recorder.stop();}}
  private async finish(clip:Clip){
   this.timeline.stop();await this.timeline.flush();if(this.pulse)clearInterval(this.pulse);await this.saved;clip.complete=!this.saveError;clip.status=this.saveError?'storage-error':'review';clip.recordingEndClientUs??=nowUs();clip.statusPending=clip.chunkCount>0;

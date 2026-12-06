@@ -28,7 +28,7 @@ try{
   open.onsuccess=()=>{const d=open.result,tx=d.transaction(['clips','chunks','outbox','vision'],'readwrite');tx.objectStore('clips').put({id:'legacy-clip',created:1,chunkCount:1,complete:false,registrationPending:true,mime:'video/webm',width:640,height:480,fps:30,run:{athlete:{name:'旧版保留原片'}}});tx.objectStore('chunks').put({clipId:'legacy-clip',index:0,blob:new Blob(['saved-old-chunk'])});tx.objectStore('outbox').put({id:'legacy-review',clipId:'legacy-clip',created:1,payload:{requestId:'immutable-old-review'},complete:false});tx.objectStore('vision').put({id:'legacy-vision',clipId:'legacy-clip',created:1,payload:{requestId:'immutable-old-vision'},complete:false});tx.oncomplete=()=>d.close();};
  });
  if(mode==='webm')await context.addInitScript(()=>{const original=MediaRecorder.isTypeSupported.bind(MediaRecorder);Object.defineProperty(MediaRecorder,'isTypeSupported',{value:type=>!type.startsWith('video/mp4')&&original(type)});});
- await context.addInitScript(()=>{window.__cameraCalls=0;window.__failCameraOnce=false;window.__dropReady=false;window.__reject120=false;if(navigator.mediaDevices){const original=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);navigator.mediaDevices.getUserMedia=(...args)=>{window.__cameraCalls++;if(window.__reject120&&args[0]?.video?.frameRate?.exact===120)return Promise.reject(new DOMException('模拟不支持120fps','OverconstrainedError'));if(window.__failCameraOnce){window.__failCameraOnce=false;return Promise.reject(new DOMException('模拟相机权限拒绝','NotAllowedError'));}return original(...args);};}const send=WebSocket.prototype.send;WebSocket.prototype.send=function(data){if(window.__dropReady){try{if(JSON.parse(data).type==='recordingReady'){window.__dropReady=false;return;}}catch{}}return send.call(this,data);};});
+ await context.addInitScript(()=>{window.__cameraCalls=0;window.__failCameraOnce=false;window.__dropReady=false;window.__reject120=false;window.__hang120=false;if(navigator.mediaDevices){const original=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);navigator.mediaDevices.getUserMedia=(...args)=>{window.__cameraCalls++;if(window.__hang120&&args[0]?.video?.frameRate?.exact===120)return new Promise(()=>{});if(window.__reject120&&args[0]?.video?.frameRate?.exact===120)return Promise.reject(new DOMException('模拟不支持120fps','OverconstrainedError'));if(window.__failCameraOnce){window.__failCameraOnce=false;return Promise.reject(new DOMException('模拟相机权限拒绝','NotAllowedError'));}return original(...args);};}const send=WebSocket.prototype.send;WebSocket.prototype.send=function(data){if(window.__dropReady){try{if(JSON.parse(data).type==='recordingReady'){window.__dropReady=false;return;}}catch{}}return send.call(this,data);};});
  page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error'&&!m.text().includes('ERR_INTERNET_DISCONNECTED'))errors.push(m.text());});
  page.on('request',r=>{if(r.method()==='POST'&&r.url().includes('/video?'))uploads.push(r.url());});
  await page.goto(pair.https+'/phone/');await page.getByRole('heading',{name:'等待电脑创建组次'}).waitFor();assert.match(await page.title(),/终点相机/);
@@ -57,7 +57,18 @@ try{
   assert.equal(await page.evaluate(()=>window.__cameraCalls),0);assert.equal(await page.evaluate(()=>Array.from(document.querySelectorAll('video')).every(v=>!v.srcObject||!v.srcObject.getTracks().some(t=>t.readyState==='live'))),true);
   pass(`heat ${number}: ${early?'armed group allows pre-start recording':'Timy3 starts before camera permission/request'}; camera remains off until manual action`);
   await page.screenshot({path:join(output,mode+'-before-manual-camera.png'),fullPage:true});
-  if(number===1){await page.evaluate(()=>{window.__failCameraOnce=true;});await page.getByRole('button',{name:'开启相机并录像',exact:true}).click();await page.getByRole('status').filter({hasText:'模拟相机权限拒绝'}).waitFor();const failureState=await command('snapshot');assert.equal(failureState.currentHeat.heat.state,early?'armed':'running');assert.equal(failureState.currentHeat.heat.recordingId,'');pass('permission failure preserves group state and permits manual retry');await page.evaluate(()=>{window.__dropReady=true;});}
+  if(number===1){await page.evaluate(()=>{window.__failCameraOnce=true;});await page.getByRole('button',{name:'开启相机并录像',exact:true}).click();await page.getByRole('status').filter({hasText:'Safari相机权限未允许'}).waitFor();const failureState=await command('snapshot');assert.equal(failureState.currentHeat.heat.state,early?'armed':'running');assert.equal(failureState.currentHeat.heat.recordingId,'');pass('permission failure preserves group state and permits manual retry');await page.evaluate(()=>{window.__dropReady=true;});}
+  if(process.env.E2E_PREVIEW==='1'&&number===1){
+   await page.getByLabel('录像帧率',{exact:true}).selectOption('120');await page.evaluate(()=>{window.__reject120=true;});
+   await page.getByRole('button',{name:'手动预览并校准终点线',exact:true}).click();await page.getByLabel('相机预览能力').waitFor();
+   await page.getByRole('button',{name:'开启相机并录像',exact:true}).click();await page.getByRole('alert').filter({hasText:'无法提供120fps录像'}).waitFor();
+   assert.equal((await command('snapshot')).currentHeat.heat.recordingId,'');pass('lower-fps ordinary preview cannot bypass the mandatory 120fps recording check');
+   await page.evaluate(()=>{window.__reject120=false;window.__hang120=true;});
+   await page.getByRole('button',{name:'开启相机并录像',exact:true}).click();await page.getByText('正在请求相机，请查看Safari权限提示…',{exact:true}).waitFor();
+   await page.getByRole('alert').filter({hasText:'相机请求超时'}).waitFor({timeout:16000});
+   assert.equal(await page.getByRole('button',{name:'开启相机并录像',exact:true}).isEnabled(),true);assert.equal((await command('snapshot')).currentHeat.heat.recordingId,'');
+   await page.evaluate(()=>{window.__hang120=false;});await page.getByLabel('录像帧率',{exact:true}).selectOption('30');pass('hung 120fps negotiation shows an inline timeout and enables retry without creating a recording');
+  }
   await page.getByRole('button',{name:'开启相机并录像',exact:true}).click();
   await until(async()=>{const state=await command('snapshot');return state.currentHeat.heat.state===(early?'armed':'running')&&state.currentHeat.heat.recordingId.length>0;},'late recording acknowledgment');
   if(early){await new Promise(r=>setTimeout(r,2300));actualStart=Math.floor((startDevice+(Date.now()-startedAt)*10)/100)*10000;await command('impulse',{raw:`0001 C0M ${stamp(actualStart)} 00`});pass(`heat ${number}: actual shared START arrives after recording and saved time references`);}
@@ -105,9 +116,10 @@ try{
  await page.getByText('本地躯干模型就绪 · WASM',{exact:true}).waitFor({timeout:90000});assert.equal(await page.evaluate(()=>window.__cameraCalls),0);pass('local BodyPix model preloads without opening camera');
  if(process.env.E2E_PREVIEW==='1'){
   assert.equal(await page.getByLabel('录像帧率',{exact:true}).inputValue(),'120');await page.evaluate(()=>{window.__reject120=true;});
-  await page.getByRole('button',{name:'手动预览并校准终点线',exact:true}).click();await page.getByRole('status').filter({hasText:'无法提供120fps'}).waitFor();
-  assert.equal(await page.evaluate(()=>Array.from(document.querySelectorAll('video')).every(v=>!v.srcObject||!v.srcObject.getTracks().some(t=>t.readyState==='live'))),true);
-  await page.evaluate(()=>{window.__reject120=false;window.__cameraCalls=0;});pass('unsupported mandatory 120fps does not silently record a lower mode');
+  await page.getByRole('button',{name:'手动预览并校准终点线',exact:true}).click();await page.getByLabel('相机预览能力').waitFor();
+  assert.equal(await page.getByLabel('录像帧率',{exact:true}).inputValue(),'120');assert.match(await page.getByLabel('相机预览能力').innerText(),/相机报告 30fps/);
+  await page.getByRole('button',{name:'关闭预览相机',exact:true}).click();
+  await page.evaluate(()=>{window.__reject120=false;window.__cameraCalls=0;});pass('ordinary preview opens at its reported fps while the selected recording target stays 120fps');
   viewerContext=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:1280,height:860}});viewer=await viewerContext.newPage();viewer.on('pageerror',e=>errors.push(e.message));
   await viewer.goto(`http://127.0.0.1:${port}/live`);await viewer.getByText('相机关闭；等待手机手动开启',{exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>window.__cameraCalls),0);pass('opening the desktop viewer cannot open the phone camera');

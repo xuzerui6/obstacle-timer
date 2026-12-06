@@ -1,6 +1,6 @@
-export function captureConstraints(fps=120){
+export function captureConstraints(fps=120,purpose='record'){
  if(![120,60,30].includes(fps))throw new Error('请选择120、60或30fps');
- return {audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720},frameRate:{exact:fps}}};
+ return {audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720},frameRate:purpose==='preview'?{ideal:fps,max:fps}:{exact:fps}}};
 }
 export function validateCaptureRate(settings,fps){
  if(!Number.isFinite(settings?.frameRate)||Math.abs(settings.frameRate-fps)>1)

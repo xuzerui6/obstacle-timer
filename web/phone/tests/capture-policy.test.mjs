@@ -1,5 +1,10 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {captureConstraints,validateCaptureRate,recordingCadence} from '../src/capture-policy.mjs';
+test('ordinary preview can negotiate its actual fps without weakening mandatory recording mode',()=>{
+ assert.deepEqual(captureConstraints(120,'preview').video.frameRate,{ideal:120,max:120});
+ assert.equal(captureConstraints(120).video.frameRate.exact,120);
+ assert.throws(()=>validateCaptureRate({frameRate:60},120));
+});
 test('120fps is mandatory by default and a lower mode needs explicit selection',()=>{
  assert.equal(captureConstraints().video.frameRate.exact,120);assert.equal(captureConstraints(60).video.frameRate.exact,60);
  assert.throws(()=>validateCaptureRate({frameRate:60},120),/未开始录像/);assert.throws(()=>validateCaptureRate({},120));
