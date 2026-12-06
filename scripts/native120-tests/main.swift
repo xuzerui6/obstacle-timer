@@ -1,0 +1,16 @@
+import Foundation
+func check(_ value: Bool, _ message: String) { if !value { fatalError(message) }; print("PASS \(message)") }
+let pts = (0...1200).map { Int64((Double($0) * 1_000_000 / 120).rounded()) }
+let good = FrameRateReport(pts: pts, dropped: 0)
+check(good.meets120CaptureCheck && abs(good.averageFPS! - 120) < 0.001, "actual 120fps PTS produce a capture-only check")
+check(!good.timingAccuracyVerified, "120fps never certifies Timy3 clock alignment or 10ms accuracy")
+let slow = FrameRateReport(pts: (0...1200).map { Int64((Double($0) * 1_000_000 / 60).rounded()) }, dropped: 0)
+check(!slow.meets120CaptureCheck && abs(slow.averageFPS! - 60) < 0.001, "60fps cannot be relabelled as 120fps")
+var gap = pts; for i in 600..<gap.count { gap[i] += 8333 }
+check(!FrameRateReport(pts: gap, dropped: 0).meets120CaptureCheck, "a missing frame is rejected even when average fps looks close")
+check(!FrameRateReport(pts: pts, dropped: 1).meets120CaptureCheck, "reported capture or encoder drops prevent a pass")
+check(!FrameRateReport(pts: Array(pts.prefix(50)), dropped: 0).meets120CaptureCheck, "short recordings require another independent test")
+check(!FrameRateReport(pts: [0, 8333, 8333, 16667], dropped: 0).orderedPTS, "duplicate timestamps are not invented unique frames")
+check(FrameRateReport(pts: [], dropped: 0).averageFPS == nil, "empty input has no fabricated frame rate")
+check(!FrameRateReport(pts: [100, 0], dropped: 0).meets120CaptureCheck, "reversed clock timestamps cannot pass")
+print("9 native capture statistics checks passed; synthetic data only")

@@ -40,3 +40,5 @@ SQLite v1/v2/v3 升级前生成 `timing.pre-v4-时间.sqlite`，手机 IndexedDB
 软件回归可通过 `.github/workflows/regression.yml` 在 Windows 重复运行；包括原有158项电脑端/12项网页检查以及新增回归、真实 BodyPix 原片补检和 WPF 操作自动化。实测结果见 [0.5.0缺陷验证](docs/缺陷验证-0.5.0.md)。
 
 当前尚缺真实苹果/安卓机型与独立参考测量、标注视频集、现场多人验收。不能以模拟测试、模型成功加载或光电门被手臂提前遮挡的时刻替代躯干过线真值。
+
+原生120fps验机：网页120fps请求失败时，新增独立 [Native120Probe](mobile/ios/Native120Probe/README.md)及GitHub macOS构建。此App只验证原片实际帧率，不接收Timy3或生成成绩；产物未签名，需另行签名安装。云编译通过也不等于iPhone已验证120fps，现有网页与Windows程序继续保留。

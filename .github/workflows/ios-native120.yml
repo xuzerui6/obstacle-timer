@@ -1,0 +1,38 @@
+name: iOS native 120fps probe
+on:
+  push:
+    branches: [main]
+    paths: ['mobile/ios/**', 'scripts/native120-tests/**', '.github/workflows/ios-native120.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify actual timestamp statistics
+        run: |
+          mkdir -p artifacts
+          swiftc mobile/ios/Native120Probe/FrameRateReport.swift scripts/native120-tests/main.swift -o artifacts/native120-tests
+          artifacts/native120-tests
+      - name: Build unsigned iPhone app
+        run: |
+          xcodebuild -project mobile/ios/Native120Probe.xcodeproj -scheme Native120Probe -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath artifacts/ios-120 CODE_SIGNING_ALLOWED=NO build
+      - name: Package unsigned IPA for local signing
+        run: |
+          mkdir -p artifacts/native120/Payload
+          cp -R artifacts/ios-120/Build/Products/Release-iphoneos/Native120Probe.app artifacts/native120/Payload/
+          cd artifacts/native120
+          ditto -c -k --keepParent Payload Native120Probe-unsigned.ipa
+          shasum -a 256 Native120Probe-unsigned.ipa > SHA256.txt
+          printf '%s\n' 'UNSIGNED: must be signed before iPhone installation.' 'Probe only: no Timy3 timing, desktop preview, or score submission.' 'A successful build does not validate physical 120fps or timing accuracy.' > READ-BEFORE-INSTALL.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Native120Probe-unsigned
+          path: |
+            artifacts/native120/Native120Probe-unsigned.ipa
+            artifacts/native120/SHA256.txt
+            artifacts/native120/READ-BEFORE-INSTALL.txt
+          retention-days: 14
