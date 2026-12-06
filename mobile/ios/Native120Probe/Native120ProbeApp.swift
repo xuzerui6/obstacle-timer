@@ -9,6 +9,7 @@ import Combine
 
 @MainActor final class Native120Model: ObservableObject {
     let capture = CaptureEngine()
+    let link = NativeTimyLink()
     @Published var modes: [CaptureMode] = []
     @Published var modeID = -1
     @Published var status = "120fps原生采集验机 · 不连接比赛或生成成绩"
@@ -18,17 +19,37 @@ import Combine
     @Published var recording = false
     @Published var elapsed = 0
     @Published var showExport = false
+    @Published var showScanner = false
+    @Published var showPairText = false
+    @Published var pairingText = ""
+    @Published var liveDeviceTime = "—"
+    @Published var selectedFrame = 0.0
+    @Published var frameImage: UIImage?
+    @Published var frameLabel = "录完后逐帧复核"
+    @Published var alignedTime: NativeAlignedTime?
+    @Published var finishLine = 0.5
+    @Published var bib = ""
+    private var record: CaptureRecord?
+    private var alignment: NativeAlignmentArchive?
+    private var generator: AVAssetImageGenerator?
+    private let decodeQueue = DispatchQueue(label: "native.timy.frame-review", qos: .userInitiated)
+    private var generation = 0
+    private var decodedFrameIndex: Int?
     private var permissionsChecked = false
     private var started: Date?
     private var observations = Set<AnyCancellable>()
 
     init() {
         capture.$recording.receive(on: DispatchQueue.main).sink { [weak self] in self?.recording = $0 }.store(in: &observations)
+        link.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &observations)
         capture.onFirst = { [weak self] _, mode, _ in
             self?.started = Date(); self?.status = "正在保存原片：\(mode.label)，请录制至少10秒"
         }
         capture.onStop = { [weak self] record in self?.finished(record) }
-        capture.onError = { [weak self] message in self?.preparing = false; self?.status = message }
+        capture.onError = { [weak self] message in
+            self?.preparing = false; self?.status = message
+            do { _ = try self?.link.finishRecording() } catch { self?.status = message + "；时间记录保存失败：\(error.localizedDescription)" }
+        }
     }
     func inspect() async {
         guard !permissionsChecked else { return }; permissionsChecked = true; preparing = true
@@ -45,13 +66,22 @@ import Combine
                 .appendingPathComponent("Native120Runs", isDirectory: true)
             let folder = base.appendingPathComponent(newID(), isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try link.beginRecording(folder: folder)
             report = nil; exports = []; elapsed = 0; started = nil; preparing = true
+            record = nil; alignment = nil; generator = nil; frameImage = nil; alignedTime = nil; generation += 1
             status = "正在配置原生120fps相机…"
             capture.start(folder: folder, mode: mode)
             preparing = false
         } catch { preparing = false; status = "无法保存原片：\(error.localizedDescription)" }
     }
-    func tick() { if recording, let start = started { elapsed = Int(Date().timeIntervalSince(start)) } }
+    func tick() {
+        if recording, let start = started { elapsed = Int(Date().timeIntervalSince(start)) }
+        liveDeviceTime = Self.deviceText(link.liveTime()?.deviceTimeUs)
+    }
+    static func deviceText(_ us: Int64?) -> String {
+        guard let us, us >= 0 else { return "—" }
+        return String(format: "%02lld:%02lld:%02lld.%03lld", us / 3_600_000_000, us / 60_000_000 % 60, us / 1_000_000 % 60, us % 1_000_000 / 1000)
+    }
     func stop() {
         guard recording, !preparing else { return }
         preparing = true; status = "正在封装原片并读取实际帧时间戳…"; capture.stop()
@@ -59,12 +89,13 @@ import Combine
     func recoverLastOriginal() {
         guard !recording, !preparing else { return }
         preparing = true; status = "正在读取上次原片；不会开启相机…"
+        record = nil; alignment = nil; generator = nil; frameImage = nil; alignedTime = nil; decodedFrameIndex = nil; generation += 1
         DispatchQueue.global(qos: .userInitiated).async {
             do {
                 let base = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
                     .appendingPathComponent("Native120Runs", isDirectory: true)
                 let folders = try FileManager.default.contentsOfDirectory(at: base, includingPropertiesForKeys: [.contentModificationDateKey])
-                let originals = try folders.map { folder -> (URL, Date) in
+                let originals = folders.map { folder -> (URL, Date) in
                     let video = folder.appendingPathComponent("recording.mp4")
                     let date = try? video.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
                     return (video, date ?? .distantPast)
@@ -78,10 +109,13 @@ import Combine
                 let result = FrameRateReport(pts: pts, dropped: dropped)
                 let reportFile = folder.appendingPathComponent("recovered-cadence-report.json")
                 try JSONEncoder().encode(result).write(to: reportFile, options: .atomic)
-                let files = [video, reportFile] + [sessionFile, folder.appendingPathComponent("frames.json")]
+                let recovered = try? CaptureRecord.load(folder)
+                let alignment = try? JSONDecoder().decode(NativeAlignmentArchive.self, from: Data(contentsOf: folder.appendingPathComponent("timy-alignment.json")))
+                let files = [video, reportFile] + [sessionFile, folder.appendingPathComponent("frames.json"), folder.appendingPathComponent("timy-alignment.json")]
                     .filter { FileManager.default.fileExists(atPath: $0.path) }
                 DispatchQueue.main.async {
                     self.preparing = false; self.report = result; self.exports = files
+                    if let recovered { self.openReview(recovered, alignment: alignment) }
                     self.status = dropped == nil ? "原片帧率报告已恢复；旧版未保存采集丢帧计数，不判定采集通过，也不恢复计时时钟" :
                         "原片帧率报告已恢复；不补造帧时钟，不生成比赛成绩"
                 }
@@ -96,24 +130,102 @@ import Combine
         report = result
         let file = record.folder.appendingPathComponent("cadence-report.json")
         do {
+            let alignmentFile = try link.finishRecording()
+            let archive = try alignmentFile.map { try JSONDecoder().decode(NativeAlignmentArchive.self, from: Data(contentsOf: $0)) }
             try JSONEncoder().encode(result).write(to: file, options: .atomic)
-            exports = [record.video, record.folder.appendingPathComponent("frames.json"), file]
-            status = result.meets120CaptureCheck ? "原片120fps采集检查通过；尚未验证Timy3时间对齐或10ms精度" :
-                result.enoughFrames ? "原片不满足120fps采集检查，请查看间隔与掉帧；文件已保留" : "原片已保留；不足1200帧，请另录至少10秒再检查"
+            exports = [record.video, record.folder.appendingPathComponent("frames.json"), file] + (alignmentFile.map { [$0] } ?? [])
+            openReview(record, alignment: archive)
+            status = "原片和逐帧索引已保存；请选择撞线帧查看Timy3对应时间。掉帧按下方报告保留，不自动生成正式成绩。"
         } catch { status = "原片保留，报告保存失败：\(error.localizedDescription)" }
+    }
+    private func openReview(_ record: CaptureRecord, alignment: NativeAlignmentArchive?) {
+        self.record = record; self.alignment = alignment
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: record.video)); generator.appliesPreferredTrackTransform = true
+        generator.requestedTimeToleranceBefore = CMTime(value: 1, timescale: 1_000_000)
+        generator.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 1_000_000)
+        self.generator = generator; selectFrame(record.pts.count - 1)
+    }
+    var frameCount: Int { record?.pts.count ?? 0 }
+    func selectFrame(_ index: Int) {
+        guard let record, let generator else { return }
+        let index = max(0, min(index, record.pts.count - 1)), pts = record.pts[index]
+        selectedFrame = Double(index); frameImage = nil; alignedTime = nil; decodedFrameIndex = nil; generation += 1
+        let request = generation
+        frameLabel = "正在解码第\(index + 1)/\(record.pts.count)帧…"
+        decodeQueue.async {
+            do {
+                var actual = CMTime.zero
+                let cg = try generator.copyCGImage(at: CMTime(value: pts, timescale: 1_000_000), actualTime: &actual)
+                guard let actualUs = MediaFrameIndex.microseconds(actual), abs(actualUs - pts) <= 2 else { throw failure("解码未对应所选帧，不用近似关键帧代替") }
+                let image = UIImage(cgImage: cg)
+                DispatchQueue.main.async {
+                    guard request == self.generation else { return }
+                    self.frameImage = image; self.decodedFrameIndex = index; self.frameLabel = "帧\(index + 1)/\(record.pts.count) · 原片PTS \(pts)μs"
+                    self.alignedTime = self.alignment?.align(clientUs: record.clientTimes[index], frameClockVerified: record.verified)
+                }
+            } catch {
+                DispatchQueue.main.async { if request == self.generation { self.frameLabel = "帧解码失败：\(error.localizedDescription)" } }
+            }
+        }
+    }
+    func saveFrameReview() {
+        guard let record, let image = frameImage, decodedFrameIndex == Int(selectedFrame) else { status = "请先等待所选帧解码完成"; return }
+        do {
+            let id = newID(), base = record.folder.appendingPathComponent("manual-review-" + id)
+            let json = base.appendingPathExtension("json"), jpg = base.appendingPathExtension("jpg")
+            let index = Int(selectedFrame)
+            var payload: [String: Any] = ["id": id, "bib": bib, "selectedFrame": index, "framePtsUs": record.pts[index],
+                "frameClientUs": record.clientTimes[index], "finishLine": finishLine, "cameraMappingVerified": record.verified,
+                "recordingId": record.folder.lastPathComponent, "timingAccuracyVerified": false]
+            if let alignment { payload["sessionId"] = alignment.sessionId; payload["heatId"] = alignment.heatId }
+            if let time = alignedTime { payload["timing"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(time)) }
+            let rendered = UIGraphicsImageRenderer(size: image.size).image { context in
+                image.draw(at: .zero); let cg = context.cgContext; cg.setStrokeColor(UIColor.green.cgColor); cg.setLineWidth(2)
+                cg.move(to: CGPoint(x: image.size.width * finishLine, y: 0)); cg.addLine(to: CGPoint(x: image.size.width * finishLine, y: image.size.height)); cg.strokePath()
+            }
+            guard let bytes = rendered.jpegData(compressionQuality: 0.95) else { throw failure("截图生成失败") }
+            try bytes.write(to: jpg, options: .atomic); try saveJSON(json, payload)
+            exports.append(contentsOf: [json, jpg]); status = "所选帧、号码和时间依据已另存；原记录保留，未写入电脑正式排名"
+        } catch { status = "保存未完成，原片保留：\(error.localizedDescription)" }
     }
 }
 
 struct Native120Screen: View {
     @StateObject private var model = Native120Model()
-    private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+    private let timer = Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    Text("必须120fps · 原生相机验机版 0.1.1").font(.title2.bold())
+                    Text("120fps · Timy3时间对齐 0.2.0").font(.title2.bold())
                     Text("不使用Safari采集，不插帧，不自动降级。录完后按实际原片PTS检查帧率。").foregroundStyle(.secondary)
-                    Native120Preview(session: model.capture.session).frame(height: 310).background(.black).clipShape(RoundedRectangle(cornerRadius: 12))
+                    Text(model.link.status).font(.callout)
+                    HStack {
+                        Button("扫码连接电脑") { model.showScanner = true }.disabled(model.recording || model.preparing)
+                        Button("粘贴配对链接") { model.showPairText.toggle() }.disabled(model.recording || model.preparing)
+                    }.buttonStyle(.bordered)
+                    if model.showPairText {
+                        TextField("电脑当前完整配对链接", text: $model.pairingText).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        Button("连接电脑") { let text = model.pairingText; model.pairingText = ""; Task { await model.link.pair(text) } }.disabled(model.recording || model.preparing)
+                    }
+                    Text("Timy3最新USB读数：\(Native120Model.deviceText(model.link.latestClock?.deviceTimeUs))").monospacedDigit()
+                    Text("对齐估算时间：\(model.liveDeviceTime)").font(.headline).monospacedDigit()
+                    if let map = model.link.latestMap {
+                        Text(String(format: "网络RTT %.2fms · 偏差波动 %.2fms · 持续更新映射", map.rttUs / 1000, map.jitterUs / 1000)).font(.caption)
+                    }
+                    Text("当前组：\(model.link.currentHeat?.name ?? "未关联") · 起跑 \(Native120Model.deviceText(model.link.currentHeat?.start?.deviceTimeUs))").font(.callout)
+                    ZStack {
+                        if let image = model.frameImage, !model.recording {
+                            GeometryReader { geometry in
+                                let width = min(geometry.size.width, geometry.size.height * image.size.width / image.size.height)
+                                let height = width * image.size.height / image.size.width
+                                ZStack(alignment: .leading) {
+                                    Image(uiImage: image).resizable().frame(width: width, height: height)
+                                    Rectangle().fill(.green).frame(width: 2, height: height).offset(x: width * model.finishLine)
+                                }.frame(width: geometry.size.width, height: geometry.size.height)
+                            }
+                        } else { Native120Preview(session: model.capture.session) }
+                    }.frame(height: 310).background(.black).clipShape(RoundedRectangle(cornerRadius: 12))
                     Text(model.status).accessibilityIdentifier("captureStatus")
                     if !model.modes.isEmpty {
                         Picker("120fps模式", selection: $model.modeID) {
@@ -136,12 +248,28 @@ struct Native120Screen: View {
                             Text("采集/编码丢帧：\(report.dropped.map(String.init) ?? "未知（旧录像）")")
                         }.font(.callout).monospacedDigit()
                     }
+                    if model.frameCount > 0, !model.recording {
+                        Text(model.frameLabel).font(.caption).monospacedDigit()
+                        Slider(value: $model.selectedFrame, in: 0...Double(max(1, model.frameCount - 1)), step: 1) { editing in
+                            if !editing { model.selectFrame(Int(model.selectedFrame)) }
+                        }
+                        HStack {
+                            Button("上一帧") { model.selectFrame(Int(model.selectedFrame) - 1) }
+                            Button("下一帧") { model.selectFrame(Int(model.selectedFrame) + 1) }
+                        }.buttonStyle(.bordered)
+                        Text("终点参考线").font(.caption); Slider(value: $model.finishLine, in: 0...1)
+                        Text("该帧Timy3时间（估算）：\(Native120Model.deviceText(model.alignedTime?.deviceTimeUs))").monospacedDigit()
+                        Text("本组用时（估算）：\(model.alignedTime?.elapsedUs.map { String(format: "%.3f秒", Double($0)/1_000_000) } ?? "—")").font(.headline).monospacedDigit()
+                        Text(model.alignedTime?.reasons.joined(separator: "；") ?? "此录像没有可核验的时间映射；旧原片不补造时钟").font(.caption).foregroundStyle(.orange)
+                        TextField("选手号码（可逐人另存）", text: $model.bib)
+                        Button("保存此帧时间与截图") { model.saveFrameReview() }.disabled(model.frameImage == nil)
+                    }
                     if !model.exports.isEmpty {
                         Button("导出原片与逐帧报告") { model.showExport = true }.buttonStyle(.bordered)
                     }
                     Button("恢复上次原片报告") { model.recoverLastOriginal() }.buttonStyle(.bordered)
                         .disabled(model.recording || model.preparing)
-                    Text("本版仅验证120fps采集，没有连接Timy3、电脑实时预览或成绩上传。所有原片保留在本机，可通过USB文件共享取回。").font(.footnote).foregroundStyle(.secondary)
+                    Text("软件对齐为估算，USB和相机延迟尚未实测校准，不宣称10ms精度。需手动停录；本版判读另存本机，可导出或USB取回，不自动写入电脑正式排名。旧录像、帧时钟和同步样本均保留。").font(.footnote).foregroundStyle(.secondary)
                 }.padding()
             }.navigationTitle("120帧验机").task { await model.inspect() }
                 .onReceive(timer) { _ in model.tick() }
@@ -149,6 +277,9 @@ struct Native120Screen: View {
                     if model.recording { model.stop() }
                 }
                 .sheet(isPresented: $model.showExport) { Native120Export(files: model.exports) }
+                .sheet(isPresented: $model.showScanner) {
+                    NativePairScanner { text in model.showScanner = false; Task { await model.link.pair(text) } }
+                }
         }
     }
 }

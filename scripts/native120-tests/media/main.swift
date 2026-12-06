@@ -56,6 +56,7 @@ let input = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecK
 let adapter = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input,
     sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32ARGB,
                                  kCVPixelBufferWidthKey as String: 64, kCVPixelBufferHeightKey as String: 64])
+input.mediaTimeScale = 1_000_000
 writer.add(input)
 check(writer.startWriting(), "fixture writer starts")
 writer.startSession(atSourceTime: .zero)
@@ -65,7 +66,7 @@ for i in 0..<1201 {
     let deadline = Date().addingTimeInterval(10)
     while !input.isReadyForMoreMediaData && writer.status == .writing && Date() < deadline { Thread.sleep(forTimeInterval: 0.001) }
     precondition(input.isReadyForMoreMediaData, "encoder timed out")
-    guard adapter.append(pixel!, withPresentationTime: CMTime(value: Int64(i), timescale: 120)) else {
+    guard adapter.append(pixel!, withPresentationTime: CMTime(value: Int64(i) * 8_336_667, timescale: 1_000_000_000)) else {
         throw writer.error ?? NSError(domain: "fixture-append", code: 1)
     }
 }
@@ -75,5 +76,7 @@ writer.finishWriting { done.signal() }
 check(done.wait(timeout: .now() + 30) == .success && writer.status == .completed, "fixture original is sealed")
 let pts = try MediaFrameIndex.read(file)
 check(pts.count == 1201, "compressed reader indexes only actual frames")
+check(pts.enumerated().allSatisfy { abs($0.element - MediaFrameIndex.microseconds(CMTime(value: Int64($0.offset) * 8_336_667, timescale: 1_000_000_000))!) <= 1 },
+      "microsecond MP4 time scale preserves fractional camera cadence instead of default 600-tick quantization")
 check(FrameRateReport(pts: pts, dropped: 0).meets120CaptureCheck, "real encoded fixture survives stop indexing without invented timestamps")
 print("Native stop-processing regression passed; generated fixture is not a device accuracy measurement")

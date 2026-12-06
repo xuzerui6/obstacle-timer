@@ -123,6 +123,9 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                     AVVideoExpectedSourceFrameRateKey: mode.fps, AVVideoAllowFrameReorderingKey: false,
                     AVVideoMaxKeyFrameIntervalKey: mode.fps]]
             let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings); input.expectsMediaDataInRealTime = true
+            // The default 600 ticks/sec quantizes PTS by up to ~833us and
+            // breaks correspondence with the original camera/host timestamps.
+            input.mediaTimeScale = 1_000_000
             guard writer.canAdd(input) else { reportFailure("该设备无法编码所选模式"); return }
             writer.add(input); self.input = input
             guard writer.startWriting() else { reportFailure(writer.error?.localizedDescription ?? "编码器启动失败"); return }
@@ -158,6 +161,7 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                         try saveJSON(folder.appendingPathComponent("capture-session.json"), [
                             "fps": mode.fps, "dropped": self.dropped,
                             "frameClientUs": self.captureTimes,
+                            "sourcePtsUs": self.sourcePTS.compactMap { MediaFrameIndex.microseconds($0) },
                             "cameraMappingVerified": self.verified,
                             "startClientUs": self.captureStart, "endClientUs": self.captureEnd])
                         let pts = try MediaFrameIndex.read(video)

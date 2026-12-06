@@ -21,6 +21,18 @@ jobs:
         run: |
           swiftc mobile/ios/FinishCamera/MediaFrameIndex.swift mobile/ios/Native120Probe/FrameRateReport.swift scripts/native120-tests/media/main.swift -o artifacts/native120-media-tests
           artifacts/native120-media-tests
+      - name: Verify per-frame Timy3 clock alignment and session isolation
+        run: |
+          swiftc mobile/ios/Native120Probe/NativeTimeAlignment.swift scripts/native120-tests/alignment/main.swift -o artifacts/native120-alignment-tests
+          artifacts/native120-alignment-tests
+      - name: Verify native HTTPS pairing and v4 text WebSocket synchronization
+        run: |
+          node scripts/native120-tests/network/fixture.mjs artifacts/native-clock-fixture &
+          FIXTURE_PID=$!
+          trap 'kill "$FIXTURE_PID" 2>/dev/null || true' EXIT
+          for i in $(seq 1 100); do test -f artifacts/native-clock-fixture/port.txt && break; sleep 0.1; done
+          swiftc -parse-as-library mobile/ios/Native120Probe/Native120Support.swift mobile/ios/Native120Probe/NativeTimeAlignment.swift mobile/ios/Native120Probe/NativeTimyLink.swift scripts/native120-tests/network/main.swift -o artifacts/native120-network-tests
+          artifacts/native120-network-tests artifacts/native-clock-fixture
       - name: Build unsigned iPhone app
         run: |
           xcodebuild -project mobile/ios/Native120Probe.xcodeproj -scheme Native120Probe -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath artifacts/ios-120 CODE_SIGNING_ALLOWED=NO build
@@ -31,7 +43,7 @@ jobs:
           cd artifacts/native120
           ditto -c -k --keepParent Payload Native120Probe-unsigned.ipa
           shasum -a 256 Native120Probe-unsigned.ipa > SHA256.txt
-          printf '%s\n' 'UNSIGNED: must be signed before iPhone installation.' 'Probe only: no Timy3 timing, desktop preview, or score submission.' 'A successful build does not validate physical 120fps or timing accuracy.' > READ-BEFORE-INSTALL.txt
+          printf '%s\n' 'UNSIGNED: sign using the same identity and update without uninstalling.' 'v0.2.0: native 120fps, local Timy3 software clock alignment and manual per-frame review.' 'No official score submission or desktop live preview. USB/camera latency has not been calibrated.' 'A successful build does not validate physical timing accuracy or a 10ms error bound.' > READ-BEFORE-INSTALL.txt
       - name: Preserve release symbols for crash diagnosis
         run: |
           DSYM=artifacts/ios-120/Build/Products/Release-iphoneos/Native120Probe.app.dSYM
