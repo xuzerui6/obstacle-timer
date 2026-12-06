@@ -15,6 +15,10 @@ private struct NativeSyncReply: Decodable {
 private struct NativeClockPacket: Decodable { let sessionId: String; let reading: NativeDeviceClock }
 private struct NativeEnvelope: Decodable { let type: String }
 private struct NativeCredentials: Codable { let server: URL, token: String }
+struct NativeHTTPError: LocalizedError {
+    let status: Int, message: String
+    var errorDescription: String? { message }
+}
 
 @MainActor final class NativeTimyLink: ObservableObject {
     @Published private(set) var status = "请扫描电脑当前二维码，连接Timy3时间"
@@ -24,6 +28,8 @@ private struct NativeCredentials: Codable { let server: URL, token: String }
     @Published private(set) var currentHeat: NativeHeat?
     @Published private(set) var latestClock: NativeDeviceClock?
     @Published private(set) var latestMap: NativeClockMap?
+    @Published private(set) var transportLabel = "传输接口待电脑确认"
+    @Published private(set) var previewWanted = false
     private(set) var sessionID = ""
     let deviceID: String
     private let persistent: Bool
@@ -31,6 +37,7 @@ private struct NativeCredentials: Codable { let server: URL, token: String }
     private var credentials: NativeCredentials?
     private var socket: URLSessionWebSocketTask?
     private var receiving: Task<Void, Never>?, maintenance: Task<Void, Never>?, burst: Task<Void, Never>?
+    private var polling: Task<Void, Never>?
     private var samples: [NativeSyncSample] = [], maps: [NativeClockMap] = [], anchors: [NativeDeviceClock] = []
     private var pending: [String: Int64] = [:]
     private var connecting = false, needsPair = false
@@ -38,6 +45,7 @@ private struct NativeCredentials: Codable { let server: URL, token: String }
     private var archive: NativeAlignmentArchive?
     private var archiveFolder: URL?
     private let decoder = JSONDecoder()
+    private var previewUploading = false
 
     init(persistent: Bool = true, transport: URLSession = .shared) {
         self.persistent = persistent
@@ -56,6 +64,16 @@ private struct NativeCredentials: Codable { let server: URL, token: String }
                     else { await self.sync() }
                 } else if self.connecting && monoUs() - self.lastReceivedUs > 12_000_000 { self.disconnected("握手超时，正在重连") }
                 else if !self.connecting && !self.needsPair { self.connect() }
+            }
+        }
+        polling = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                guard let self, !Task.isCancelled else { return }
+                if self.connected, let info = try? await self.request("/api/native/session"), let transport = info["transport"] as? [String: Any] {
+                    self.transportLabel = transport["label"] as? String ?? "传输接口未确认"
+                    self.previewWanted = info["previewWanted"] as? Bool ?? false
+                }
             }
         }
     }
@@ -171,7 +189,7 @@ private struct NativeCredentials: Codable { let server: URL, token: String }
     }
     private func disconnected(_ reason: String) {
         receiving?.cancel(); burst?.cancel(); socket?.cancel(with: .goingAway, reason: nil); socket = nil
-        connecting = false; connected = false; status = reason
+        connecting = false; connected = false; previewWanted = false; status = reason
     }
     private func startBurst() {
         burst?.cancel()
@@ -197,6 +215,7 @@ private struct NativeCredentials: Codable { let server: URL, token: String }
         guard archive == nil else { throw failure("上次录像时间记录尚未保存，请先停止并检查原片") }
         let heat = currentHeat?.state != "closed" ? currentHeat : nil
         archive = NativeAlignmentArchive(session: sessionID, heat: heat, maps: maps, anchors: anchors)
+        archive?.clientDeviceId = deviceID
         archiveFolder = folder
         do { try JSONEncoder().encode(archive!).write(to: folder.appendingPathComponent("alignment-initial.json"), options: .atomic) }
         catch { archive = nil; archiveFolder = nil; throw error }
@@ -211,6 +230,28 @@ private struct NativeCredentials: Codable { let server: URL, token: String }
     func liveTime() -> NativeAlignedTime? {
         guard connected, timyOnline else { return nil }
         return NativeAlignmentArchive(session: sessionID, heat: currentHeat, maps: maps, anchors: anchors).align(clientUs: monoUs(), frameClockVerified: true)
+    }
+    func request(_ path: String, method: String = "GET", body: Data? = nil, contentType: String = "application/json") async throws -> [String: Any] {
+        guard let credentials else { throw NativeHTTPError(status: 401, message: "请先扫码配对电脑") }
+        var request = URLRequest(url: credentials.server.appendingPathComponent(path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))), timeoutInterval: 15)
+        // appendingPathComponent escapes '?' as a path character; file upload
+        // endpoints carry explicit checkpoint parameters in the query.
+        guard let url = URL(string: credentials.server.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + path) else { throw failure("请求地址无效") }
+        request.url = url; request.httpMethod = method; request.httpBody = body
+        request.setValue("Bearer \(credentials.token)", forHTTPHeaderField: "Authorization"); request.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        let (bytes, response) = try await transport.data(for: request)
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let value = (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any] ?? [:]
+        guard (200..<300).contains(code) else {
+            if [401, 403].contains(code) { needsPair = true; disconnected("配对已失效，请重新扫码；本机文件保留") }
+            throw NativeHTTPError(status: code, message: value["error"] as? String ?? "电脑请求失败（\(code)）")
+        }
+        return value
+    }
+    func publishPreview(_ bytes: Data, clientUs: Int64) async {
+        guard connected, previewWanted, !previewUploading else { return }
+        previewUploading = true; defer { previewUploading = false }
+        _ = try? await request("/api/native/preview?sessionId=\(sessionID)&clientUs=\(clientUs)", method: "POST", body: bytes, contentType: "image/jpeg")
     }
     private static var keychainQuery: [String: Any] { [kSecClass as String: kSecClassGenericPassword,
         kSecAttrService as String: "cn.obstacletimer.native120probe.timy-link", kSecAttrAccount as String: "paired-server"] }

@@ -1,0 +1,45 @@
+import {chromium} from 'playwright';
+import {spawn} from 'node:child_process';
+import {mkdtempSync,existsSync,readFileSync,mkdirSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {createHash} from 'node:crypto';
+import assert from 'node:assert/strict';
+const root=fileURLToPath(new URL('../../../',import.meta.url)),data=mkdtempSync(join(tmpdir(),'native-monitor-')),port=30000+Math.floor(Math.random()*20000);
+const output=process.env.E2E_OUTPUT??join(root,'artifacts/native-monitor');mkdirSync(output,{recursive:true});
+const dotnet=process.env.DOTNET_PATH??(existsSync(join(root,'.tools/dotnet/dotnet.exe'))?join(root,'.tools/dotnet/dotnet.exe'):'dotnet');
+const host=spawn(dotnet,[join(root,'src/ObstacleTimer.Desktop/bin/Release/net10.0-windows/ObstacleTimer.dll'),'--headless','--simulate','--data',data,'--port',String(port)],{stdio:['pipe','ignore','pipe'],windowsHide:true});host.stderr.on('data',x=>process.stderr.write(x));
+let browser;const checks=[];
+async function until(fn,label,timeout=15000){const end=Date.now()+timeout;while(Date.now()<end){if(await fn())return;await new Promise(r=>setTimeout(r,100));}throw Error('Timeout '+label);}
+function pass(x){checks.push(x);console.log('PASS '+x);}
+try{
+ await until(()=>existsSync(join(data,'headless-pair.json')),'host',60000);
+ const pair=JSON.parse(readFileSync(join(data,'headless-pair.json'),'utf8')),base=`http://127.0.0.1:${port}`;
+ const response=await fetch(base+'/api/pair',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({secret:pair.secret,deviceId:'native-fixture'})});assert.ok(response.ok);const {token}=await response.json();
+ const headers={Authorization:`Bearer ${token}`};
+ async function api(path,init={}){const r=await fetch(base+path,{...init,headers:{...headers,...init.headers}});assert.ok(r.ok,`${path}: ${r.status} ${await r.clone().text()}`);return r.json();}
+ browser=await chromium.launch({headless:true});const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:1280,height:900}});const page=await context.newPage();
+ await page.goto(base+'/phone/desktop.html');
+ await page.evaluate(({port,token})=>new Promise((resolve,reject)=>{const ws=new WebSocket(`wss://127.0.0.1:${port+1}/api/ws?access_token=${token}`);window.fixturePhone=ws;ws.onerror=reject;ws.onmessage=e=>{if(JSON.parse(e.data).type==='state')resolve();};}),{port,token});
+ await until(async()=>(await api('/api/native/session')).previewWanted,'viewer demand');
+ const jpeg=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=640;c.height=360;const ctx=c.getContext('2d');ctx.fillStyle='#237a59';ctx.fillRect(0,0,640,360);ctx.fillStyle='white';ctx.font='24px sans-serif';ctx.fillText('NATIVE PREVIEW FIXTURE',20,100);return c.toDataURL('image/jpeg').split(',')[1];});
+ const preview=()=>fetch(base+`/api/native/preview?sessionId=${pair.sessionId}&clientUs=${Date.now()*1000}`,{method:'POST',headers,body:Buffer.from(jpeg,'base64')});
+ await preview();const timer=setInterval(()=>void preview(),400);
+ try{
+  await page.locator('#native-preview').waitFor({state:'visible'});assert.equal(await page.locator('#native-preview').evaluate(e=>e.naturalWidth),640);pass('native JPEG preview appears in the existing desktop monitor without WebRTC');
+  const video=Buffer.from(await page.evaluate(async()=>{
+   const c=document.createElement('canvas');c.width=320;c.height=180;const ctx=c.getContext('2d');const stream=c.captureStream(30),recorder=new MediaRecorder(stream,{mimeType:'video/mp4'}),chunks=[];
+   recorder.ondataavailable=e=>chunks.push(e.data);const stopped=new Promise(r=>recorder.onstop=r);const timer=setInterval(()=>{ctx.fillStyle=`hsl(${Date.now()%360} 50% 50%)`;ctx.fillRect(0,0,320,180);},30);
+   recorder.start();await new Promise(r=>setTimeout(r,1200));recorder.stop();await stopped;clearInterval(timer);stream.getTracks().forEach(t=>t.stop());return Array.from(new Uint8Array(await new Blob(chunks).arrayBuffer()));
+  }));
+  await api('/api/native/recordings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({recordingId:'native-video-fixture',deviceId:'native-fixture',sessionId:pair.sessionId,heatId:null,createdUtc:new Date().toISOString()})});
+  async function upload(kind,bytes){const hash=createHash('sha256').update(bytes).digest('hex'),split=Math.floor(bytes.length/2);for(const [offset,part]of [[0,bytes.subarray(0,split)],[split,bytes.subarray(split)]])await api(`/api/native/recordings/native-video-fixture/${kind}?offset=${offset}&length=${bytes.length}&sha256=${hash}`,{method:'POST',body:part});}
+  await upload('frames',Buffer.from('{"fixture":true}'));await upload('alignment',Buffer.from('{"timingAccuracyVerified":false}'));await upload('video',video);
+  await page.getByRole('button',{name:'回放原片'}).waitFor();pass('completed original appears only after checksum acknowledgement and independent time-evidence receipt');
+  await page.getByRole('button',{name:'回放原片'}).click();await until(()=>page.locator('#original').evaluate(e=>e.readyState>=2),'verified MP4 playback');
+  await page.locator('#original').evaluate(e=>{e.currentTime=.5;});await until(()=>page.locator('#original').evaluate(e=>Math.abs(e.currentTime-.5)<.1&&!e.seeking),'range seek');pass('computer plays and seeks the exact synchronized MP4 original');
+  await page.screenshot({path:join(output,'native-monitor.png'),fullPage:true});
+ }finally{clearInterval(timer);}
+ writeFileSync(join(output,'native-monitor-results.json'),JSON.stringify({checks,syntheticFixture:true,physicalPhoneValidated:false},null,2));
+}finally{await browser?.close();host.stdin.write(JSON.stringify({id:'stop',type:'shutdown'})+'\n');host.kill();}

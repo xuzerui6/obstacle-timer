@@ -1,6 +1,7 @@
 import AVFoundation
 import UIKit
 import Combine
+import CoreImage
 
 struct CaptureMode: Identifiable {
     let id: Int
@@ -32,6 +33,13 @@ struct CaptureRecord {
 final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     let session = AVCaptureSession()
     private let queue = DispatchQueue(label: "finish.camera.capture", qos: .userInitiated)
+    private let previewQueue = DispatchQueue(label: "finish.camera.preview", qos: .utility)
+    private let previewContext = CIContext(options: [.cacheIntermediates: false])
+    private var previewEnabled = false, previewBusy = false
+    private var lastPreviewUs: Int64 = 0
+    private var captureGeneration = 0
+    var onPreview: ((Data, Int64) -> Void)?
+    func setPreviewEnabled(_ enabled: Bool) { queue.async { self.previewEnabled = enabled } }
     @Published private(set) var recording = false
     private var writing = false
     private var writer: AVAssetWriter?
@@ -71,6 +79,7 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
             var configuring = false
             do {
                 self.folder = folder; self.mode = mode; self.captureStart = monoUs(); self.captureEnd = 0
+                self.captureGeneration += 1; self.lastPreviewUs = 0
                 self.firstPTS = nil; self.input = nil; self.sourcePTS = []; self.captureTimes = []; self.dropped = 0; self.verified = true
                 self.session.beginConfiguration()
                 configuring = true
@@ -134,6 +143,20 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         guard let input = input, input.isReadyForMoreMediaData else { dropped += 1; return }
         guard input.append(sampleBuffer) else { reportFailure(writer.error?.localizedDescription ?? "视频帧保存失败"); return }
         sourcePTS.append(pts); captureTimes.append(clientUs)
+        if previewEnabled, !previewBusy, clientUs - lastPreviewUs >= 200_000 {
+            previewBusy = true; lastPreviewUs = clientUs
+            let generation = captureGeneration, frameClientUs = clientUs
+            previewQueue.async {
+                let original = CIImage(cvPixelBuffer: image), scale = min(1, 640 / max(original.extent.width, original.extent.height))
+                let scaled = original.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+                var bytes: Data?
+                if let cg = self.previewContext.createCGImage(scaled, from: scaled.extent) { bytes = UIImage(cgImage: cg).jpegData(compressionQuality: 0.6) }
+                self.queue.async {
+                    self.previewBusy = false
+                    if self.writing, generation == self.captureGeneration, let bytes { self.onPreview?(bytes, frameClientUs) }
+                }
+            }
+        }
         if captureTimes.count == 1 {
             let valid = verified
             DispatchQueue.main.async { self.onFirst?(clientUs, mode, valid) }

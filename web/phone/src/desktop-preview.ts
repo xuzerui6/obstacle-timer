@@ -1,11 +1,27 @@
 import './desktop-preview.css';
 const video=document.querySelector<HTMLVideoElement>('#preview')!,status=document.querySelector('#status')!,cadence=document.querySelector('#cadence')!,capture=document.querySelector('#capture')!;
+const nativeImage=document.querySelector<HTMLImageElement>('#native-preview')!,original=document.querySelector<HTMLVideoElement>('#original')!,recordings=document.querySelector('#recordings')!,recordingStatus=document.querySelector('#recording-status')!;
+let nativeURL='',nativeBusy=false,nativeActive=false,lastNative=0,archiveSignature='';
+async function nativeFrame(){
+ if(nativeBusy||document.hidden)return;nativeBusy=true;
+ try{const response=await fetch('/api/native-view/preview',{cache:'no-store',signal:AbortSignal.timeout(2000)});
+  if(response.status===200){const blob=await response.blob();const url=URL.createObjectURL(blob);if(nativeURL)URL.revokeObjectURL(nativeURL);nativeURL=url;nativeImage.src=url;nativeImage.hidden=false;video.hidden=true;nativeActive=true;lastNative=performance.now();status.textContent='原生手机实时画面已连接 · 预览不参与计时';cadence.textContent='原生监看最高5fps · 优先保留120fps原片';capture.textContent='停录后完整原片自动校验同步';}
+  else if(nativeActive&&performance.now()-lastNative>2000){nativeImage.hidden=true;video.hidden=false;nativeActive=false;status.textContent='原生相机已停止或画面中断；原片同步见下方';}
+ }catch{/* Existing browser WebRTC preview remains usable on older hosts. */}finally{nativeBusy=false;}
+}
+async function refreshRecordings(){
+ try{const response=await fetch('/api/native-view/recordings',{cache:'no-store',signal:AbortSignal.timeout(3000)});if(!response.ok)return;const rows=await response.json();const signature=JSON.stringify(rows);if(signature===archiveSignature)return;archiveSignature=signature;
+  recordingStatus.textContent=rows.length?`已登记 ${rows.length} 段；原片与时间记录分别核验`:'尚无原生原片同步；在手机结束录像后自动上传';recordings.replaceChildren();
+  for(const row of rows){const item=document.createElement('div');item.className='recording-row';const label=document.createElement('span');label.textContent=`${row.name} · ${new Date(row.createdUtc).toLocaleString()} · ${row.videoComplete?'原片已校验':'原片待补传'} · ${row.timeEvidenceComplete?'时间记录已收':'时间记录待补传'}`;item.append(label);
+   if(row.videoComplete&&row.url){const button=document.createElement('button');button.textContent='回放原片';button.onclick=()=>{original.src=row.url;original.hidden=false;original.scrollIntoView({behavior:'smooth',block:'center'});};item.append(button);}recordings.append(item);}
+ }catch{recordingStatus.textContent='原片列表暂时无法更新，正在重试';}
+}
 let ws:WebSocket|undefined,peer:RTCPeerConnection|undefined,viewerId='',generation='',queued:{generation:string;candidate:RTCIceCandidateInit}[]=[],last={frames:0,time:0},retry:ReturnType<typeof setTimeout>|undefined,revision=0;
 function send(data:any){if(ws?.readyState===WebSocket.OPEN)ws.send(JSON.stringify(data));}
 function clearPeer(){revision++;peer?.close();peer=undefined;video.srcObject=null;generation='';queued=[];last={frames:0,time:0};cadence.textContent='接收帧率：等待画面';capture.textContent='手机采集：等待相机';}
 async function receive(data:any){
  if(data.kind==='hello'){viewerId=data.viewerId;send({kind:'watch'});return;}
- if(data.kind==='status'){status.textContent=data.status;if(data.closed)clearPeer();return;}
+ if(data.kind==='status'){if(!nativeActive){status.textContent=data.status;if(data.closed)clearPeer();}return;}
  if(data.viewerId!==viewerId)return;
  if(data.kind==='offer'){
   // Keep candidates that arrived before the offer, but never from another generation.
@@ -36,4 +52,5 @@ setInterval(()=>{if(!peer||['failed','disconnected','closed'].includes(peer.conn
  const frames=r.framesDecoded??0,time=r.timestamp;const fps=last.time>0?(frames-last.frames)*1000/(time-last.time):undefined;last={frames,time};
  cadence.textContent=`接收解码 ${fps==null?'采样中':fps.toFixed(1)+' fps'} · 丢帧 ${r.framesDropped??0}`;
  }}).catch(()=>{});},2000);
-window.addEventListener('pagehide',()=>{clearTimeout(retry);const old=ws;ws=undefined;old?.close();clearPeer();});connect();
+setInterval(()=>void nativeFrame(),200);setInterval(()=>void refreshRecordings(),2000);
+window.addEventListener('pagehide',()=>{clearTimeout(retry);if(nativeURL)URL.revokeObjectURL(nativeURL);const old=ws;ws=undefined;old?.close();clearPeer();});connect();void refreshRecordings();

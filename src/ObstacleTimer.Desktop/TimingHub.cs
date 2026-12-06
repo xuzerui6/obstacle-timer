@@ -186,7 +186,7 @@ public sealed partial class TimingHub : IAsyncDisposable
         {
             try
             {
-                if(ctx.Request.Path=="/live"||ctx.Request.Path=="/api/live-view/ws") { await next(ctx); return; }
+                if(ctx.Request.Path=="/live"||ctx.Request.Path=="/api/live-view/ws"||ctx.Request.Path.StartsWithSegments("/api/native-view")) { await next(ctx); return; }
                 if (ctx.Request.Path != "/api/health" && ctx.Request.Path != "/api/pair" && ctx.Request.Path != "/setup" &&
                     ctx.Request.Path != "/camera-ca.cer" && ctx.Request.Path != "/camera-ca.mobileconfig" && ctx.Request.Path != "/" && ctx.Request.Path != "/favicon.ico")
                 {
@@ -240,6 +240,7 @@ public sealed partial class TimingHub : IAsyncDisposable
         MapHeatEndpoints(server);
         MapVisionEndpoints(server);
         MapLivePreview(server);
+        MapNativePhone(server);
         await server.StartAsync(lifetime.Token);
         if (Simulation) Engine.TimyOnline = true;
         else bridgeTask = Task.Run(() => WatchBridge(lifetime.Token));

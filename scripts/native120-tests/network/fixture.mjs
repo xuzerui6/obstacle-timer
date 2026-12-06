@@ -10,6 +10,7 @@ execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',`$
 execFileSync('openssl',['x509','-in',`${folder}/root.pem`,'-outform','DER','-out',`${folder}/root.der`]);
 const now=()=>Number(process.hrtime.bigint()/1000n)+2000000,base=now();
 let session='fixture-session-1',sequence=0,textSyncs=0,binarySyncs=0;
+let previewFrames=0,failedVideoAck=false;const uploads=new Map(),manifests=new Map();
 const clients=new Set();
 const clock=()=>({id:`anchor-${++sequence}`,sessionId:session,deviceId:'fixture-timy',connectionId:'fixture-usb',source:'simulation',raw:'TIMY: synthetic',hostUs:now(),deviceTimeUs:43200000000+now()-base});
 const state=()=>({sessionId:session,protocol:4,timyOnline:true,currentHeat:{heat:{id:'fixture-heat',sessionId:session,name:'synthetic',state:'running',start:{eventId:'start',deviceId:'fixture-timy',connectionId:'fixture-usb',source:'simulation',raw:'C0 synthetic',deviceTimeUs:43199000000,hostUs:base-1000000}}},deviceClock:clock()});
@@ -19,14 +20,34 @@ function send(socket,type,data,opcode=1){
  if(!socket.destroyed)socket.write(Buffer.concat([head,body]));
 }
 const server=https.createServer({key:readFileSync(`${folder}/key.pem`),cert:readFileSync(`${folder}/root.pem`)},(req,res)=>{
- let body='';req.on('data',part=>body+=part);req.on('end',()=>{
+ const chunks=[];req.on('data',part=>chunks.push(part));req.on('end',()=>{
+  const body=Buffer.concat(chunks);
   res.setHeader('Content-Type','application/json');
   if(req.url==='/api/pair'){
    if(JSON.parse(body).secret!=='fixture-secret'){res.statusCode=403;return res.end(JSON.stringify({error:'fixture bad secret'}));}
    return res.end(JSON.stringify({token:'fixture-token',sessionId:session,protocol:4}));
   }
   if(req.url==='/test/restart'){session='fixture-session-2';for(const socket of clients)send(socket,'state',state());return res.end('{}');}
-  if(req.url==='/test/stats')return res.end(JSON.stringify({textSyncs,binarySyncs}));
+  if(req.url==='/test/stats')return res.end(JSON.stringify({textSyncs,binarySyncs,previewFrames,uploadCompleteCount:[...uploads.values()].filter(x=>x.complete).length,failedVideoAck:failedVideoAck?1:0}));
+  if(req.headers.authorization!=='Bearer fixture-token'){res.statusCode=401;return res.end('{}');}
+  if(req.url==='/api/native/session')return res.end(JSON.stringify({protocol:1,sessionId:session,transport:{kind:'other',label:'local fixture transport'},previewWanted:true}));
+  if(req.url.startsWith('/api/native/preview')){previewFrames++;return res.end('{"accepted":true}');}
+  if(req.url==='/api/native/recordings'){
+   const value=JSON.parse(body),old=manifests.get(value.recordingId);
+   if(old&&JSON.stringify(old)!==JSON.stringify(value)){res.statusCode=409;return res.end('{"error":"manifest conflict"}');}
+   manifests.set(value.recordingId,value);return res.end('{"accepted":true}');
+  }
+  const url=new URL(req.url,'https://localhost'),match=url.pathname.match(/^\/api\/native\/recordings\/([^/]+)\/([^/]+)$/);
+  if(match){const key=match[1]+'/'+match[2],old=uploads.get(key);
+   if(req.method==='GET')return res.end(JSON.stringify({offset:old?.bytes.length??0,complete:old?.complete??false,sha256:old?.sha256}));
+   const offset=Number(url.searchParams.get('offset')),length=Number(url.searchParams.get('length')),sha256=url.searchParams.get('sha256');
+   if(offset!==(old?.bytes.length??0)){res.statusCode=409;return res.end('{"error":"offset conflict"}');}
+   const bytes=Buffer.concat([old?.bytes??Buffer.alloc(0),body]),complete=bytes.length===length;
+   if(complete&&createHash('sha256').update(bytes).digest('hex')!==sha256){res.statusCode=422;return res.end('{"error":"hash mismatch"}');}
+   uploads.set(key,{bytes,sha256,complete});
+   if(match[2]==='video'&&!failedVideoAck){failedVideoAck=true;res.statusCode=503;return res.end('{"error":"simulated lost chunk acknowledgement"}');}
+   return res.end(JSON.stringify({offset:bytes.length,complete}));
+  }
   res.statusCode=404;res.end('{}');
  });
 });

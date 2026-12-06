@@ -32,6 +32,8 @@ public partial class MainWindow : Window
     public MainWindow(TimingHub hub, Func<long>? displayNow = null)
     {
         this.hub = hub; this.displayNow = displayNow ?? Wire.NowUs; InitializeComponent();Title="障碍竞速 · "+Wire.AppVersion;
+        MinWidth=Math.Min(MinWidth,SystemParameters.WorkArea.Width);MinHeight=Math.Min(MinHeight,SystemParameters.WorkArea.Height);
+        Width=Math.Min(Width,SystemParameters.WorkArea.Width);Height=Math.Min(Height,SystemParameters.WorkArea.Height);
         PrecisionList.ItemsSource = new[] { new PrecisionChoice("0.01 秒", 10_000), new PrecisionChoice("0.001 秒", 1000), new PrecisionChoice("0.0001 秒", 100), new PrecisionChoice("0.1 秒", 100_000), new PrecisionChoice("1 秒", 1_000_000) };
         PrecisionList.SelectedIndex = 0; RoundingList.ItemsSource = Enum.GetValues<RoundingMode>(); RoundingList.SelectedIndex = 0;
         AddressList.ItemsSource = TimingHub.Addresses().Append("127.0.0.1").ToArray(); AddressList.SelectedIndex = 0;

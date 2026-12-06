@@ -46,6 +46,7 @@ struct NativeAlignmentArchive: Codable {
     let clockImplementation: String
     let sessionId: String
     let heatId: String?
+    var clientDeviceId: String?
     var start: NativeRaceStart?
     var maps: [NativeClockMap]
     var anchors: [NativeDeviceClock]
@@ -57,7 +58,8 @@ struct NativeAlignmentArchive: Codable {
     let timingAccuracyVerified = false
 
     init(session: String, heat: NativeHeat?, maps: [NativeClockMap], anchors: [NativeDeviceClock]) {
-        version = 1; clockImplementation = "coremedia-host-us+file-pts-1e6+network-midpoint-v1"
+        version = 2; clockImplementation = "coremedia-host-us+file-pts-1e6+network-midpoint-usb-envelope-v2"
+        let heat = heat?.sessionId == session ? heat : nil
         sessionId = session; heatId = heat?.id; start = heat?.start
         self.maps = maps.filter { $0.sessionId == session }
         self.anchors = anchors.filter { $0.sessionId == session }
@@ -84,15 +86,26 @@ struct NativeAlignmentArchive: Codable {
         }
         guard let host = Int64(exactly: (Double(clientUs) + map.offsetUs).rounded()) else { return missing("同步时间超出数值范围") }
         let nearby = anchors.filter { $0.sessionId == sessionId && $0.hostUs > 0 && $0.deviceTimeUs >= 0 && $0.deviceTimeUs < 86_400_000_000 &&
-            abs(Double(host) - Double($0.hostUs)) <= 3_000_000 &&
+            abs(Double(host) - Double($0.hostUs)) <= (version >= 2 ? 10_000_000 : 3_000_000) &&
             (start == nil || $0.connectionId == start!.connectionId && $0.deviceId == start!.deviceId && $0.source == start!.source) }
-        guard let anchor = nearby.min(by: { abs(Double(host) - Double($0.hostUs)) < abs(Double(host) - Double($1.hostUs)) }) else {
+        // USB callbacks can be queued for tens/hundreds of ms. A late arrival
+        // raises host-device offset. Select the local lower envelope instead
+        // of turning that spike into a clock correction. Unknown minimum USB
+        // latency remains uncalibrated; this does not establish accuracy.
+        guard let anchor = nearby.min(by: {
+            version >= 2 ? Double($0.hostUs) - Double($0.deviceTimeUs) < Double($1.hostUs) - Double($1.deviceTimeUs) :
+                abs(Double(host) - Double($0.hostUs)) < abs(Double(host) - Double($1.hostUs))
+        }) else {
             return missing("缺少所选帧附近同一Timy3连接的USB时间锚点")
         }
         // Absolute device time may wrap at midnight; require explicit review.
         guard let device = Int64(exactly: (Double(anchor.deviceTimeUs) + Double(host) - Double(anchor.hostUs) - Double(delayCorrectionUs)).rounded()),
               device >= 0, device < 86_400_000_000 else { return missing("设备时间跨午夜或超出范围，需要人工核验") }
         var reasons = ["软件对齐估算；USB接收延迟和相机曝光时刻尚未校准", "网络RTT不等于单向延迟或端到端精度"]
+        if version >= 2, nearby.count > 1 {
+            let offsets = nearby.map { Double($0.hostUs) - Double($0.deviceTimeUs) }
+            reasons.append(String(format: "本地USB到达波动 %.1fms；使用低延迟包络，未校准最小延迟", (offsets.max()! - offsets.min()!) / 1000))
+        }
         var elapsed: Int64?
         if let start {
             if anchor.hostUs >= start.hostUs && anchor.deviceTimeUs < start.deviceTimeUs {

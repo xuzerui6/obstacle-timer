@@ -18,7 +18,7 @@ check(finish.deviceTimeUs == 43_200_008_333 && finish.elapsedUs == 1_008_333, "f
 check(!finish.timingAccuracyVerified && finish.reasons.count >= 2, "RTT and timestamp alignment do not certify USB latency or timing accuracy")
 check(archive.align(clientUs: 1_028_333, frameClockVerified: false).deviceTimeUs == nil, "unverified frame correspondence cannot produce a finish time")
 check(archive.align(clientUs: 10_000_000, frameClockVerified: true).deviceTimeUs == nil, "stale network mapping never extrapolates indefinitely")
-let farAnchor = NativeDeviceClock(id: "old", sessionId: session, deviceId: "timy", connectionId: "usb", source: "simulation", raw: "fixture", deviceTimeUs: 43_200_000_000, hostUs: 10_000_000)
+let farAnchor = NativeDeviceClock(id: "old", sessionId: session, deviceId: "timy", connectionId: "usb", source: "simulation", raw: "fixture", deviceTimeUs: 43_200_000_000, hostUs: 30_000_000)
 check(NativeAlignmentArchive(session: session, heat: heat, maps: [map], anchors: [farAnchor]).align(clientUs: 1_028_333, frameClockVerified: true).deviceTimeUs == nil, "stale USB data prevents a mapped video time")
 let other = NativeDeviceClock(id: "other", sessionId: session, deviceId: "timy", connectionId: "other-usb", source: "simulation", raw: "fixture", deviceTimeUs: 43_200_000_000, hostUs: 1_120_000)
 check(NativeAlignmentArchive(session: session, heat: heat, maps: [map], anchors: [other]).align(clientUs: 1_028_333, frameClockVerified: true).deviceTimeUs == nil, "START and frame anchor must belong to the same device connection")
@@ -48,3 +48,10 @@ for text in ["http://127.0.0.1:8765/setup", "file:///tmp/#secret=synthetic", "ht
     catch { print("PASS invalid pairing input rejected") }
 }
 print("Native Timy3 alignment computation checks passed; synthetic clock data only")
+let delayed = NativeDeviceClock(id: "late", sessionId: session, deviceId: "timy", connectionId: "usb", source: "simulation", raw: "fixture", deviceTimeUs: 43_200_000_000, hostUs: 1_350_000)
+let stable = NativeAlignmentArchive(session: session, heat: heat, maps: [map], anchors: [anchor, delayed])
+check(stable.align(clientUs: 1_260_000, frameClockVerified: true).deviceTimeUs == 43_200_240_000, "230ms USB callback delay does not become a 230ms video timing shift")
+var seeker = NativeFrameSeek()
+check(seeker.request(0) == 0, "scrub starts one decoder operation")
+for i in 1...1000 { precondition(seeker.request(i) == nil, "decoder backlog at \(i)") }
+check(seeker.finished() == 1000 && seeker.finished() == nil && !seeker.busy, "rapid scrubbing decodes only the newest pending target without a backlog")
