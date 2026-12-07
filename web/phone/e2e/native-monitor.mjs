@@ -121,7 +121,7 @@ try{
   await page.reload();
   await until(()=>page.locator('#manual-note').inputValue().then(t=>t==='draft retained across tabs and reload'),'reload restores note draft');
   await until(()=>page.locator('#original').evaluate((e,t)=>!e.seeking&&Math.abs(e.currentTime-t)<.05,draftSeconds),'reload restores actual playback position');
-  assert.equal(await page.locator('#manual-runner').inputValue(),savedReview.runId);
+  assert.equal(await page.locator('#manual-runner').inputValue(),savedReview.runId);assert.equal(await page.locator('#original-rotation').inputValue(),'90');
   pass('tab pause releases live demand while preserving draft; reload restores selected original, runner, note and exact position');
   await page.locator('#adopt-review').click();
   await until(()=>page.locator('#adoption-status').innerText().then(t=>t.includes('确认未完成')),'unsigned synthetic timing cannot be adopted');
