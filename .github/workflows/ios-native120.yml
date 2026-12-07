@@ -9,7 +9,7 @@ permissions:
 jobs:
   build:
     runs-on: macos-15
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Verify actual timestamp statistics
@@ -37,6 +37,24 @@ jobs:
         run: |
           swiftc mobile/ios/FinishCamera/MediaFrameIndex.swift mobile/ios/FinishCamera/NativeVideoEncoder.swift scripts/native120-tests/encoder/main.swift -o artifacts/native120-encoder-tests
           artifacts/native120-encoder-tests artifacts/native120/hfr-fixture
+      - name: Verify adaptive portrait landscape and fullscreen UI
+        run: |
+          SIMULATOR_ID=$(xcrun simctl list devices available -j | python3 -c 'import sys,json; print(next(d["udid"] for devices in json.load(sys.stdin)["devices"].values() for d in devices if d["name"].startswith("iPhone")))')
+          xcodebuild test -project mobile/ios/Native120Probe.xcodeproj -scheme Native120Probe -configuration Debug -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -parallel-testing-enabled NO -derivedDataPath artifacts/ios-layout -resultBundlePath artifacts/native120-layout.xcresult CODE_SIGNING_ALLOWED=NO
+      - name: Export native layout screenshots
+        if: always()
+        run: |
+          if test -d artifacts/native120-layout.xcresult; then
+            xcrun xcresulttool export attachments --path artifacts/native120-layout.xcresult --output-path artifacts/native120-layout-screenshots
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Native120Probe-layout-validation
+          path: |
+            artifacts/native120-layout.xcresult
+            artifacts/native120-layout-screenshots/**
+          retention-days: 14
       - name: Build unsigned iPhone app
         run: |
           xcodebuild -project mobile/ios/Native120Probe.xcodeproj -scheme Native120Probe -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath artifacts/ios-120 CODE_SIGNING_ALLOWED=NO build
@@ -47,7 +65,7 @@ jobs:
           cd artifacts/native120
           ditto -c -k --keepParent Payload Native120Probe-unsigned.ipa
           shasum -a 256 Native120Probe-unsigned.ipa > SHA256.txt
-          printf '%s\n' 'UNSIGNED: sign using the same identity and update without uninstalling.' 'v0.4.1: low-latency H264 mode, periodic forced key frames, bounded live queues and phase timing diagnostics.' 'Requires Windows 0.5.11 for HFR streaming. No official score adoption; USB/camera minimum latency remains uncalibrated.' 'A successful build does not validate physical timing accuracy or a 10ms error bound.' > READ-BEFORE-INSTALL.txt
+          printf '%s\n' 'UNSIGNED: sign using the same identity and update without uninstalling.' 'v0.4.2: larger adaptive portrait/landscape preview, fullscreen toggle and persistent recording controls. Rotation/fullscreen keeps the capture session running.' 'Capture orientation is chosen when recording starts; file dimensions are not changed mid-recording.' 'Requires Windows 0.5.11+ for HFR streaming; Windows 0.6.0 adds frozen-zero desktop replay. No official score adoption; USB/camera minimum latency remains uncalibrated.' 'Simulator layout checks do not validate physical camera capture, sustained 120fps or a 10ms timing error bound.' > READ-BEFORE-INSTALL.txt
       - name: Preserve release symbols for crash diagnosis
         run: |
           DSYM=artifacts/ios-120/Build/Products/Release-iphoneos/Native120Probe.app.dSYM

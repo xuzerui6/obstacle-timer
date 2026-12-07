@@ -73,7 +73,7 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         }
         return result.sorted { $0.fps == $1.fps ? $0.dimensions.width * $0.dimensions.height > $1.dimensions.width * $1.dimensions.height : $0.fps > $1.fps }
     }
-    func start(folder: URL, mode: CaptureMode) {
+    func start(folder: URL, mode: CaptureMode, orientation: AVCaptureVideoOrientation = .portrait) {
         guard !recording else { return }; recording = true
         queue.async {
             var configuring = false
@@ -99,7 +99,7 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                 guard self.session.canAddOutput(output) else { throw failure("该模式无法输出视频帧") }
                 self.session.addOutput(output)
                 if let connection = output.connection(with: .video) {
-                    if connection.isVideoOrientationSupported { connection.videoOrientation = .portrait }
+                    if connection.isVideoOrientationSupported { connection.videoOrientation = orientation }
                     if connection.isVideoStabilizationSupported { connection.preferredVideoStabilizationMode = .off }
                 }
                 self.session.commitConfiguration()

@@ -58,7 +58,15 @@ import Combine
         }
     }
     func inspect() async {
-        guard !permissionsChecked else { return }; permissionsChecked = true; preparing = true
+        guard !permissionsChecked else { return }; permissionsChecked = true
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--layout-preview") {
+            frameImage = NativeCameraLayoutFixture.image()
+            status = "布局测试图像 · 未开启相机或生成计时"
+            return
+        }
+        #endif
+        preparing = true
         let allowed = await AVCaptureDevice.requestAccess(for: .video)
         guard allowed else { preparing = false; status = "相机权限未允许，请在系统设置中为本App开启相机权限"; return }
         modes = capture.modes().filter { $0.fps == 120 }
@@ -78,7 +86,7 @@ import Combine
             record = nil; alignment = nil; generator = nil; frameImage = nil; alignedTime = nil; generation += 1
             decodedFrameIndex = nil; requestedFrameIndex = nil; seeker = NativeFrameSeek()
             status = "正在配置原生120fps相机…"
-            capture.start(folder: folder, mode: mode)
+            capture.start(folder: folder, mode: mode, orientation: NativeCameraOrientation.current)
             preparing = false
         } catch { preparing = false; status = "无法保存原片：\(error.localizedDescription)" }
     }
@@ -210,96 +218,110 @@ import Combine
 
 struct Native120Screen: View {
     @StateObject private var model = Native120Model()
+    @State private var fullScreen = false
     private let timer = Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    Text("120fps · 低延迟120fps监看 0.4.1").font(.title2.bold())
-                    Text("不使用Safari采集，不插帧，不自动降级。录完后按实际原片PTS检查帧率。").foregroundStyle(.secondary)
-                    Text(model.link.status).font(.callout)
-                    Text(model.link.transportLabel).font(.headline)
-                    Text(model.link.streamStatus).font(.caption).foregroundStyle(.secondary)
-                    Text(model.uploader.status).font(.callout).foregroundStyle(.secondary)
-                    HStack {
-                        Button("扫码连接电脑") { model.showScanner = true }.disabled(model.recording || model.preparing)
-                        Button("粘贴配对链接") { model.showPairText.toggle() }.disabled(model.recording || model.preparing)
-                    }.buttonStyle(.bordered)
-                    if model.showPairText {
-                        TextField("电脑当前完整配对链接", text: $model.pairingText).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        Button("连接电脑") { let text = model.pairingText; model.pairingText = ""; Task { await model.link.pair(text) } }.disabled(model.recording || model.preparing)
+            GeometryReader { geometry in
+                let width = max(1, geometry.size.width), height = max(1, geometry.size.height)
+                let sideBySide = width > height && !fullScreen
+                let sidebar = min(340, max(250, width * 0.30))
+                let previewWidth = sideBySide ? max(1, width - sidebar - 12) : width
+                let previewHeight = fullScreen || sideBySide ? height : height * 0.62
+                let arrangement = sideBySide ? AnyLayout(HStackLayout(alignment: .top, spacing: 12)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+                // AnyLayout preserves this single preview's identity across rotation
+                // and fullscreen changes; neither action restarts the capture session.
+                arrangement {
+                    NativeCameraViewport(model: model, fullScreen: $fullScreen)
+                        .frame(width: previewWidth, height: previewHeight)
+                    if !fullScreen {
+                        ScrollView { details.padding(12) }
+                            .frame(width: sideBySide ? sidebar : width,
+                                   height: sideBySide ? height : max(1, height - previewHeight - 12))
+                            .accessibilityIdentifier("cameraDetails")
                     }
-                    Text("Timy3最新USB读数：\(Native120Model.deviceText(model.link.latestClock?.deviceTimeUs))").monospacedDigit()
-                    TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in
-                        Text("对齐估算时间：\(Native120Model.deviceText(model.link.liveTime()?.deviceTimeUs))").font(.headline).monospacedDigit()
-                    }
-                    if let map = model.link.latestMap {
-                        Text(String(format: "连接往返 %.2fms · 同步波动 %.2fms · 持续更新映射", map.rttUs / 1000, map.jitterUs / 1000)).font(.caption)
-                    }
-                    Text("当前组：\(model.link.currentHeat?.name ?? "未关联") · 起跑 \(Native120Model.deviceText(model.link.currentHeat?.start?.deviceTimeUs))").font(.callout)
-                    ZStack {
-                        if let image = model.frameImage, !model.recording {
-                            GeometryReader { geometry in
-                                let width = min(geometry.size.width, geometry.size.height * image.size.width / image.size.height)
-                                let height = width * image.size.height / image.size.width
-                                ZStack(alignment: .leading) {
-                                    Image(uiImage: image).resizable().frame(width: width, height: height)
-                                    Rectangle().fill(.green).frame(width: 2, height: height).offset(x: width * model.finishLine)
-                                }.frame(width: geometry.size.width, height: geometry.size.height)
-                            }
-                        } else { Native120Preview(session: model.capture.session) }
-                    }.frame(height: 310).background(.black).clipShape(RoundedRectangle(cornerRadius: 12))
-                    Text(model.status).accessibilityIdentifier("captureStatus")
-                    if !model.modes.isEmpty {
-                        Picker("120fps模式", selection: $model.modeID) {
-                            ForEach(model.modes) { mode in Text(mode.label).tag(mode.id) }
-                        }.disabled(model.recording || model.preparing)
-                    }
-                    if model.recording {
-                        Text("录像中 · \(model.elapsed)秒").font(.headline).monospacedDigit()
-                    }
-                    if let report = model.report {
-                        Group {
-                            Text("原片实际帧数：\(report.frames)")
-                            Text("平均采集帧率：\(report.averageFPS.map { String(format: "%.3f fps", $0) } ?? "无有效时间轴")")
-                            Text("P95帧间隔：\(report.p95GapUs.map { String(format: "%.3f ms", Double($0)/1000) } ?? "—")")
-                            Text("最大帧间隔：\(report.maximumGapUs.map { String(format: "%.3f ms", Double($0)/1000) } ?? "—")")
-                            Text("采集/编码丢帧：\(report.dropped.map(String.init) ?? "未知（旧录像）")")
-                        }.font(.callout).monospacedDigit()
-                    }
-                    if model.frameCount > 0, !model.recording {
-                        Text(model.frameLabel).font(.caption).monospacedDigit()
-                        Slider(value: $model.selectedFrame, in: 0...Double(max(1, model.frameCount - 1)), step: 1)
-                            .onChange(of: model.selectedFrame) { model.selectFrame(Int($0)) }
-                        HStack {
-                            Button("上一帧") { model.selectFrame(Int(model.selectedFrame) - 1) }
-                            Button("下一帧") { model.selectFrame(Int(model.selectedFrame) + 1) }
-                        }.buttonStyle(.bordered)
-                        Text("终点参考线").font(.caption); Slider(value: $model.finishLine, in: 0...1)
-                        Text("该帧Timy3时间（估算）：\(Native120Model.deviceText(model.alignedTime?.deviceTimeUs))").monospacedDigit()
-                        Text("本组用时（估算）：\(model.alignedTime?.elapsedUs.map { String(format: "%.3f秒", Double($0)/1_000_000) } ?? "—")").font(.headline).monospacedDigit()
-                        Text(model.alignedTime?.reasons.joined(separator: "；") ?? "此录像没有可核验的时间映射；旧原片不补造时钟").font(.caption).foregroundStyle(.orange)
-                        TextField("选手号码（可逐人另存）", text: $model.bib)
-                        Button("保存此帧时间与截图") { model.saveFrameReview() }.disabled(!model.frameReady)
-                    }
-                    if !model.exports.isEmpty {
-                        Button("导出原片与逐帧报告") { model.showExport = true }.buttonStyle(.bordered)
-                    }
-                    Button("恢复上次原片报告") { model.recoverLastOriginal() }.buttonStyle(.bordered)
-                        .disabled(model.recording || model.preparing)
-                    Text("手机手动录像后可在电脑“手机实时画面”监看；预览最高5fps，原片保持120fps目标。停录后原片自动补传，确认前手机保留文件。软件对齐仍未完成端到端精度验收，不自动写入正式排名。").font(.footnote).foregroundStyle(.secondary)
-                }.padding()
-            }.navigationTitle("终点相机").navigationBarTitleDisplayMode(.inline)
-                .safeAreaInset(edge: .bottom) { NativeCameraControls(model: model) }
-                .task { await model.inspect() }
-                .onReceive(timer) { _ in model.tick() }
-                .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
-                    if model.recording { model.stop() }
                 }
-                .sheet(isPresented: $model.showExport) { Native120Export(files: model.exports) }
-                .sheet(isPresented: $model.showScanner) {
-                    NativePairScanner { text in model.showScanner = false; Task { await model.link.pair(text) } }
-                }
+            }
+            .padding(fullScreen ? 0 : 12)
+            .background { if fullScreen { Color.black.ignoresSafeArea() } }
+            .navigationTitle("终点相机").navigationBarTitleDisplayMode(.inline)
+            .toolbar(fullScreen ? .hidden : .visible, for: .navigationBar)
+            .safeAreaInset(edge: .bottom, spacing: 0) { NativeCameraControls(model: model) }
+            .task { await model.inspect() }
+            .onReceive(timer) { _ in model.tick() }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+                if model.recording { model.stop() }
+            }
+            .sheet(isPresented: $model.showExport) { Native120Export(files: model.exports) }
+            .sheet(isPresented: $model.showScanner) {
+                NativePairScanner { text in model.showScanner = false; Task { await model.link.pair(text) } }
+            }
+        }
+        .statusBar(hidden: fullScreen)
+    }
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text("120fps · 自适应与全屏 0.4.2").font(.title2.bold())
+            Text("不使用Safari采集，不插帧，不自动降级。录完后按实际原片PTS检查帧率。").foregroundStyle(.secondary)
+            Text(model.link.status).font(.callout)
+            Text(model.link.transportLabel).font(.headline)
+            Text(model.link.streamStatus).font(.caption).foregroundStyle(.secondary)
+            Text(model.uploader.status).font(.callout).foregroundStyle(.secondary)
+            HStack {
+                Button("扫码连接电脑") { model.showScanner = true }.disabled(model.recording || model.preparing)
+                Button("粘贴配对链接") { model.showPairText.toggle() }.disabled(model.recording || model.preparing)
+            }.buttonStyle(.bordered)
+            if model.showPairText {
+                TextField("电脑当前完整配对链接", text: $model.pairingText).textInputAutocapitalization(.never).autocorrectionDisabled()
+                Button("连接电脑") { let text = model.pairingText; model.pairingText = ""; Task { await model.link.pair(text) } }.disabled(model.recording || model.preparing)
+            }
+            Text("Timy3最新USB读数：\(Native120Model.deviceText(model.link.latestClock?.deviceTimeUs))").monospacedDigit()
+            TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in
+                Text("对齐估算时间：\(Native120Model.deviceText(model.link.liveTime()?.deviceTimeUs))").font(.headline).monospacedDigit()
+            }
+            if let map = model.link.latestMap {
+                Text(String(format: "连接往返 %.2fms · 同步波动 %.2fms · 持续更新映射", map.rttUs / 1000, map.jitterUs / 1000)).font(.caption)
+            }
+            Text("当前组：\(model.link.currentHeat?.name ?? "未关联") · 起跑 \(Native120Model.deviceText(model.link.currentHeat?.start?.deviceTimeUs))").font(.callout)
+            Text(model.status).accessibilityIdentifier("captureStatus")
+            if !model.modes.isEmpty {
+                Picker("120fps模式", selection: $model.modeID) {
+                    ForEach(model.modes) { mode in Text(mode.label).tag(mode.id) }
+                }.disabled(model.recording || model.preparing)
+            }
+            if model.recording {
+                Text("录像中 · \(model.elapsed)秒").font(.headline).monospacedDigit()
+            }
+            if let report = model.report {
+                Group {
+                    Text("原片实际帧数：\(report.frames)")
+                    Text("平均采集帧率：\(report.averageFPS.map { String(format: "%.3f fps", $0) } ?? "无有效时间轴")")
+                    Text("P95帧间隔：\(report.p95GapUs.map { String(format: "%.3f ms", Double($0)/1000) } ?? "—")")
+                    Text("最大帧间隔：\(report.maximumGapUs.map { String(format: "%.3f ms", Double($0)/1000) } ?? "—")")
+                    Text("采集/编码丢帧：\(report.dropped.map(String.init) ?? "未知（旧录像）")")
+                }.font(.callout).monospacedDigit()
+            }
+            if model.frameCount > 0, !model.recording {
+                Text(model.frameLabel).font(.caption).monospacedDigit()
+                Slider(value: $model.selectedFrame, in: 0...Double(max(1, model.frameCount - 1)), step: 1)
+                    .onChange(of: model.selectedFrame) { model.selectFrame(Int($0)) }
+                HStack {
+                    Button("上一帧") { model.selectFrame(Int(model.selectedFrame) - 1) }
+                    Button("下一帧") { model.selectFrame(Int(model.selectedFrame) + 1) }
+                }.buttonStyle(.bordered)
+                Text("终点参考线").font(.caption); Slider(value: $model.finishLine, in: 0...1)
+                Text("该帧Timy3时间（估算）：\(Native120Model.deviceText(model.alignedTime?.deviceTimeUs))").monospacedDigit()
+                Text("本组用时（估算）：\(model.alignedTime?.elapsedUs.map { String(format: "%.3f秒", Double($0)/1_000_000) } ?? "—")").font(.headline).monospacedDigit()
+                Text(model.alignedTime?.reasons.joined(separator: "；") ?? "此录像没有可核验的时间映射；旧原片不补造时钟").font(.caption).foregroundStyle(.orange)
+                TextField("选手号码（可逐人另存）", text: $model.bib)
+                Button("保存此帧时间与截图") { model.saveFrameReview() }.disabled(!model.frameReady)
+            }
+            if !model.exports.isEmpty {
+                Button("导出原片与逐帧报告") { model.showExport = true }.buttonStyle(.bordered)
+            }
+            Button("恢复上次原片报告") { model.recoverLastOriginal() }.buttonStyle(.bordered)
+                .disabled(model.recording || model.preparing)
+            Text("手机手动录像后可在电脑“手机实时画面”监看；实时编码流与原片保持120fps目标。停录后原片自动补传，确认前手机保留文件。软件对齐仍未完成端到端精度验收，不自动写入正式排名。").font(.footnote).foregroundStyle(.secondary)
         }
     }
 }
@@ -320,15 +342,6 @@ private struct NativeCameraControls: View {
                 .font(.caption).foregroundStyle(.secondary)
         }.padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 8).background(.regularMaterial)
     }
-}
-private final class Native120PreviewView: UIView {
-    override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
-    var preview: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
-}
-private struct Native120Preview: UIViewRepresentable {
-    let session: AVCaptureSession
-    func makeUIView(context: Context) -> Native120PreviewView { let view = Native120PreviewView(); view.preview.session = session; view.preview.videoGravity = .resizeAspect; return view }
-    func updateUIView(_ view: Native120PreviewView, context: Context) {}
 }
 private struct Native120Export: UIViewControllerRepresentable {
     let files: [URL]
