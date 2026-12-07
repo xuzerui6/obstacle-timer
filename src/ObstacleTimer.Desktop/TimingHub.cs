@@ -241,6 +241,7 @@ public sealed partial class TimingHub : IAsyncDisposable
         MapVisionEndpoints(server);
         MapLivePreview(server);
         MapNativePhone(server);
+        MapHighFrameRate(server);
         await server.StartAsync(lifetime.Token);
         if (Simulation) Engine.TimyOnline = true;
         else bridgeTask = Task.Run(() => WatchBridge(lifetime.Token));

@@ -46,6 +46,12 @@ struct NativeHTTPError: LocalizedError {
     private var archiveFolder: URL?
     private let decoder = JSONDecoder()
     private var previewUploading = false
+    private var streamSocket: URLSessionWebSocketTask?
+    private var streamSending: Task<Void, Never>?
+    private var streamQueue: [Data] = []
+    private var streamBytes = 0, streamWaitingForKey = true
+    private var streamRetryUs: Int64 = 0
+    @Published private(set) var streamStatus = "电脑120fps监看：等待开启相机"
 
     init(persistent: Bool = true, transport: URLSession = .shared) {
         self.persistent = persistent
@@ -189,7 +195,7 @@ struct NativeHTTPError: LocalizedError {
     }
     private func disconnected(_ reason: String) {
         receiving?.cancel(); burst?.cancel(); socket?.cancel(with: .goingAway, reason: nil); socket = nil
-        connecting = false; connected = false; previewWanted = false; status = reason
+        closeStream(); connecting = false; connected = false; previewWanted = false; status = reason
     }
     private func startBurst() {
         burst?.cancel()
@@ -252,6 +258,46 @@ struct NativeHTTPError: LocalizedError {
         guard connected, previewWanted, !previewUploading else { return }
         previewUploading = true; defer { previewUploading = false }
         _ = try? await request("/api/native/preview?sessionId=\(sessionID)&clientUs=\(clientUs)", method: "POST", body: bytes, contentType: "image/jpeg")
+    }
+    private func closeStream() {
+        streamSending?.cancel(); streamSending = nil
+        streamSocket?.cancel(with: .goingAway, reason: nil); streamSocket = nil
+        streamQueue = []; streamBytes = 0; streamWaitingForKey = true
+    }
+    func publishStream(_ bytes: Data, key: Bool) {
+        guard connected, previewWanted, let credentials else { closeStream(); return }
+        guard monoUs() >= streamRetryUs else { return }
+        if streamQueue.count >= 24 || streamBytes + bytes.count > 4 * 1024 * 1024 {
+            // Never accumulate seconds of old video or send a broken delta chain.
+            closeStream(); streamStatus = "监看传输过载，等待关键帧；原片继续保存"
+        }
+        if streamWaitingForKey && !key { return }
+        if streamSocket == nil {
+            var parts = URLComponents(url: credentials.server.appendingPathComponent("api/native/hfr/ws"), resolvingAgainstBaseURL: false)!
+            parts.scheme = "wss"; parts.queryItems = [URLQueryItem(name: "sessionId", value: sessionID)]
+            guard let url = parts.url else { return }
+            var request = URLRequest(url: url, timeoutInterval: 10)
+            request.setValue("Bearer \(credentials.token)", forHTTPHeaderField: "Authorization")
+            let ws = transport.webSocketTask(with: request); streamSocket = ws; ws.resume()
+        }
+        streamWaitingForKey = false; streamQueue.append(bytes); streamBytes += bytes.count
+        guard streamSending == nil, let ws = streamSocket else { return }
+        streamSending = Task { [weak self] in
+            guard let self else { return }
+            do {
+                while !Task.isCancelled, self.streamSocket === ws, !self.streamQueue.isEmpty {
+                    let packet = self.streamQueue.removeFirst(); self.streamBytes -= packet.count
+                    try await ws.send(.data(packet))
+                    self.streamStatus = "120fps编码流通过有线/当前接口发送 · 实收帧率见电脑"
+                }
+                if self.streamSocket === ws { self.streamSending = nil }
+            } catch {
+                if self.streamSocket === ws {
+                    self.closeStream(); self.streamRetryUs = monoUs() + 1_000_000
+                    self.streamStatus = "高帧率监看中断，正在重连；原片保留"
+                }
+            }
+        }
     }
     private static var keychainQuery: [String: Any] { [kSecClass as String: kSecClassGenericPassword,
         kSecAttrService as String: "cn.obstacletimer.native120probe.timy-link", kSecAttrAccount as String: "paired-server"] }

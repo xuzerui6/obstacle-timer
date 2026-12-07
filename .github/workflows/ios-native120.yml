@@ -33,6 +33,10 @@ jobs:
           for i in $(seq 1 100); do test -f artifacts/native-clock-fixture/port.txt && break; sleep 0.1; done
           swiftc -parse-as-library mobile/ios/Native120Probe/Native120Support.swift mobile/ios/Native120Probe/NativeTimeAlignment.swift mobile/ios/Native120Probe/NativeTimyLink.swift mobile/ios/Native120Probe/NativeOriginalUploader.swift scripts/native120-tests/network/main.swift -o artifacts/native120-network-tests
           artifacts/native120-network-tests artifacts/native-clock-fixture
+      - name: Verify shared VideoToolbox encoder and MP4 passthrough
+        run: |
+          swiftc mobile/ios/FinishCamera/MediaFrameIndex.swift mobile/ios/FinishCamera/NativeVideoEncoder.swift scripts/native120-tests/encoder/main.swift -o artifacts/native120-encoder-tests
+          artifacts/native120-encoder-tests artifacts/native120/hfr-fixture
       - name: Build unsigned iPhone app
         run: |
           xcodebuild -project mobile/ios/Native120Probe.xcodeproj -scheme Native120Probe -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath artifacts/ios-120 CODE_SIGNING_ALLOWED=NO build
@@ -43,7 +47,7 @@ jobs:
           cd artifacts/native120
           ditto -c -k --keepParent Payload Native120Probe-unsigned.ipa
           shasum -a 256 Native120Probe-unsigned.ipa > SHA256.txt
-          printf '%s\n' 'UNSIGNED: sign using the same identity and update without uninstalling.' 'v0.3.1: 120fps originals, USB-route reporting, low-bandwidth desktop preview, automatic resumable original transfer and live frame scrubbing.' 'Requires Windows 0.5.8 for native preview/upload. No official score adoption; USB/camera minimum latency remains uncalibrated.' 'A successful build does not validate physical timing accuracy or a 10ms error bound.' > READ-BEFORE-INSTALL.txt
+          printf '%s\n' 'UNSIGNED: sign using the same identity and update without uninstalling.' 'v0.4.0: one 120fps H264 encoder feeds original and wired desktop streaming; manual frame review and original upload retained.' 'Requires Windows 0.5.10 for HFR streaming. No official score adoption; USB/camera minimum latency remains uncalibrated.' 'A successful build does not validate physical timing accuracy or a 10ms error bound.' > READ-BEFORE-INSTALL.txt
       - name: Preserve release symbols for crash diagnosis
         run: |
           DSYM=artifacts/ios-120/Build/Products/Release-iphoneos/Native120Probe.app.dSYM
@@ -57,6 +61,7 @@ jobs:
             artifacts/native120/Native120Probe-unsigned.ipa
             artifacts/native120/SHA256.txt
             artifacts/native120/READ-BEFORE-INSTALL.txt
+            artifacts/native120/hfr-fixture/**
             artifacts/native120/disassembly.txt
             artifacts/native120/Native120Probe-symbols.zip
           retention-days: 14

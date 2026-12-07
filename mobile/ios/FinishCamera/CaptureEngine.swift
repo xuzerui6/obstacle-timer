@@ -1,7 +1,7 @@
 import AVFoundation
 import UIKit
 import Combine
-import CoreImage
+import VideoToolbox
 
 struct CaptureMode: Identifiable {
     let id: Int
@@ -33,12 +33,12 @@ struct CaptureRecord {
 final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     let session = AVCaptureSession()
     private let queue = DispatchQueue(label: "finish.camera.capture", qos: .userInitiated)
-    private let previewQueue = DispatchQueue(label: "finish.camera.preview", qos: .utility)
-    private let previewContext = CIContext(options: [.cacheIntermediates: false])
-    private var previewEnabled = false, previewBusy = false
-    private var lastPreviewUs: Int64 = 0
+    private var previewEnabled = false
     private var captureGeneration = 0
-    var onPreview: ((Data, Int64) -> Void)?
+    private var encoder: NativeVideoEncoder?
+    private var pendingEncodes = 0
+    private var streamID = "", streamSequence = 0
+    var onStream: ((Data, Bool) -> Void)?
     func setPreviewEnabled(_ enabled: Bool) { queue.async { self.previewEnabled = enabled } }
     @Published private(set) var recording = false
     private var writing = false
@@ -79,7 +79,7 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
             var configuring = false
             do {
                 self.folder = folder; self.mode = mode; self.captureStart = monoUs(); self.captureEnd = 0
-                self.captureGeneration += 1; self.lastPreviewUs = 0
+                self.captureGeneration += 1; self.streamID = UUID().uuidString; self.streamSequence = 0; self.pendingEncodes = 0
                 self.firstPTS = nil; self.input = nil; self.sourcePTS = []; self.captureTimes = []; self.dropped = 0; self.verified = true
                 self.session.beginConfiguration()
                 configuring = true
@@ -125,42 +125,52 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                 if abs(clientUs - monoUs()) > 5_000_000 { verified = false }
             } else { verified = false }
         } else { verified = false }
-        if firstPTS == nil {
+        if encoder == nil {
             videoWidth = CVPixelBufferGetWidth(image); videoHeight = CVPixelBufferGetHeight(image)
-            let settings: [String: Any] = [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: videoWidth, AVVideoHeightKey: videoHeight,
-                AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: max(6_000_000, min(80_000_000, videoWidth * videoHeight * mode.fps / 8)),
-                    AVVideoExpectedSourceFrameRateKey: mode.fps, AVVideoAllowFrameReorderingKey: false,
-                    AVVideoMaxKeyFrameIntervalKey: mode.fps]]
-            let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings); input.expectsMediaDataInRealTime = true
-            // The default 600 ticks/sec quantizes PTS by up to ~833us and
-            // breaks correspondence with the original camera/host timestamps.
-            input.mediaTimeScale = 1_000_000
-            guard writer.canAdd(input) else { reportFailure("该设备无法编码所选模式"); return }
-            writer.add(input); self.input = input
-            guard writer.startWriting() else { reportFailure(writer.error?.localizedDescription ?? "编码器启动失败"); return }
-            writer.startSession(atSourceTime: pts); firstPTS = pts
+            do { encoder = try NativeVideoEncoder(width: videoWidth, height: videoHeight, fps: mode.fps) }
+            catch { reportFailure(error.localizedDescription); return }
         }
-        guard let input = input, input.isReadyForMoreMediaData else { dropped += 1; return }
-        guard input.append(sampleBuffer) else { reportFailure(writer.error?.localizedDescription ?? "视频帧保存失败"); return }
-        sourcePTS.append(pts); captureTimes.append(clientUs)
-        if previewEnabled, !previewBusy, clientUs - lastPreviewUs >= 200_000 {
-            previewBusy = true; lastPreviewUs = clientUs
-            let generation = captureGeneration, frameClientUs = clientUs
-            previewQueue.async {
-                let original = CIImage(cvPixelBuffer: image), scale = min(1, 640 / max(original.extent.width, original.extent.height))
-                let scaled = original.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-                var bytes: Data?
-                if let cg = self.previewContext.createCGImage(scaled, from: scaled.extent) { bytes = UIImage(cgImage: cg).jpegData(compressionQuality: 0.6) }
+        guard let encoder, pendingEncodes < 24 else { dropped += 1; return }
+        pendingEncodes += 1
+        let generation = captureGeneration, frameTime = clientUs
+        let code = encoder.encode(image, pts: pts) { [weak self] status, flags, encoded in
+                // Never synchronously enter the capture queue: CompleteFrames may
+                // wait for this callback during stop. The retained sample is queued
+                // before the completion barrier and belongs to this generation only.
+                guard let self else { return }
                 self.queue.async {
-                    self.previewBusy = false
-                    if self.writing, generation == self.captureGeneration, let bytes { self.onPreview?(bytes, frameClientUs) }
+                    guard generation == self.captureGeneration else { return }
+                    self.pendingEncodes -= 1
+                    guard status == noErr, !flags.contains(.frameDropped), let encoded else { self.dropped += 1; return }
+                    self.appendEncoded(encoded, clientUs: frameTime, mode: mode, writer: writer)
                 }
             }
+        if code != noErr { pendingEncodes -= 1; dropped += 1 }
+    }
+    private func appendEncoded(_ sample: CMSampleBuffer, clientUs: Int64, mode: CaptureMode, writer: AVAssetWriter) {
+        let pts = CMSampleBufferGetPresentationTimeStamp(sample)
+        guard let format = CMSampleBufferGetFormatDescription(sample), CMSampleBufferDataIsReady(sample) else { dropped += 1; return }
+        if firstPTS == nil {
+            let input = AVAssetWriterInput(mediaType: .video, outputSettings: nil, sourceFormatHint: format)
+            input.expectsMediaDataInRealTime = true; input.mediaTimeScale = 1_000_000
+            guard writer.canAdd(input) else { reportFailure("无法保存压缩原片"); return }
+            writer.add(input); self.input = input
+            guard writer.startWriting() else { reportFailure(writer.error?.localizedDescription ?? "原片封装启动失败"); return }
+            writer.startSession(atSourceTime: pts); firstPTS = pts
         }
+        guard let input, input.isReadyForMoreMediaData else { dropped += 1; reportFailure("原片封装过载，已停止以保留完整帧链；请检查原片"); return }
+        guard input.append(sample) else { reportFailure(writer.error?.localizedDescription ?? "原片保存失败"); return }
+        sourcePTS.append(pts); captureTimes.append(clientUs)
         if captureTimes.count == 1 {
             let valid = verified
             DispatchQueue.main.async { self.onFirst?(clientUs, mode, valid) }
         }
+        streamSequence += 1
+        guard previewEnabled else { return }
+        do {
+            let packet = try NativeVideoEncoder.packet(sample, streamID: streamID, sequence: streamSequence, clientUs: clientUs, fps: mode.fps)
+            onStream?(packet.0, packet.1)
+        } catch { /* Local original remains authoritative; monitor reports timeout. */ }
     }
     func captureOutput(_ output: AVCaptureOutput, didDrop sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) { dropped += 1 }
     private func reportFailure(_ text: String) {
@@ -170,6 +180,15 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         queue.async {
             guard self.writing else { return }; self.writing = false; self.captureEnd = monoUs()
             self.session.stopRunning()
+            if let encoder = self.encoder {
+                encoder.finish(); self.encoder = nil
+            }
+            // All compression callbacks have enqueued their frames before this
+            // barrier, including frames still pending when stop was requested.
+            self.queue.async { self.finishOriginal() }
+        }
+    }
+    private func finishOriginal() {
             guard let writer = self.writer, let input = self.input, let folder = self.folder, let mode = self.mode, !self.captureTimes.isEmpty else {
                 DispatchQueue.main.async { self.recording = false; self.onError?("没有可判读视频帧，已有文件仍保留") }; return
             }
@@ -208,6 +227,5 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                     } catch { DispatchQueue.main.async { self.recording = false; self.onError?("原片保留，帧索引失败：\(error.localizedDescription)") } }
                 }
             }
-        }
     }
 }

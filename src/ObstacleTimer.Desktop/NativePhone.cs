@@ -54,7 +54,7 @@ public sealed partial class TimingHub
     private void MapNativePhone(WebApplication app)
     {
         app.MapGet("/api/native/session",(HttpContext c)=>Results.Json(new{protocol=1,sessionId=Engine.SessionId,
-            transport=NativeTransport(c),previewWanted=liveViewer?.PhoneId==Device(c)},Wire.Json));
+            transport=NativeTransport(c),previewWanted=liveViewer?.PhoneId==Device(c)||hfrViewer!=null},Wire.Json));
         app.MapPost("/api/native/preview",async(HttpContext c)=>{
             string device=Device(c),session=c.Request.Query["sessionId"].ToString();
             if(session!=Engine.SessionId||device!=Engine.OnlinePhone)throw new DomainException("预览会话已失效");

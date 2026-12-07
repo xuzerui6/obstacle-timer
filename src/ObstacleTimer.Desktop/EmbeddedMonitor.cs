@@ -54,7 +54,7 @@ public sealed class EmbeddedMonitor : UserControl, IDisposable
             core.WebResourceRequested+=(_,e)=>{
                 string origin=address.GetLeftPart(UriPartial.Authority);
                 bool local=Uri.TryCreate(e.Request.Uri,UriKind.Absolute,out var uri)&&uri.GetLeftPart(UriPartial.Authority)==origin;
-                local|=uri!=null&&uri.Scheme=="ws"&&uri.Host==address.Host&&uri.Port==address.Port&&uri.AbsolutePath=="/api/live-view/ws";
+                local|=uri!=null&&uri.Scheme=="ws"&&uri.Host==address.Host&&uri.Port==address.Port&&uri.AbsolutePath is "/api/live-view/ws" or "/api/native-view/hfr/ws";
                 if(!local&&!e.Request.Uri.StartsWith("blob:"+origin+"/",StringComparison.Ordinal))
                     e.Response=environment.CreateWebResourceResponse(new MemoryStream(),403,"Local monitor only","");
             };

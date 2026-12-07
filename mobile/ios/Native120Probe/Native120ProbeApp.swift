@@ -47,7 +47,7 @@ import Combine
         link.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &observations)
         uploader.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &observations)
         link.$previewWanted.sink { [weak self] in self?.capture.setPreviewEnabled($0) }.store(in: &observations)
-        capture.onPreview = { [weak self] bytes, clientUs in Task { @MainActor in await self?.link.publishPreview(bytes, clientUs: clientUs) } }
+        capture.onStream = { [weak self] bytes, key in Task { @MainActor in self?.link.publishStream(bytes, key: key) } }
         capture.onFirst = { [weak self] _, mode, _ in
             self?.started = Date(); self?.status = "正在保存原片：\(mode.label)，请录制至少10秒"
         }
@@ -215,7 +215,7 @@ struct Native120Screen: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    Text("120fps · 有线同步与原片 0.3.1").font(.title2.bold())
+                    Text("120fps · 120fps电脑监看 0.4.0").font(.title2.bold())
                     Text("不使用Safari采集，不插帧，不自动降级。录完后按实际原片PTS检查帧率。").foregroundStyle(.secondary)
                     Text(model.link.status).font(.callout)
                     Text(model.link.transportLabel).font(.headline)

@@ -1,0 +1,48 @@
+import Foundation
+import AVFoundation
+import VideoToolbox
+
+func failure(_ text: String) -> NSError { NSError(domain: "HfrFixture", code: 1, userInfo: [NSLocalizedDescriptionKey:text]) }
+let directory = URL(fileURLWithPath: CommandLine.arguments[1])
+try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+let url = directory.appendingPathComponent("encoded.mp4")
+let writer = try AVAssetWriter(url: url, fileType: .mp4)
+let encoder = try NativeVideoEncoder(width: 320, height: 180, fps: 120)
+let lock = NSLock(), done = DispatchSemaphore(value: 0)
+var input: AVAssetWriterInput?, packets = Data(), count = 0, errors: [String] = []
+for index in 0..<600 {
+    var image: CVPixelBuffer?
+    precondition(CVPixelBufferCreate(nil, 320, 180, kCVPixelFormatType_32BGRA, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &image) == kCVReturnSuccess)
+    CVPixelBufferLockBaseAddress(image!, [])
+    memset(CVPixelBufferGetBaseAddress(image!), Int32(index % 255), CVPixelBufferGetBytesPerRow(image!)*180)
+    CVPixelBufferUnlockBaseAddress(image!, [])
+    let pts = CMTime(value: Int64(1200 + index), timescale: 120)
+    let code = encoder.encode(image!, pts: pts) { status, flags, sample in
+        lock.lock(); defer { lock.unlock(); done.signal() }
+        do {
+            guard status == noErr, !flags.contains(.frameDropped), let sample else { throw failure("encoder dropped fixture frame") }
+            if input == nil {
+                input = AVAssetWriterInput(mediaType: .video, outputSettings: nil, sourceFormatHint: CMSampleBufferGetFormatDescription(sample))
+                input!.mediaTimeScale = 1_000_000; writer.add(input!)
+                guard writer.startWriting() else { throw writer.error! }; writer.startSession(atSourceTime: pts)
+            }
+            guard input!.isReadyForMoreMediaData, input!.append(sample) else { throw failure("fixture passthrough append failed") }
+            let (packet, _) = try NativeVideoEncoder.packet(sample, streamID: "encoder-fixture", sequence: index+1, clientUs: 1_000_000+Int64(index)*8333, fps: 120)
+            var length = UInt32(packet.count).bigEndian
+            packets.append(withUnsafeBytes(of: &length) { Data($0) }); packets.append(packet); count += 1
+        } catch { errors.append(error.localizedDescription) }
+    }
+    precondition(code == noErr, "encode submit failed")
+    // Flush individual frames to make this a correctness test, not a claim
+    // about the speed of the CI machine or a physical iPhone.
+    precondition(done.wait(timeout: .now()+10) == .success, "encoder callback timeout")
+}
+encoder.finish(); precondition(errors.isEmpty, errors.joined(separator: ";")); precondition(count == 600)
+input!.markAsFinished(); let finalized = DispatchSemaphore(value: 0)
+writer.finishWriting { finalized.signal() }
+precondition(finalized.wait(timeout: .now()+10) == .success && writer.status == .completed)
+let pts = try MediaFrameIndex.read(url)
+precondition(pts.count == 600)
+for (index, value) in pts.enumerated() { precondition(abs(value-Int64((Double(index)/120*1_000_000).rounded()))<=2, "passthrough changed camera PTS") }
+try packets.write(to: directory.appendingPathComponent("packets.bin"))
+print("PASS 600 actual VideoToolbox access units, decoder configuration and MP4 passthrough timestamps; no physical FPS or timing accuracy claim")

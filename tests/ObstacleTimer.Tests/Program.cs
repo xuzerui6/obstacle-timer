@@ -162,4 +162,5 @@ await DeviceClockTests.Run(Check);
 await ManualTimingTests.Run(Check);
 await LivePreviewTests.Run(Check);
 await NativePhoneTests.Run(Check);
+await HighFrameRateTests.Run(Check);
 Console.WriteLine($"\n{passed} checks passed. Test data: {directory}");
