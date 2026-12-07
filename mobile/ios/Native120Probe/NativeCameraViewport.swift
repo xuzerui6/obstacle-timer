@@ -24,7 +24,7 @@ struct NativeCameraViewport: View {
     @Binding var fullScreen: Bool
     var body: some View {
         ZStack {
-            Color.black
+            Color.black.accessibilityElement().accessibilityLabel("相机画面区域").accessibilityIdentifier("cameraViewport")
             if let image = model.frameImage, !model.recording {
                 GeometryReader { geometry in
                     let scale = min(geometry.size.width / image.size.width, geometry.size.height / image.size.height)
@@ -66,7 +66,6 @@ struct NativeCameraViewport: View {
                     .accessibilityIdentifier("cameraFullscreenToggle")
             }.padding(12).foregroundStyle(.white)
         }
-        .accessibilityIdentifier("cameraViewport")
     }
 }
 
