@@ -1,4 +1,23 @@
 import './desktop-preview.css';
+import {nativePlaybackTime,deviceTimeText} from './native-playback-time.mjs';
+const review=document.querySelector<HTMLElement>('#original-review')!,position=document.querySelector<HTMLInputElement>('#original-position')!,originalClock=document.querySelector('#original-clock')!,clockQuality=document.querySelector('#original-clock-quality')!;
+let timing:any,originalVersion=0,frameCallback:number|undefined;
+function showOriginalTime(seconds:number){
+ const time=nativePlaybackTime(timing,seconds);
+ originalClock.textContent=`Timy3时间（估算）：${deviceTimeText(time.deviceUs)} · 本组用时：${time.elapsedUs==null?'待核验':(time.elapsedUs/1e6).toFixed(3)+'秒'}`;
+ clockQuality.textContent=`${time.index==null?'':`帧 ${time.index+1} · PTS ${time.ptsUs}μs · `}${time.reason}`;
+ position.value=String(seconds);
+}
+async function openOriginal(row:any){
+ const version=++originalVersion;timing=undefined;
+ if(frameCallback!=null)original.cancelVideoFrameCallback(frameCallback);
+ original.src=row.url;original.hidden=false;review.hidden=false;originalClock.textContent='正在读取该原片的时间记录…';
+ try{const response=await fetch(`/api/native-view/recordings/${row.recordingId}/timing`,{cache:'no-store'});if(version!==originalVersion)return;if(response.ok)timing=await response.json();}catch{}
+ if(version!==originalVersion)return;showOriginalTime(0);
+ const next=(_:number,frame:VideoFrameCallbackMetadata)=>{if(version!==originalVersion)return;showOriginalTime(frame.mediaTime);frameCallback=original.requestVideoFrameCallback(next);};
+ if(original.requestVideoFrameCallback)frameCallback=original.requestVideoFrameCallback(next);
+ original.scrollIntoView({behavior:'smooth',block:'center'});
+}
 const video=document.querySelector<HTMLVideoElement>('#preview')!,status=document.querySelector('#status')!,cadence=document.querySelector('#cadence')!,capture=document.querySelector('#capture')!;
 const nativeImage=document.querySelector<HTMLImageElement>('#native-preview')!,original=document.querySelector<HTMLVideoElement>('#original')!,recordings=document.querySelector('#recordings')!,recordingStatus=document.querySelector('#recording-status')!;
 let nativeURL='',nativeBusy=false,nativeActive=false,lastNative=0,archiveSignature='';
@@ -13,7 +32,7 @@ async function refreshRecordings(){
  try{const response=await fetch('/api/native-view/recordings',{cache:'no-store',signal:AbortSignal.timeout(3000)});if(!response.ok)return;const rows=await response.json();const signature=JSON.stringify(rows);if(signature===archiveSignature)return;archiveSignature=signature;
   recordingStatus.textContent=rows.length?`已登记 ${rows.length} 段；原片与时间记录分别核验`:'尚无原生原片同步；在手机结束录像后自动上传';recordings.replaceChildren();
   for(const row of rows){const item=document.createElement('div');item.className='recording-row';const label=document.createElement('span');label.textContent=`${row.name} · ${new Date(row.createdUtc).toLocaleString()} · ${row.videoComplete?'原片已校验':'原片待补传'} · ${row.timeEvidenceComplete?'时间记录已收':'时间记录待补传'}`;item.append(label);
-   if(row.videoComplete&&row.url){const button=document.createElement('button');button.textContent='回放原片';button.onclick=()=>{original.src=row.url;original.hidden=false;original.scrollIntoView({behavior:'smooth',block:'center'});};item.append(button);}recordings.append(item);}
+   if(row.videoComplete&&row.url){const button=document.createElement('button');button.textContent='回放原片';button.onclick=()=>void openOriginal(row);item.append(button);}recordings.append(item);}
  }catch{recordingStatus.textContent='原片列表暂时无法更新，正在重试';}
 }
 let ws:WebSocket|undefined,peer:RTCPeerConnection|undefined,viewerId='',generation='',queued:{generation:string;candidate:RTCIceCandidateInit}[]=[],last={frames:0,time:0},retry:ReturnType<typeof setTimeout>|undefined,revision=0;
@@ -48,6 +67,12 @@ function connect(){
  socket.onerror=()=>{if(ws===socket)status.textContent='本机预览连接失败';};
 }
 document.querySelector('#reconnect')!.addEventListener('click',connect);video.addEventListener('click',()=>void video.play());
+original.addEventListener('loadedmetadata',()=>{position.max=String(Number.isFinite(original.duration)?original.duration:1);});
+original.addEventListener('seeking',()=>{originalClock.textContent='正在定位画面与Timy3时间…';});
+original.addEventListener('seeked',()=>{if(!original.requestVideoFrameCallback)showOriginalTime(original.currentTime);});
+original.addEventListener('timeupdate',()=>{if(!original.seeking&&!original.requestVideoFrameCallback)showOriginalTime(original.currentTime);});
+position.addEventListener('input',()=>{original.pause();original.currentTime=Number(position.value);originalClock.textContent='正在定位画面与Timy3时间…';});
+for(const [id,delta]of [['previous-frame',-1],['next-frame',1]]as const)document.querySelector('#'+id)!.addEventListener('click',()=>{const t=nativePlaybackTime(timing,original.currentTime),pts=timing?.frames?.framePtsUs;if(t.index==null||!pts)return;original.pause();original.currentTime=pts[Math.max(0,Math.min(pts.length-1,t.index+delta))]/1e6;});
 setInterval(()=>{if(!peer||['failed','disconnected','closed'].includes(peer.connectionState)){send({kind:'watch'});return;}void peer.getStats().then(stats=>{for(const r of stats.values())if(r.type==='inbound-rtp'&&r.kind==='video'){
  const frames=r.framesDecoded??0,time=r.timestamp;const fps=last.time>0?(frames-last.frames)*1000/(time-last.time):undefined;last={frames,time};
  cadence.textContent=`接收解码 ${fps==null?'采样中':fps.toFixed(1)+' fps'} · 丢帧 ${r.framesDropped??0}`;

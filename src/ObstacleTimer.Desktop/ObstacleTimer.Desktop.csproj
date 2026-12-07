@@ -3,9 +3,10 @@
     <TargetFramework>net10.0-windows</TargetFramework><OutputType>WinExe</OutputType><UseWPF>true</UseWPF>
     <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><EnableWindowsTargeting>true</EnableWindowsTargeting>
     <AssemblyName>ObstacleTimer</AssemblyName><ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>0.5.8</Version>
+    <Version>0.5.9</Version>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26"/>
     <ProjectReference Include="../ObstacleTimer.Core/ObstacleTimer.Core.csproj"/>
     <FrameworkReference Include="Microsoft.AspNetCore.App"/>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.0"/>

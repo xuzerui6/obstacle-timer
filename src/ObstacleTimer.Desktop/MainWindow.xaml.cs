@@ -26,12 +26,14 @@ public partial class MainWindow : Window
     private Heat? Current => heats.FirstOrDefault(h => h.Id == selectedHeat);
     private void OpenLivePreview(object sender, RoutedEventArgs e)
     {
-        try { Process.Start(new ProcessStartInfo($"http://127.0.0.1:{hub.Port}/live") { UseShellExecute = true }); }
-        catch(Exception ex) { MessageLabel.Text="预览未打开："+ex.Message; }
+        MonitorTab.IsSelected=true;
     }
+    private async void ReloadMonitor(object sender,RoutedEventArgs e)=>await PhoneMonitor.ReloadAsync();
+    private void MainTabChanged(object sender,SelectionChangedEventArgs e){if(ReferenceEquals(e.OriginalSource,sender))PhoneMonitor?.SetActive(MonitorTab?.IsSelected==true);}
     public MainWindow(TimingHub hub, Func<long>? displayNow = null)
     {
         this.hub = hub; this.displayNow = displayNow ?? Wire.NowUs; InitializeComponent();Title="障碍竞速 · "+Wire.AppVersion;
+        PhoneMonitor.Configure(hub.Port,hub.DataDirectory);
         MinWidth=Math.Min(MinWidth,SystemParameters.WorkArea.Width);MinHeight=Math.Min(MinHeight,SystemParameters.WorkArea.Height);
         Width=Math.Min(Width,SystemParameters.WorkArea.Width);Height=Math.Min(Height,SystemParameters.WorkArea.Height);
         PrecisionList.ItemsSource = new[] { new PrecisionChoice("0.01 秒", 10_000), new PrecisionChoice("0.001 秒", 1000), new PrecisionChoice("0.0001 秒", 100), new PrecisionChoice("0.1 秒", 100_000), new PrecisionChoice("1 秒", 1_000_000) };
@@ -40,7 +42,7 @@ public partial class MainWindow : Window
         SimulationControls.Visibility = hub.Simulation ? Visibility.Visible : Visibility.Collapsed;
         liveClockTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(20) };
         liveClockTimer.Tick += (_, _) => UpdateLiveClock();
-        hub.Changed += OnChanged; Closed += (_, _) => { liveClockTimer.Stop(); hub.Changed -= OnChanged; }; Refresh();
+        hub.Changed += OnChanged; Closed += (_, _) => { PhoneMonitor.Dispose();liveClockTimer.Stop(); hub.Changed -= OnChanged; }; Refresh();
         liveClockTimer.Start();
     }
     private void UpdateLiveClock()

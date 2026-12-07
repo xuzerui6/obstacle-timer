@@ -37,6 +37,8 @@ jobs:
         run: dotnet run --project tests/ObstacleTimer.Tests -c Release
       - name: Native WPF interaction regression
         run: dotnet run --project tests/ObstacleTimer.Desktop.Tests -c Release
+      - name: Embedded in-app live monitor
+        run: dotnet run --project tests/ObstacleTimer.Monitor.Tests -c Release
       - name: Download pinned public model test photo
         run: python scripts/fetch-e2e-fixture.py
       - name: MP4 field flow

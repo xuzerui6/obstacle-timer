@@ -111,6 +111,15 @@ public sealed partial class TimingHub
             _=ReadNative(id);bool complete;lock(gate)complete=store.HasEvidence("native-"+id,"video",id);
             return complete?Results.File(NativeFile(NativeFolder(id),"video"),"video/mp4",enableRangeProcessing:true):Results.StatusCode(409);
         });
+        app.MapGet("/api/native-view/recordings/{id}/timing",(string id,HttpContext c)=>{
+            if(!NativeViewer(c))return Results.StatusCode(403);
+            _=ReadNative(id);
+            lock(gate)if(!store.HasEvidence("native-"+id,"frames",id)||!store.HasEvidence("native-"+id,"alignment",id))return Results.StatusCode(409);
+            using var frames=JsonDocument.Parse(File.ReadAllText(NativeFile(NativeFolder(id),"frames")));
+            using var alignment=JsonDocument.Parse(File.ReadAllText(NativeFile(NativeFolder(id),"alignment")));
+            c.Response.Headers.CacheControl="no-store";
+            return Results.Json(new{frames=frames.RootElement.Clone(),alignment=alignment.RootElement.Clone()},Wire.Json);
+        });
     }
     private async Task UploadNativeFile(HttpContext c)
     {

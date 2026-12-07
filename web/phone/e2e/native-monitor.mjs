@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
+import {createFile} from 'mp4box';
 import assert from 'node:assert/strict';
 const root=fileURLToPath(new URL('../../../',import.meta.url)),data=mkdtempSync(join(tmpdir(),'native-monitor-')),port=30000+Math.floor(Math.random()*20000);
 const output=process.env.E2E_OUTPUT??join(root,'artifacts/native-monitor');mkdirSync(output,{recursive:true});
@@ -35,10 +36,18 @@ try{
   }));
   await api('/api/native/recordings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({recordingId:'native-video-fixture',deviceId:'native-fixture',sessionId:pair.sessionId,heatId:null,createdUtc:new Date().toISOString()})});
   async function upload(kind,bytes){const hash=createHash('sha256').update(bytes).digest('hex'),split=Math.floor(bytes.length/2);for(const [offset,part]of [[0,bytes.subarray(0,split)],[split,bytes.subarray(split)]])await api(`/api/native/recordings/native-video-fixture/${kind}?offset=${offset}&length=${bytes.length}&sha256=${hash}`,{method:'POST',body:part});}
-  await upload('frames',Buffer.from('{"fixture":true}'));await upload('alignment',Buffer.from('{"timingAccuracyVerified":false}'));await upload('video',video);
+  const file=createFile(false);let track;file.onReady=info=>track=info.videoTracks[0];const buffer=video.buffer.slice(video.byteOffset,video.byteOffset+video.byteLength);buffer.fileStart=0;file.appendBuffer(buffer);file.flush();
+  const pts=file.getTrackSamplesInfo(track.id).map(s=>Math.round(s.cts*1e6/s.timescale));
+  await upload('frames',Buffer.from(JSON.stringify({cameraMappingVerified:true,framePtsUs:pts,frameClientUs:pts.map(p=>1000000+p)})));
+  await upload('alignment',Buffer.from(JSON.stringify({version:2,sessionId:pair.sessionId,maps:[{sessionId:pair.sessionId,sampledClientUs:1000000,offsetUs:100000,rttUs:1000,jitterUs:0,samples:[1,2,3,4,5]}],anchors:[{sessionId:pair.sessionId,hostUs:1100000,deviceTimeUs:43200000000,deviceId:'d',connectionId:'c',source:'simulation'}],start:{deviceTimeUs:43199000000,hostUs:100000,deviceId:'d',connectionId:'c',source:'simulation'}})));
+  await upload('video',video);
   await page.getByRole('button',{name:'回放原片'}).waitFor();pass('completed original appears only after checksum acknowledgement and independent time-evidence receipt');
   await page.getByRole('button',{name:'回放原片'}).click();await until(()=>page.locator('#original').evaluate(e=>e.readyState>=2),'verified MP4 playback');
   await page.locator('#original').evaluate(e=>{e.currentTime=.5;});await until(()=>page.locator('#original').evaluate(e=>Math.abs(e.currentTime-.5)<.1&&!e.seeking),'range seek');pass('computer plays and seeks the exact synchronized MP4 original');
+  await until(()=>page.locator('#original-clock').innerText().then(t=>t.includes('12:00:00.')&&!t.includes('待核验')),'recorded device clock at displayed frame');
+  await page.locator('#original-position').evaluate(e=>{e.value='.8';e.dispatchEvent(new Event('input'));});
+  await until(()=>page.locator('#original').evaluate(e=>!e.seeking&&e.currentTime>.7),'scrub input seeks while dragging');
+  await until(()=>page.locator('#original-clock').innerText().then(t=>t.includes('12:00:00.')&&!t.includes('正在定位')),'scrub updates device clock');pass('dragging the video timeline displays the recorded Timy3 timestamp and shared-start elapsed');
   await page.screenshot({path:join(output,'native-monitor.png'),fullPage:true});
  }finally{clearInterval(timer);}
  writeFileSync(join(output,'native-monitor-results.json'),JSON.stringify({checks,syntheticFixture:true,physicalPhoneValidated:false},null,2));

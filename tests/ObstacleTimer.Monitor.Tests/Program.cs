@@ -1,0 +1,57 @@
+using System.IO;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Net.WebSockets;
+using System.Text;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using Microsoft.Web.WebView2.Wpf;
+using ObstacleTimer.Core;
+using ObstacleTimer.Desktop;
+
+internal static class Program
+{
+    static void Pump(){var frame=new DispatcherFrame();Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Background,new Action(()=>frame.Continue=false));Dispatcher.PushFrame(frame);Thread.Sleep(10);}
+    static T Wait<T>(Task<T> task){Until(()=>task.IsCompleted,"async operation");return task.GetAwaiter().GetResult();}
+    static void Until(Func<bool> condition,string label){var end=DateTime.UtcNow.AddSeconds(30);while(!condition()&&DateTime.UtcNow<end)Pump();if(!condition())throw new Exception("Timeout: "+label);}
+    static void Check(bool value,string label){if(!value)throw new Exception(label);Console.WriteLine("PASS "+label);}
+    [STAThread]static int Main()
+    {
+        var app=new Application();string folder=Path.Combine(Path.GetTempPath(),"Obstacle-monitor-"+Wire.Id());int port=41000+Random.Shared.Next(10000);
+        var hub=new TimingHub(folder,port,true);var window=new MainWindow(hub){Left=-10000,Top=-10000,ShowInTaskbar=false};
+        var view=(EmbeddedMonitor)window.FindName("PhoneMonitor");
+        try{
+            Check(!view.BrowserCreated,"monitor does not create a browser process until selected");
+            Check(view.AllowsNavigation($"http://127.0.0.1:{port}/phone/desktop.html")&&!view.AllowsNavigation("https://example.com/")&&!view.AllowsNavigation($"http://127.0.0.1:{port+1}/phone/desktop.html"),"embedded monitor navigation stays on its local server");
+            Wait(hub.StartAsync().ContinueWith(t=>{t.GetAwaiter().GetResult();return true;}));
+            using var http=new HttpClient{BaseAddress=new Uri($"http://127.0.0.1:{port}")};
+            using var pair=Wait(http.PostAsync("/api/pair",new StringContent(JsonSerializer.Serialize(new{secret=hub.PairSecret,deviceId="monitor-phone"}),Encoding.UTF8,"application/json")));
+            string token=JsonDocument.Parse(Wait(pair.Content.ReadAsStringAsync())).RootElement.GetProperty("token").GetString()!;http.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",token);
+            using var phone=new ClientWebSocket();phone.Options.SetRequestHeader("Authorization","Bearer "+token);
+            Wait(phone.ConnectAsync(new Uri($"ws://127.0.0.1:{port}/api/ws"),default).ContinueWith(t=>{t.GetAwaiter().GetResult();return true;}));
+            window.Show();Pump();Check(!view.BrowserCreated,"normal timing screen does not initialize the embedded browser");
+            typeof(MainWindow).GetMethod("OpenLivePreview",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance)!.Invoke(window,[null!,new RoutedEventArgs()]);
+            Check(((TabItem)window.FindName("MonitorTab")).IsSelected,"main live-preview button selects the in-software tab");
+            Until(()=>view.BrowserCreated&&((Grid)view.Content).Children.OfType<WebView2>().First().CoreWebView2!=null,"WebView2 initialization");
+            var browser=((Grid)view.Content).Children.OfType<WebView2>().First();
+            Until(()=>Wait(browser.ExecuteScriptAsync("document.querySelector('h1')?.textContent"))=="\"手机实时画面\"","embedded viewer page");
+            Until(()=>JsonDocument.Parse(Wait(http.GetStringAsync("/api/native/session"))).RootElement.GetProperty("previewWanted").GetBoolean(),"embedded viewer WebSocket watch");
+            Check(true,"actual embedded WebView2 loads the viewer and requests the paired phone preview");
+            var pixels=Enumerable.Repeat((byte)90,64*64*3).ToArray();var bitmap=BitmapSource.Create(64,64,96,96,PixelFormats.Rgb24,null,pixels,64*3);
+            var encoder=new JpegBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));using var image=new MemoryStream();encoder.Save(image);
+            using var sent=Wait(http.PostAsync($"/api/native/preview?sessionId={hub.Engine.SessionId}&clientUs=123456",new ByteArrayContent(image.ToArray())));sent.EnsureSuccessStatusCode();
+            Until(()=>Wait(browser.ExecuteScriptAsync("document.querySelector('#native-preview').naturalWidth"))=="64","native image displayed inside software");
+            Check(true,"real native image renders inside the software without launching an external browser");
+            string output=Environment.GetEnvironmentVariable("E2E_OUTPUT")??Path.Combine(Environment.CurrentDirectory,"artifacts");Directory.CreateDirectory(output);
+            using(var screenshot=File.Create(Path.Combine(output,"embedded-monitor.png")))Wait(browser.CoreWebView2.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png,screenshot).ContinueWith(t=>{t.GetAwaiter().GetResult();return true;}));
+            view.Suspend();Check(!view.BrowserCreated,"leaving monitor disposes its view and releases monitoring connection");
+            Check(hub.Engine.Runs.Count==0&&hub.Engine.DeviceImpulses.Count==0,"opening and closing monitor does not change race results or device events");
+            Console.WriteLine("Embedded monitor checks passed; local synthetic image only");return 0;
+        }catch(Exception ex){Console.Error.WriteLine(ex);return 1;}
+        finally{window.Close();view.Dispose();Wait(hub.DisposeAsync().AsTask().ContinueWith(t=>{t.GetAwaiter().GetResult();return true;}));app.Shutdown();}
+    }
+}
