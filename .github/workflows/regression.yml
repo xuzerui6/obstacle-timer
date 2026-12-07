@@ -72,6 +72,8 @@ jobs:
         env:
           E2E_OUTPUT: ${{ github.workspace }}\artifacts\ci-browser\native-monitor
         run: node web/phone/e2e/native-monitor.mjs
+      - name: Actual H264 high frame rate relay and decode
+        run: node web/phone/e2e/high-frame-rate.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

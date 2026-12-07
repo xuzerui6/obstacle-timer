@@ -2,7 +2,35 @@ import {startHighFrameRate} from './high-frame-rate.mjs';
 import './desktop-preview.css';
 import {nativePlaybackTime,deviceTimeText} from './native-playback-time.mjs';
 const review=document.querySelector<HTMLElement>('#original-review')!,position=document.querySelector<HTMLInputElement>('#original-position')!,originalClock=document.querySelector('#original-clock')!,clockQuality=document.querySelector('#original-clock-quality')!;
-let timing:any,originalVersion=0,frameCallback:number|undefined;
+const manualRunner=document.querySelector<HTMLSelectElement>('#manual-runner')!,manualSave=document.querySelector<HTMLButtonElement>('#manual-save')!,manualNote=document.querySelector<HTMLInputElement>('#manual-note')!,manualStatus=document.querySelector('#manual-status')!,manualHistory=document.querySelector('#manual-history')!;
+let timing:any,originalVersion=0,frameCallback:number|undefined,recordingId='',displayedSeconds:number|undefined,manualRows:any[]=[],savingManual=false,pendingManual:any;
+function updateManualButton(){manualSave.disabled=savingManual||!recordingId||!manualRunner.value||displayedSeconds==null||original.seeking||!original.paused;}
+async function loadManual(id:string){
+ try{const response=await fetch(`/api/native-view/recordings/${id}/reviews`,{cache:'no-store'});if(!response.ok)throw Error('读取人工判读失败');const data=await response.json();if(recordingId!==id)return;
+  const selected=manualRunner.value;manualRunner.replaceChildren();for(const m of data.members){const option=document.createElement('option');option.value=m.runId;option.textContent=`${m.bib} · ${m.name} · ${m.status}`;manualRunner.append(option);}if([...manualRunner.options].some(o=>o.value===selected))manualRunner.value=selected;
+  manualRows=data.reviews;manualHistory.replaceChildren();for(const row of [...manualRows].reverse()){const line=document.createElement('p'),member=data.members.find((m:any)=>m.runId===row.runId);line.textContent=`${member?.bib??row.runId} · 判读 v${row.version} · PTS ${row.framePtsUs}μs · Timy3 ${deviceTimeText(row.deviceUs)} · 用时 ${row.elapsedUs==null?'待核验':(row.elapsedUs/1e6).toFixed(3)+'秒'} · ${row.reason}`;manualHistory.append(line);}
+  if(!data.members.length)manualStatus.textContent='此原片未关联组次选手，保留原片供核对';updateManualButton();
+ }catch(error){if(recordingId===id)manualStatus.textContent=`${(error as Error).message}，可重新打开原片重试`;}
+}
+manualRunner.addEventListener('change',updateManualButton);
+manualSave.addEventListener('click',async()=>{
+ if(savingManual||manualSave.disabled)return;
+ const id=recordingId;
+ if(!pendingManual){
+  const frame=nativePlaybackTime(timing,displayedSeconds!),pts=timing?.frames?.framePtsUs;
+  // Clock mapping may be absent; a real displayed frame still makes valid
+  // manual evidence. The server leaves its elapsed time explicitly empty.
+  const target=Math.round(displayedSeconds!*1e6);let index=pts?.length-1;while(index>=0&&pts[index]>target)index--;
+  if(index==null||index<0){manualStatus.textContent='原片帧索引尚未收到，请等待补传';return;}
+  const canvas=document.createElement('canvas');canvas.width=original.videoWidth;canvas.height=original.videoHeight;canvas.getContext('2d')!.drawImage(original,0,0);
+  pendingManual={requestId:crypto.randomUUID().replaceAll('-',''),runId:manualRunner.value,framePtsUs:pts[index],expectedVersion:Math.max(0,...manualRows.filter(r=>r.runId===manualRunner.value).map(r=>r.version)),note:manualNote.value,imageBase64:canvas.toDataURL('image/jpeg',.85).split(',')[1]};
+ }
+ savingManual=true;updateManualButton();
+ try{const response=await fetch(`/api/native-view/recordings/${id}/reviews`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(pendingManual),signal:AbortSignal.timeout(15000)});const data=await response.json();if(!response.ok)throw Error(data.error??`保存失败 ${response.status}`);
+  pendingManual=undefined;manualStatus.textContent=`人工判读 v${data.version} 已保存 · 正式成绩未自动改变`;await loadManual(id);
+ }catch(error){manualStatus.textContent=`${(error as Error).message}；本次截图仍在页面内，再点保存可重试。版本冲突时请重新打开原片核对。`;}
+ finally{savingManual=false;updateManualButton();}
+});
 function showOriginalTime(seconds:number){
  const time=nativePlaybackTime(timing,seconds);
  originalClock.textContent=`Timy3时间（估算）：${deviceTimeText(time.deviceUs)} · 本组用时：${time.elapsedUs==null?'待核验':(time.elapsedUs/1e6).toFixed(3)+'秒'}`;
@@ -10,12 +38,12 @@ function showOriginalTime(seconds:number){
  position.value=String(seconds);
 }
 async function openOriginal(row:any){
- const version=++originalVersion;timing=undefined;
+ if(savingManual)return;const version=++originalVersion;timing=undefined;recordingId=row.recordingId;displayedSeconds=undefined;pendingManual=undefined;manualStatus.textContent='';manualRows=[];manualRunner.replaceChildren();updateManualButton();void loadManual(recordingId);
  if(frameCallback!=null)original.cancelVideoFrameCallback(frameCallback);
  original.src=row.url;original.hidden=false;review.hidden=false;originalClock.textContent='正在读取该原片的时间记录…';
  try{const response=await fetch(`/api/native-view/recordings/${row.recordingId}/timing`,{cache:'no-store'});if(version!==originalVersion)return;if(response.ok)timing=await response.json();}catch{}
  if(version!==originalVersion)return;showOriginalTime(0);
- const next=(_:number,frame:VideoFrameCallbackMetadata)=>{if(version!==originalVersion)return;showOriginalTime(frame.mediaTime);frameCallback=original.requestVideoFrameCallback(next);};
+ const next=(_:number,frame:VideoFrameCallbackMetadata)=>{if(version!==originalVersion)return;displayedSeconds=frame.mediaTime;showOriginalTime(frame.mediaTime);updateManualButton();frameCallback=original.requestVideoFrameCallback(next);};
  if(original.requestVideoFrameCallback)frameCallback=original.requestVideoFrameCallback(next);
  original.scrollIntoView({behavior:'smooth',block:'center'});
 }
@@ -71,8 +99,9 @@ function connect(){
 }
 document.querySelector('#reconnect')!.addEventListener('click',connect);video.addEventListener('click',()=>void video.play());
 original.addEventListener('loadedmetadata',()=>{position.max=String(Number.isFinite(original.duration)?original.duration:1);});
-original.addEventListener('seeking',()=>{originalClock.textContent='正在定位画面与Timy3时间…';});
-original.addEventListener('seeked',()=>{if(!original.requestVideoFrameCallback)showOriginalTime(original.currentTime);});
+original.addEventListener('play',updateManualButton);original.addEventListener('pause',updateManualButton);
+original.addEventListener('seeking',()=>{displayedSeconds=undefined;updateManualButton();originalClock.textContent='正在定位画面与Timy3时间…';});
+original.addEventListener('seeked',()=>{if(!original.requestVideoFrameCallback){displayedSeconds=original.currentTime;showOriginalTime(original.currentTime);updateManualButton();}});
 original.addEventListener('timeupdate',()=>{if(!original.seeking&&!original.requestVideoFrameCallback)showOriginalTime(original.currentTime);});
 position.addEventListener('input',()=>{original.pause();original.currentTime=Number(position.value);originalClock.textContent='正在定位画面与Timy3时间…';});
 for(const [id,delta]of [['previous-frame',-1],['next-frame',1]]as const)document.querySelector('#'+id)!.addEventListener('click',()=>{const t=nativePlaybackTime(timing,original.currentTime),pts=timing?.frames?.framePtsUs;if(t.index==null||!pts)return;original.pause();original.currentTime=pts[Math.max(0,Math.min(pts.length-1,t.index+delta))]/1e6;});

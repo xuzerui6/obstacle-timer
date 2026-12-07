@@ -9,7 +9,7 @@ export class HfrDecoder {
  constructor({Decoder=globalThis.VideoDecoder,Chunk=globalThis.EncodedVideoChunk,output,error}){
   this.Decoder=Decoder;this.Chunk=Chunk;this.output=output;this.error=error;this.stream='';this.sequence=0;this.pts=-1;this.missing=0;this.overload=0;this.decoded=0;this.reset();
  }
- reset(){this.decoder?.close();this.waitKey=true;this.decoder=new this.Decoder({output:frame=>{this.decoded++;this.output(frame);},error:e=>{this.waitKey=true;this.error(e);}});}
+ reset(){this.ticket=(this.ticket??0)+1;const ticket=this.ticket;this.decoder?.close();this.waitKey=true;this.decoder=new this.Decoder({output:frame=>{if(ticket!==this.ticket){frame.close();return;}this.decoded++;this.output(frame);},error:e=>{if(ticket!==this.ticket)return;this.waitKey=true;this.error(e);}});}
  push(buffer){
   const {header:h,data}=unpackHfr(buffer);
   if(h.streamId!==this.stream){this.reset();this.stream=h.streamId;this.sequence=0;this.pts=-1;}
@@ -26,7 +26,7 @@ export class HfrDecoder {
  close(){this.decoder?.close();}
 }
 export function startHighFrameRate({canvas,status,cadence,onActive}){
- let ws,decoder,retry,closed=false,lastFrame,received=0,shown=0,lastAt=performance.now(),lastReceived=0,lastDecoded=0,lastShown=0,lastFrameAt=0,raf;
+ let ws,decoder,retry,closed=false,lastFrame,received=0,shown=0,lastAt=performance.now(),lastReceived=0,lastDecoded=0,decoded=0,lastShown=0,lastFrameAt=0,raf;
  let active=false;
  const context=canvas.getContext('2d',{alpha:false});
  function setActive(value){if(active!==value){active=value;canvas.hidden=!value;onActive(value);}}
@@ -35,15 +35,16 @@ export function startHighFrameRate({canvas,status,cadence,onActive}){
   if(closed)return;
   if(!globalThis.VideoDecoder){status.textContent='当前监看组件不支持高帧率解码，请更新WebView2；不自动降为5fps';return;}
   decoder?.close();lastFrame?.close();lastFrame=undefined;
-  decoder=new HfrDecoder({output:f=>{lastFrame?.close();lastFrame=f;lastFrameAt=performance.now();setActive(true);},error:e=>{status.textContent=`高帧率解码失败：${e.message}；等待关键帧`;}});
+  decoder=new HfrDecoder({output:f=>{decoded++;lastFrame?.close();lastFrame=f;lastFrameAt=performance.now();setActive(true);},error:e=>{status.textContent=`高帧率解码失败：${e.message}；等待关键帧`;}});
   const current=new WebSocket(`${location.protocol==='https:'?'wss:':'ws:'}//${location.host}/api/native-view/hfr/ws`);ws=current;current.binaryType='arraybuffer';
   current.onmessage=e=>{if(ws!==current)return;try{const h=decoder.push(e.data);received++;status.textContent=`原生H264实时流 · 手机目标 ${h.fps}fps · ${h.width}×${h.height} · 监看不参与计时`;}catch(error){status.textContent=`视频流待恢复：${error.message}`;current.close();}};
   current.onclose=()=>{if(ws!==current||closed)return;setActive(false);status.textContent='高帧率视频流断开，正在重连；手机原片继续保存';retry=setTimeout(connect,1000);};
  }
  const timer=setInterval(()=>{const now=performance.now(),dt=(now-lastAt)/1000;
-  if(active){cadence.textContent=`实收 ${((received-lastReceived)/dt).toFixed(1)} fps · 解码 ${((decoder.decoded-lastDecoded)/dt).toFixed(1)} fps · 屏幕呈现 ${((shown-lastShown)/dt).toFixed(1)} fps · 缺帧 ${decoder.missing} · 解码过载 ${decoder.overload}`;
+  canvas.dataset.received=String(received);canvas.dataset.decoded=String(decoded);canvas.dataset.shown=String(shown);
+  if(active){cadence.textContent=`实收 ${((received-lastReceived)/dt).toFixed(1)} fps · 解码 ${((decoded-lastDecoded)/dt).toFixed(1)} fps · 屏幕呈现 ${((shown-lastShown)/dt).toFixed(1)} fps · 缺帧 ${decoder.missing} · 解码过载 ${decoder.overload}`;
    if(now-lastFrameAt>2500){setActive(false);status.textContent='高帧率画面已停止或中断，等待手机相机';}}
-  lastAt=now;lastReceived=received;lastDecoded=decoder?.decoded??0;lastShown=shown;
+  lastAt=now;lastReceived=received;lastDecoded=decoded;lastShown=shown;
  },1000);
  paint();connect();return ()=>{closed=true;clearInterval(timer);clearTimeout(retry);cancelAnimationFrame(raf);ws?.close();decoder?.close();lastFrame?.close();};
 }

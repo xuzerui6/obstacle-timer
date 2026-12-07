@@ -101,6 +101,11 @@ public sealed class Store : IDisposable
         cmd.Parameters.AddWithValue("$id", id);
         return cmd.ExecuteScalar() is string json ? JsonSerializer.Deserialize<DeviceClockReading>(json, Wire.Json) : null;
     }
+    public List<T> ReadEvents<T>(string kind)
+    {
+        using var cmd=db.CreateCommand();cmd.CommandText="SELECT json FROM events WHERE kind=$kind ORDER BY rowid";cmd.Parameters.AddWithValue("$kind",kind);
+        using var reader=cmd.ExecuteReader();var rows=new List<T>();while(reader.Read())rows.Add(JsonSerializer.Deserialize<T>(reader.GetString(0),Wire.Json)!);return rows;
+    }
     public void AddEvidence(string id, string kind, string runId, string hash, long length, string path)
     {
         using var cmd = db.CreateCommand();

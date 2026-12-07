@@ -106,7 +106,7 @@ public partial class MainWindow : Window
             VisionPipelineStatus.Text=h==null?"尚无组次，请配对手机并创建组次":$"{h.Name} · {(h.ClosedWithPending?"已结束，保留待复核":HeatNameOf(h.State))} · {(h.StopRecordingRequested&&!h.RecordingSaveConfirmed?"已请求停录，等待保存确认":h.RecordingStopped?"相机已停止":h.RecordingId.Length==0?"尚未开启录像":h.RecordingLive?"整组录像中":"相机离线/状态未知")} · 电脑已收候选 {visionRows.Length}";
             if(diagnostic!=null)VisionPipelineStatus.Text+=$"\n{diagnostic.Status} · 采集 {diagnostic.Captured} 帧 / 分析 {diagnostic.Analyzed} 帧 · 可见目标 {diagnostic.People} / 躯干像素 {diagnostic.TorsoPixels} · 本机候选 {diagnostic.Generated} / 已保存 {diagnostic.Saved} · 排队 {diagnostic.Queued}"+(diagnostic.LastError.Length>0?"\n检测错误："+diagnostic.LastError:"");
             VisionEmptyState.Visibility=visionRows.Length==0?Visibility.Visible:Visibility.Collapsed;
-            VisionEmptyState.Text=h?.FinishAuthority=="timy-device"?"这是旧版设备计时组，本组没有视频检测记录。请新建视频主计时组。":h?.RecordingId.Length==0?"还未开始录像。手机点击开启相机并录像后，人员躯干按设置方向通过参考线才会产生候选。":diagnostic?.LastError.Length>0?"手机检测已报错，原片保留。请刷新手机网页使用修复版；尚无达标配置不会阻止候选显示。":h?.RecordingStopped==true?"本组录像已停止，电脑未收到过线候选。原片仍保留在手机；可恢复录像逐帧复核，未处理记录可随本组结束保留待核验。":"尚未收到过线候选。请确认手机显示检测中、参考线及方向正确。没有实测配置只影响自动确认，不会隐藏候选。";
+            VisionEmptyState.Text="手动复核无需检测躯干。点上方“打开原片手动复核”，选择已同步录像 → 拖动/逐帧 → 选择号码 → 保存人工判读。下方列表仅保留可选的自动检测候选；列表为空不影响手动复核。";
             ExportDraftButton.IsEnabled=visionRows.Length>0;
             int profiles=snapshot.GetProperty("validationProfiles").GetArrayLength();
             ValidationLabel.Text=$"本机 USB 配置标识：{snapshot.GetProperty("rigFingerprint").GetString()}\n已审核配置：{profiles}。完整配置≥100次、最大绝对误差≤10ms；每个事件仍需同步、帧对应、画面和证据核验。";

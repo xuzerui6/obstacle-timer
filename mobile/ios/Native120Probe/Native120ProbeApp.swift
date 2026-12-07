@@ -219,6 +219,7 @@ struct Native120Screen: View {
                     Text("不使用Safari采集，不插帧，不自动降级。录完后按实际原片PTS检查帧率。").foregroundStyle(.secondary)
                     Text(model.link.status).font(.callout)
                     Text(model.link.transportLabel).font(.headline)
+                    Text(model.link.streamStatus).font(.caption).foregroundStyle(.secondary)
                     Text(model.uploader.status).font(.callout).foregroundStyle(.secondary)
                     HStack {
                         Button("扫码连接电脑") { model.showScanner = true }.disabled(model.recording || model.preparing)

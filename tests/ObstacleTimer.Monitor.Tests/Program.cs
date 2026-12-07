@@ -46,11 +46,35 @@ internal static class Program
             using var sent=Wait(http.PostAsync($"/api/native/preview?sessionId={hub.Engine.SessionId}&clientUs=123456",new ByteArrayContent(image.ToArray())));sent.EnsureSuccessStatusCode();
             Until(()=>Wait(browser.ExecuteScriptAsync("document.querySelector('#native-preview').naturalWidth"))=="64","native image displayed inside software");
             Check(true,"real native image renders inside the software without launching an external browser");
+            Wait(browser.ExecuteScriptAsync("""
+                window.hfrFixture=[];window.hfrFixtureDone=false;window.hfrFixtureError='';
+                (async()=>{
+                  const canvas=document.createElement('canvas');canvas.width=320;canvas.height=180;const ctx=canvas.getContext('2d');let description,sequence=0,codec;
+                  const encoder=new VideoEncoder({error:e=>window.hfrFixtureError=String(e),output:(chunk,metadata)=>{
+                    if(metadata.decoderConfig){description=new Uint8Array(metadata.decoderConfig.description);codec=metadata.decoderConfig.codec;}
+                    const header={v:1,streamId:'embedded-hfr-fixture',sequence:++sequence,ptsUs:chunk.timestamp,clientUs:chunk.timestamp+1000,key:chunk.type==='key',width:320,height:180,fps:120};
+                    if(header.key){header.codec=codec;header.description=btoa(String.fromCharCode(...description));}
+                    const json=new TextEncoder().encode(JSON.stringify(header)),packet=new Uint8Array(4+json.length+chunk.byteLength);new DataView(packet.buffer).setUint32(0,json.length);packet.set(json,4);chunk.copyTo(packet.subarray(4+json.length));window.hfrFixture.push(btoa(String.fromCharCode(...packet)));
+                  }});
+                  encoder.configure({codec:'avc1.42E01F',width:320,height:180,bitrate:800000,framerate:120,latencyMode:'realtime',avc:{format:'avc'}});
+                  for(let i=0;i<40;i++){ctx.fillStyle=`hsl(${i*8} 70% 50%)`;ctx.fillRect(0,0,320,180);const frame=new VideoFrame(canvas,{timestamp:Math.round(i*1e6/120)});encoder.encode(frame,{keyFrame:i===0});frame.close();}
+                  await encoder.flush();encoder.close();window.hfrFixtureDone=true;
+                })().catch(e=>{window.hfrFixtureError=String(e);window.hfrFixtureDone=true;});
+                """));
+            Until(()=>Wait(browser.ExecuteScriptAsync("window.hfrFixtureDone"))=="true","embedded encoder fixture");
+            Check(Wait(browser.ExecuteScriptAsync("window.hfrFixtureError"))=="\"\"","embedded renderer supports actual H264 encoding fixture");
+            var packets=JsonSerializer.Deserialize<string[]>(Wait(browser.ExecuteScriptAsync("window.hfrFixture")))!;
+            using var producer=new ClientWebSocket();producer.Options.SetRequestHeader("Authorization","Bearer "+token);
+            Wait(producer.ConnectAsync(new Uri($"ws://127.0.0.1:{port}/api/native/hfr/ws?sessionId={hub.Engine.SessionId}"),default).ContinueWith(t=>{t.GetAwaiter().GetResult();return true;}));
+            foreach(var packet in packets){Wait(producer.SendAsync(Convert.FromBase64String(packet),WebSocketMessageType.Binary,true,default).ContinueWith(t=>{t.GetAwaiter().GetResult();return true;}));for(int i=0;i<2;i++)Pump();}
+            Until(()=>Wait(browser.ExecuteScriptAsync("document.querySelector('#hfr-preview').dataset.decoded"))=="\"40\"","HFR decoded in embedded software");
+            Check(Wait(browser.ExecuteScriptAsync("document.querySelector('#hfr-preview').dataset.received"))=="\"40\"","all 40 actual H264 frames received and decoded inside WPF WebView2");
+            producer.Abort();
             string output=Environment.GetEnvironmentVariable("E2E_OUTPUT")??Path.Combine(Environment.CurrentDirectory,"artifacts");Directory.CreateDirectory(output);
             using(var screenshot=File.Create(Path.Combine(output,"embedded-monitor.png")))Wait(browser.CoreWebView2.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png,screenshot).ContinueWith(t=>{t.GetAwaiter().GetResult();return true;}));
             view.Suspend();Check(!view.BrowserCreated,"leaving monitor disposes its view and releases monitoring connection");
             Check(hub.Engine.Runs.Count==0&&hub.Engine.DeviceImpulses.Count==0,"opening and closing monitor does not change race results or device events");
-            Console.WriteLine("Embedded monitor checks passed; local synthetic image only");return 0;
+            Console.WriteLine("10 embedded monitor checks passed; local synthetic JPEG and actual H264 fixture only");return 0;
         }catch(Exception ex){Console.Error.WriteLine(ex);return 1;}
         finally{window.Close();view.Dispose();Wait(hub.DisposeAsync().AsTask().ContinueWith(t=>{t.GetAwaiter().GetResult();return true;}));app.Shutdown();}
     }

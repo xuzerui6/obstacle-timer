@@ -41,7 +41,7 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     var onStream: ((Data, Bool) -> Void)?
     func setPreviewEnabled(_ enabled: Bool) { queue.async { self.previewEnabled = enabled } }
     @Published private(set) var recording = false
-    private var writing = false
+    private var writing = false, muxFailed = false
     private var writer: AVAssetWriter?
     private var input: AVAssetWriterInput?
     private var folder: URL?
@@ -80,7 +80,7 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
             do {
                 self.folder = folder; self.mode = mode; self.captureStart = monoUs(); self.captureEnd = 0
                 self.captureGeneration += 1; self.streamID = UUID().uuidString; self.streamSequence = 0; self.pendingEncodes = 0
-                self.firstPTS = nil; self.input = nil; self.sourcePTS = []; self.captureTimes = []; self.dropped = 0; self.verified = true
+                self.firstPTS = nil; self.input = nil; self.sourcePTS = []; self.captureTimes = []; self.dropped = 0; self.verified = true; self.muxFailed = false
                 self.session.beginConfiguration()
                 configuring = true
                 self.session.inputs.forEach { self.session.removeInput($0) }; self.session.outputs.forEach { self.session.removeOutput($0) }
@@ -148,6 +148,7 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         if code != noErr { pendingEncodes -= 1; dropped += 1 }
     }
     private func appendEncoded(_ sample: CMSampleBuffer, clientUs: Int64, mode: CaptureMode, writer: AVAssetWriter) {
+        guard !muxFailed else { return }
         let pts = CMSampleBufferGetPresentationTimeStamp(sample)
         guard let format = CMSampleBufferGetFormatDescription(sample), CMSampleBufferDataIsReady(sample) else { dropped += 1; return }
         if firstPTS == nil {
@@ -174,6 +175,7 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     }
     func captureOutput(_ output: AVCaptureOutput, didDrop sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) { dropped += 1 }
     private func reportFailure(_ text: String) {
+        guard !muxFailed else { return }; muxFailed = true; verified = false
         DispatchQueue.main.async { self.onError?(text) }; stop()
     }
     func stop() {
