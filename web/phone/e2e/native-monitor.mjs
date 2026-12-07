@@ -53,8 +53,12 @@ try{
   await until(()=>page.locator('#original').evaluate(e=>!e.seeking&&e.currentTime>.7),'scrub input seeks while dragging');
   await until(()=>page.locator('#original-clock').innerText().then(t=>t.includes('12:00:00.')&&!t.includes('正在定位')),'scrub updates device clock');pass('dragging the video timeline displays the recorded Timy3 timestamp and shared-start elapsed');
   await until(()=>page.locator('#manual-runner option').count().then(n=>n===1),'manual heat roster');
-  await page.locator('#manual-save').click();await until(()=>page.locator('#manual-status').innerText().then(t=>t.includes('已保存')),'manual review save');
+  await page.route('**/api/native-view/recordings/native-video-fixture/reviews',async route=>{if(route.request().method()==='POST')await route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'synthetic interrupted submission'})});else await route.continue();});
+  await page.locator('#manual-save').click();await until(()=>page.locator('#manual-status').innerText().then(t=>t.includes('本次截图保留在本机队列')),'durable failed manual submission');
+  await page.unroute('**/api/native-view/recordings/native-video-fixture/reviews');await page.reload();await page.getByRole('button',{name:'回放原片'}).click();
+  await page.getByRole('button',{name:'重试原请求'}).waitFor();await page.getByRole('button',{name:'重试原请求'}).click();await until(()=>page.locator('#manual-status').innerText().then(t=>t.includes('已保存')),'manual review save');
   const reviews=await api('/api/native-view/recordings/native-video-fixture/reviews');assert.equal(reviews.reviews.length,1);assert.equal(reviews.members[0].bib,'17');
+  pass('manual queue survives interrupted submission and page reload, then retries its immutable request');
   pass('manual screenshot and archived frame time bind to the selected number without a single torso-detection event');
   await page.screenshot({path:join(output,'native-monitor.png'),fullPage:true});
  }finally{clearInterval(timer);}

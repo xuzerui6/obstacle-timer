@@ -1,3 +1,4 @@
+import {keepManual,acknowledgeManual,pendingManualFor} from './manual-review-outbox.mjs';
 import {startHighFrameRate} from './high-frame-rate.mjs';
 import './desktop-preview.css';
 import {nativePlaybackTime,deviceTimeText} from './native-playback-time.mjs';
@@ -8,7 +9,9 @@ function updateManualButton(){manualSave.disabled=savingManual||!recordingId||!m
 async function loadManual(id:string){
  try{const response=await fetch(`/api/native-view/recordings/${id}/reviews`,{cache:'no-store'});if(!response.ok)throw Error('读取人工判读失败');const data=await response.json();if(recordingId!==id)return;
   const selected=manualRunner.value;manualRunner.replaceChildren();for(const m of data.members){const option=document.createElement('option');option.value=m.runId;option.textContent=`${m.bib} · ${m.name} · ${m.status}`;manualRunner.append(option);}if([...manualRunner.options].some(o=>o.value===selected))manualRunner.value=selected;
-  manualRows=data.reviews;manualHistory.replaceChildren();for(const row of [...manualRows].reverse()){const line=document.createElement('p'),member=data.members.find((m:any)=>m.runId===row.runId);line.textContent=`${member?.bib??row.runId} · 判读 v${row.version} · PTS ${row.framePtsUs}μs · Timy3 ${deviceTimeText(row.deviceUs)} · 用时 ${row.elapsedUs==null?'待核验':(row.elapsedUs/1e6).toFixed(3)+'秒'} · ${row.reason}`;manualHistory.append(line);}
+  manualRows=data.reviews;manualHistory.replaceChildren();
+  const pending=await pendingManualFor(id);if(recordingId!==id)return;
+  for(const row of pending){const holder=document.createElement('p'),retry=document.createElement('button'),resolve=document.createElement('button');holder.textContent=`本机待提交 · ${data.members.find((m:any)=>m.runId===row.runId)?.bib??row.runId} · PTS ${row.framePtsUs}μs `;retry.textContent='重试原请求';retry.onclick=()=>{pendingManual=row;manualSave.disabled=false;manualSave.click();};resolve.textContent='核对后按最新版本另存';resolve.onclick=()=>{const expectedVersion=Math.max(0,...manualRows.filter(r=>r.runId===row.runId).map(r=>r.version));pendingManual={...row,replacesRequestId:row.requestId,requestId:crypto.randomUUID().replaceAll('-',''),expectedVersion};manualSave.disabled=false;manualSave.click();};holder.append(retry,resolve);manualHistory.append(holder);}for(const row of [...manualRows].reverse()){const line=document.createElement('p'),member=data.members.find((m:any)=>m.runId===row.runId);line.textContent=`${member?.bib??row.runId} · 判读 v${row.version} · PTS ${row.framePtsUs}μs · Timy3 ${deviceTimeText(row.deviceUs)} · 用时 ${row.elapsedUs==null?'待核验':(row.elapsedUs/1e6).toFixed(3)+'秒'} · ${row.reason}`;manualHistory.append(line);}
   if(!data.members.length)manualStatus.textContent='此原片未关联组次选手，保留原片供核对';updateManualButton();
  }catch(error){if(recordingId===id)manualStatus.textContent=`${(error as Error).message}，可重新打开原片重试`;}
 }
@@ -26,9 +29,9 @@ manualSave.addEventListener('click',async()=>{
   pendingManual={requestId:crypto.randomUUID().replaceAll('-',''),runId:manualRunner.value,framePtsUs:pts[index],expectedVersion:Math.max(0,...manualRows.filter(r=>r.runId===manualRunner.value).map(r=>r.version)),note:manualNote.value,imageBase64:canvas.toDataURL('image/jpeg',.85).split(',')[1]};
  }
  savingManual=true;updateManualButton();
- try{const response=await fetch(`/api/native-view/recordings/${id}/reviews`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(pendingManual),signal:AbortSignal.timeout(15000)});const data=await response.json();if(!response.ok)throw Error(data.error??`保存失败 ${response.status}`);
-  pendingManual=undefined;manualStatus.textContent=`人工判读 v${data.version} 已保存 · 正式成绩未自动改变`;await loadManual(id);
- }catch(error){manualStatus.textContent=`${(error as Error).message}；本次截图仍在页面内，再点保存可重试。版本冲突时请重新打开原片核对。`;}
+ try{await keepManual(id,pendingManual);const response=await fetch(`/api/native-view/recordings/${id}/reviews`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(pendingManual),signal:AbortSignal.timeout(15000)});const data=await response.json();if(!response.ok)throw Error(data.error??`保存失败 ${response.status}`);
+  await acknowledgeManual(pendingManual.requestId);if(pendingManual.replacesRequestId)await acknowledgeManual(pendingManual.replacesRequestId);pendingManual=undefined;manualStatus.textContent=`人工判读 v${data.version} 已保存 · 正式成绩未自动改变`;await loadManual(id);
+ }catch(error){manualStatus.textContent=`${(error as Error).message}；本次截图保留在本机队列（本机存储失败除外）。可重新打开原片重试或核对后按最新版本另存。`;}
  finally{savingManual=false;updateManualButton();}
 });
 function showOriginalTime(seconds:number){

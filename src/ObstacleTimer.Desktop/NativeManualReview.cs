@@ -19,6 +19,7 @@ public sealed partial class TimingHub
         double D(JsonElement e,string key)=>e.TryGetProperty(key,out var v)&&v.TryGetDouble(out var n)?n:double.NaN;
         string S(JsonElement e,string key)=>e.TryGetProperty(key,out var v)&&v.ValueKind==JsonValueKind.String?v.GetString()??"":"";
         var pts=f.GetProperty("framePtsUs").EnumerateArray().Select(x=>x.GetInt64()).ToArray();
+        for(int i=0;i<pts.Length;i++)if(pts[i]<0||i>0&&pts[i]<=pts[i-1])throw new DomainException("原片帧索引重复或回拨");
         int index=Array.IndexOf(pts,framePts);if(index<0)throw new DomainException("所选帧不在原片索引中");
         if(!f.TryGetProperty("cameraMappingVerified",out var valid)||valid.ValueKind!=JsonValueKind.True||!f.TryGetProperty("frameClientUs",out var times)||times.GetArrayLength()!=pts.Length)return Missing("原片帧时钟待核验");
         long client=times[index].GetInt64();
