@@ -44,7 +44,8 @@ internal static class Program
             Check(new LiveRaceClock().Read(h,"different-session",clockNow).Text=="—","restart does not invent live elapsed from a previous clock session");
             Check(Find<TextBlock>("LiveClockText").Text=="00:00.00","accepted start initializes shared group live display");
             clockNow+=1_000_000;PumpClock();
-            Check(Find<TextBlock>("LiveClockText").Text=="00:00.00","PC time advancing without a USB sample never advances the device clock display");
+            Check(Find<TextBlock>("LiveClockText").Text=="00:01.00","display smoothly fills between USB packets without waiting for list refresh");
+            Check(Find<TextBlock>("DeviceClockRaw").Text=="USB原始读数：12:00:00.00"&&Find<TextBlock>("DeviceClockText").Text=="12:00:01.00","raw USB value remains separate from smooth estimated device display");
             hub.Inject("TIMY: 432123450\r");clockNow=hub.GetDeviceClock()!.HostUs;
             // A busy Windows dispatcher can deliver the first render tick after
             // 80ms. Wait for the observable update rather than assuming a deadline.

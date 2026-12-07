@@ -159,6 +159,7 @@ StabilityTests.Run(Check,Reject);
 MigrationV4Tests.Run(Check);
 await PairingTests.Run(Check);
 await DeviceClockTests.Run(Check);
+SmoothedClockTests.Run(Check);
 await ManualTimingTests.Run(Check);
 await LivePreviewTests.Run(Check);
 await NativePhoneTests.Run(Check);

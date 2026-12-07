@@ -4,15 +4,16 @@ using ObstacleTimer.Core;
 namespace ObstacleTimer.Desktop;
 
 // Display only: elapsed time is never written into a result, evidence, or device event.
-public sealed class LiveRaceClock
+public sealed class LiveRaceClock(bool smoothDisplay=false)
 {
+    private readonly Dictionary<string,SmoothedDeviceClock> smoothClocks=[];
     private readonly Dictionary<string, long> latest = [];
     private readonly HashSet<string> stopped = [];
     private readonly Dictionary<string, long> deviceTimes = [];
     private readonly HashSet<string> clockFaults = [];
     public const long StaleAfterUs = 3_000_000;
 
-    public (string Text, string Status) Read(Heat? heat, string sessionId, long nowUs, DeviceClockReading? deviceClock = null)
+    public (string Text, string Status) Read(Heat? heat, string sessionId, long nowUs, DeviceClockReading? deviceClock = null,bool deviceOnline=true)
     {
         if (heat == null) return ("00:00.00", "等待创建组次");
         if (heat.Start == null) return ("00:00.00", heat.State == HeatState.Closed ? "本组已结束" : "等待 Timy3 起跑");
@@ -26,6 +27,10 @@ public sealed class LiveRaceClock
         string frozen = latest.TryGetValue(key, out long savedTime) ? Format(savedTime) : "00:00.00";
         if (heat.Interrupted) return (frozen, "设备连接曾中断 · 待核验");
         if (clockFaults.Contains(key)) return (frozen, "设备时钟回拨或跨午夜 · 待核验");
+        if(smoothDisplay&&!deviceOnline)return(frozen,"USB未连接 · 平滑显示已保持");
+        if(smoothDisplay&&(deviceClock==null||deviceClock.DeviceId==heat.Start.DeviceId&&deviceClock.ConnectionId==heat.Start.ConnectionId&&
+            deviceClock.Source==heat.Start.Source&&deviceClock.HostUs<heat.Start.HostUs))
+            deviceClock=new(heat.Start.DeviceId,heat.Start.ConnectionId,heat.Start.DeviceTimeUs,heat.Start.HostUs,heat.Start.Raw,heat.Start.Source,"start-"+heat.Start.EventId,sessionId);
         if (deviceClock == null || deviceClock.DeviceId != heat.Start.DeviceId ||
             deviceClock.ConnectionId != heat.Start.ConnectionId || deviceClock.Source != heat.Start.Source || deviceClock.HostUs < heat.Start.HostUs)
             return (frozen, "等待同一 Timy3 的设备走时");
@@ -39,8 +44,14 @@ public sealed class LiveRaceClock
         }
         deviceTimes[key] = deviceClock.DeviceTimeUs;
         long elapsed = deviceClock.DeviceTimeUs - heat.Start.DeviceTimeUs;
+        if(smoothDisplay){
+            if(!smoothClocks.TryGetValue(key,out var display))smoothClocks[key]=display=new();
+            var projected=display.Read(sessionId,nowUs,deviceClock,deviceOnline);
+            if(!projected.Running||projected.DeviceUs==null)return(frozen,projected.Status);
+            elapsed=Math.Max(0,projected.DeviceUs.Value-heat.Start.DeviceTimeUs);
+        }
         latest[key] = elapsed;
-        return (Format(elapsed), "Timy3 设备走时 · 按 USB 数据更新");
+        return (Format(elapsed), smoothDisplay?"Timy3 起跑基准 · 平滑显示（估算）":"Timy3 设备走时 · 按 USB 数据更新");
     }
 
     public static string FormatDeviceTime(long us) => string.Create(CultureInfo.InvariantCulture,

@@ -14,7 +14,8 @@ namespace ObstacleTimer.Desktop;
 public partial class MainWindow : Window
 {
     private readonly TimingHub hub;
-    private readonly LiveRaceClock liveClock = new();
+    private readonly LiveRaceClock liveClock = new(smoothDisplay:true);
+    private readonly SmoothedDeviceClock deviceDisplay=new();
     private readonly Func<long> displayNow;
     private readonly DispatcherTimer liveClockTimer;
     private List<RaceRun> runs = [];
@@ -49,13 +50,16 @@ public partial class MainWindow : Window
     {
         long now = displayNow();
         var deviceClock = hub.GetDeviceClock(Current?.Start);
-        var value = liveClock.Read(Current, hub.Engine.SessionId, now, deviceClock);
+        var value = liveClock.Read(Current, hub.Engine.SessionId, now, deviceClock,hub.Engine.TimyOnline);
         if (LiveClockText.Text != value.Text) LiveClockText.Text = value.Text;
         if (LiveClockStatus.Text != value.Status) LiveClockStatus.Text = value.Status;
         var currentDevice = hub.GetDeviceClock();
-        string deviceText = currentDevice == null ? "—" : LiveRaceClock.FormatDeviceTime(currentDevice.DeviceTimeUs);
-        string deviceStatus = currentDevice == null ? "等待 USB 设备时钟" :
-            now < currentDevice.HostUs || now - currentDevice.HostUs > LiveRaceClock.StaleAfterUs ? "设备时钟未更新 · 已保持" : "Timy3 设备时钟（USB）";
+        var smooth=deviceDisplay.Read(hub.Engine.SessionId,now,currentDevice,hub.Engine.TimyOnline);
+        string deviceText=smooth.DeviceUs.HasValue?LiveRaceClock.FormatDeviceTime(smooth.DeviceUs.Value):"—";
+        string deviceStatus=smooth.Status;
+        var rawDevice=currentDevice??smooth.Anchor;
+        string rawText=rawDevice==null?"USB原始读数：—":"USB原始读数："+LiveRaceClock.FormatDeviceTime(rawDevice.DeviceTimeUs);
+        if(DeviceClockRaw.Text!=rawText)DeviceClockRaw.Text=rawText;
         if (DeviceClockText.Text != deviceText) DeviceClockText.Text = deviceText;
         if (DeviceClockStatus.Text != deviceStatus) DeviceClockStatus.Text = deviceStatus;
     }

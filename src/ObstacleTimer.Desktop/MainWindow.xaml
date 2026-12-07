@@ -4,7 +4,7 @@
   <Border Grid.Row="1" Background="#243325" Padding="12" Margin="0,0,0,12"><Grid>
    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
    <TextBlock x:Name="QualityLabel" TextWrapping="Wrap" Foreground="#D9EDAE" VerticalAlignment="Center" Margin="0,0,24,0"/>
-   <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,28,0"><TextBlock x:Name="DeviceClockStatus" Text="等待 USB 设备时钟" Foreground="#D9EDAE" FontSize="12"/><TextBlock x:Name="DeviceClockText" AutomationProperties.Name="Timy3 设备时钟" Text="—" FontFamily="Consolas" FontSize="24" Foreground="#EFF6F8"/></StackPanel>
+   <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,28,0"><TextBlock x:Name="DeviceClockStatus" Text="等待 USB 设备时钟" Foreground="#D9EDAE" FontSize="12"/><TextBlock x:Name="DeviceClockText" AutomationProperties.Name="Timy3 设备时钟" Text="—" FontFamily="Consolas" FontSize="24" Foreground="#EFF6F8"/><TextBlock x:Name="DeviceClockRaw" Text="USB原始读数：—" Foreground="#ADBFCC" FontFamily="Consolas" FontSize="11"/></StackPanel>
    <StackPanel Grid.Column="2" Width="295"><TextBlock Text="本组用时" Foreground="#D9EDAE" FontSize="12"/><TextBlock x:Name="LiveClockText" AutomationProperties.Name="本组实时走时" Text="00:00.00" FontFamily="Consolas" FontSize="38" FontWeight="SemiBold" Foreground="#C0F069"/><TextBlock x:Name="LiveClockStatus" Text="等待 Timy3 起跑" TextWrapping="Wrap" Foreground="#D9EDAE" FontSize="12"/></StackPanel>
   </Grid></Border>
   <TabControl SelectionChanged="MainTabChanged" Grid.Row="2" Background="Transparent" BorderThickness="0">

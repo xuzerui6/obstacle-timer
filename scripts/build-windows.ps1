@@ -15,7 +15,7 @@ try {
   & $Dotnet run --project 'tests\ObstacleTimer.Tests\ObstacleTimer.Tests.csproj' -c Release
   if($LASTEXITCODE -ne 0) { throw 'Tests failed' }
  }
- $taskPublish = if($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path $taskRoot 'artifacts\windows-0.5.11' }
+ $taskPublish = if($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path $taskRoot 'artifacts\windows-0.5.12' }
  $taskRunning = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($taskPublish+'\',[StringComparison]::OrdinalIgnoreCase) }
  if($taskRunning) { throw 'The target release is running. Close it when the competition and recording are idle before updating.' }
  $taskSelfContained = if($FrameworkDependent) {'false'} else {'true'}
