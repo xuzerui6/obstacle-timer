@@ -82,6 +82,13 @@ internal static class NativeWorkflowTests
             command=command with{RequestId="restored-adopt",ExpectedHeatVersion=heat.Version,ExpectedRevision=run.Revision};
             await Post<ResultRevision>(http,endpoint+"adopt",command);
             check(run.State==RunState.Confirmed&&run.Revisions.Count>=5,"explicit restore and readoption each preserve separate audit revisions");
+            string audit=Path.Combine(folder,"audit.json");hub.ExportAudit(audit);
+            check(File.ReadAllText(audit).Contains("native-review")&&File.ReadAllText(audit).Contains("explicit-restore"),"JSON audit preserves adopted evidence and explicit status restoration history");
+            string backup=hub.BackupWorkspace();
+            check(File.Exists(Path.Combine(backup,"timing.sqlite"))&&File.Exists(Path.Combine(backup,"timing.sync-proof.key")),"idle database snapshot includes the matching clock-proof key and discloses separate original archive");
+            string original=Path.Combine(folder,"native-recordings",recording,"video.mp4");File.WriteAllBytes(original,[7,8,9,4,5,6]);
+            using(var corrupted=await http.PostAsync(endpoint+"adopt",Json(command with{RequestId="tampered-original",ExpectedHeatVersion=heat.Version,ExpectedRevision=run.Revision})))
+                check(corrupted.StatusCode==HttpStatusCode.Conflict,"changed original cannot be newly adopted even when upload receipt and frame metadata still exist");
             ws.Abort();
         }
         await using(var restarted=new TimingHub(folder,TestPorts.Pair(),true)){

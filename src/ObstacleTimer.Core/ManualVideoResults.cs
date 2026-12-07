@@ -37,6 +37,8 @@ public sealed partial class RaceEngine
             proof.FramePtsUs<proof.ZeroPtsUs||proof.ZeroDeviceUs+proof.FramePtsUs-proof.ZeroPtsUs!=proof.FinishDeviceUs||
             proof.ImageSha256.Length!=64||proof.TimingEvidenceHash.Length!=64)
             throw new DomainException("人工视频成绩的起跑、基准或证据不完整");
+        if(r.OfficialSource=="manual-video"&&r.State==RunState.Confirmed&&r.Revisions.LastOrDefault() is {} adopted&&adopted.ManualVideo==proof&&
+            (string.IsNullOrWhiteSpace(command.Note)||command.Note==adopted.Note))return adopted;
         if(r.ElapsedUs.HasValue && (r.OfficialSource!="manual-video"||r.Revisions.LastOrDefault()?.ManualVideo?.ReviewId!=proof.ReviewId))RequireNote(command.Note);
         var revision=new ResultRevision(r.Revision+1,command.RequestId,"confirmed",proof.ElapsedUs,proof.FramePtsUs,null,proof.ReviewId,
             string.IsNullOrWhiteSpace(command.Note)?"裁判确认人工视频成绩／精度未验收":command.Note,DateTimeOffset.UtcNow,"video/mp4","manual-video",proof,ManualOperationHash(command,"adopt"));
@@ -61,7 +63,7 @@ public sealed partial class RaceEngine
         if(r.HeatId!=h.Id||r.Revision!=command.ExpectedRevision||r.State is not (RunState.Dns or RunState.Dnf or RunState.Dsq or RunState.Cancelled)||r.FinishEventId!=null||r.VisionEventId!=null)
             throw new DomainException("选手状态或绑定已改变，请先核对");
         var revision=new ResultRevision(r.Revision+1,command.RequestId,"pending",null,null,null,null,command.Note,DateTimeOffset.UtcNow,"","manual-runner-restored",null,ManualOperationHash(command,"restore"));
-        r.Revisions.Add(revision);r.State=RunState.Pending;r.OfficialSource="pending";r.SourceReviewRequired=true;
+        r.Revisions.Add(revision);r.Start=h.Start;r.State=RunState.Pending;r.OfficialSource="pending";r.SourceReviewRequired=true;
         h.Version++;Audit(h,"manualRunnerRestored",command.Note);return revision;
     }
     public ResultRevision AdoptManualBackup(ManualResultCommand command)
@@ -72,6 +74,7 @@ public sealed partial class RaceEngine
             r.State is RunState.Dns or RunState.Dnf or RunState.Dsq or RunState.Cancelled)throw new DomainException("请先匹配并核验本人的光电门备份，终止状态须先恢复");
         var finish=FindFinish(h,r.FinishEventId);long elapsed=DeviceElapsed(h,finish);
         if(finish.RunId!=r.Id||finish.Ignored||elapsed!=r.BackupElapsedUs)throw new DomainException("备份绑定或设备时刻已改变");
+        if(r.State==RunState.Confirmed&&r.OfficialSource=="photocell-backup"&&r.ElapsedUs==elapsed&&r.Revisions.LastOrDefault()?.EvidenceId==finish.Id)return r.Revisions.Last();
         var revision=new ResultRevision(r.Revision+1,command.RequestId,"confirmed",elapsed,null,null,finish.Id,command.Note,DateTimeOffset.UtcNow,"","photocell-backup",null,ManualOperationHash(command,"backup"));
         r.Revisions.Add(revision);r.State=RunState.Confirmed;r.OfficialSource="photocell-backup";r.SourceReviewRequired=true;
         h.Version++;Audit(h,"manualBackupAdopted",command.Note);return revision;

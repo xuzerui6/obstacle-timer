@@ -63,11 +63,11 @@ public sealed partial class TimingHub
             byte[] hashBytes=request.ZeroId==null?JsonSerializer.SerializeToUtf8Bytes(new{request.RequestId,request.RunId,request.FramePtsUs,request.ExpectedVersion,request.Note,request.ImageBase64},Wire.Json):JsonSerializer.SerializeToUtf8Bytes(request,Wire.Json);
             string requestHash=Convert.ToHexString(SHA256.HashData(hashBytes)).ToLowerInvariant();
             lock(gate){
-                var history=store.NativeRows<NativeManualReview>("nativeManualReview");var replay=history.FirstOrDefault(r=>r.RequestId==request.RequestId);
+                var replay=store.NativeRows<NativeManualReview>("nativeManualReview",id:request.RequestId).SingleOrDefault();
                 if(replay!=null){if(replay.RecordingId!=id||replay.RequestHash!=requestHash)throw new DomainException("判读请求内容冲突，旧记录保留");return Results.Json(replay,Wire.Json);}
                 var heat=Engine.Heats.FirstOrDefault(h=>h.Id==item.HeatId)??throw new DomainException("原片未关联组次，请先核对组次");
                 if(!Engine.Members(heat).Any(r=>r.Id==request.RunId))throw new DomainException("选手不属于该录像组次");
-                int version=history.Where(r=>r.RecordingId==id&&r.RunId==request.RunId).Select(r=>r.Version).DefaultIfEmpty(0).Max();
+                int version=store.NativeRows<NativeManualReview>("nativeManualReview",id).Where(r=>r.RunId==request.RunId).Select(r=>r.Version).DefaultIfEmpty(0).Max();
                 if(request.ExpectedVersion!=version)throw new DomainException("判读版本已改变，请刷新后核对；本次选帧仍保留");
                 if(!store.HasEvidence("native-"+id,"video",id)||!store.HasEvidence("native-"+id,"frames",id))throw new DomainException("请等待原片和帧索引完整接收");
                 var clock=ReadNativeClock(id);

@@ -33,9 +33,9 @@ public sealed partial class TimingHub
             if(!SafeId(request.RequestId)||request.ExpectedVersion<0)throw new DomainException("片段基准请求无效");
             string hash=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(request,Wire.Json))).ToLowerInvariant();
             lock(gate){
-                var history=store.NativeRows<NativeVideoZero>("nativeVideoZero");var replay=history.FirstOrDefault(z=>z.RequestId==request.RequestId);
+                var replay=store.NativeRows<NativeVideoZero>("nativeVideoZero",id:request.RequestId).SingleOrDefault();
                 if(replay!=null){if(replay.RecordingId!=id||replay.RequestHash!=hash)throw new DomainException("片段基准请求内容冲突，旧基准保留");return Results.Json(replay,Wire.Json);}
-                int version=history.Where(z=>z.RecordingId==id).Select(z=>z.Version).DefaultIfEmpty(0).Max();
+                int version=store.NativeRows<NativeVideoZero>("nativeVideoZero",id).Select(z=>z.Version).DefaultIfEmpty(0).Max();
                 if(request.ExpectedVersion!=version)throw new DomainException("片段基准已改变，请重新打开原片核对；旧判读保留原基准");
                 if(!store.HasEvidence("native-"+id,"video",id)||!store.HasEvidence("native-"+id,"frames",id))throw new DomainException("请等待原片和帧索引完整接收");
                 var clock=ReadNativeClock(id);

@@ -45,11 +45,18 @@ final class FixtureTrust: NSObject, URLSessionDelegate {
         let checkpoint = try JSONSerialization.jsonObject(with: Data(contentsOf: recording.appendingPathComponent("capture-state.json"))) as! [String: Any]
         precondition(checkpoint["acknowledged"] as? Bool == true)
         print("PASS persisted capture state retries a lost acknowledgement without changing capture identity")
+        let recoveredLifecycle = NativeCaptureLifecycle(link: link, root: folder)
+        recoveredLifecycle.recover()
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let interruptedCheckpoint = try JSONSerialization.jsonObject(with: Data(contentsOf: recording.appendingPathComponent("capture-state.json"))) as! [String: Any]
+        let interruptedUpdate = interruptedCheckpoint["update"] as! [String: Any]
+        precondition(interruptedUpdate["state"] as? String == "failed" && interruptedUpdate["heatId"] as? String == "fixture-heat")
+        print("PASS process recovery marks abandoned capture as incomplete and preserves its old group instead of claiming saved")
         try link.beginRecording(folder: recording)
         let frameClientUs = monoUs()
         try await Task.sleep(nanoseconds: 700_000_000)
         let file = try link.finishRecording()!
-        lifecycle.change(folder: recording, heatId: "fixture-heat", session: link.sessionID, state: "saved", note: "original saved")
+        recoveredLifecycle.change(folder: recording, heatId: "fixture-heat", session: link.sessionID, state: "saved", note: "original saved")
         let archive = try JSONDecoder().decode(NativeAlignmentArchive.self, from: Data(contentsOf: file))
         precondition(archive.maps.count > 0 && archive.anchors.count > 0 && archive.start != nil)
         let time = archive.align(clientUs: frameClientUs, frameClockVerified: true)

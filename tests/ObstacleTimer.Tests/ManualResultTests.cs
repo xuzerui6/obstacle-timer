@@ -15,6 +15,9 @@ internal static class ManualResultTests
         foreach(var r in e.Members(h).Reverse())e.AdoptManualResult(new("adopt-"+r.Id,h.Id,r.Id,h.Version,r.Revision,"review-"+r.Id,""),Proof(r,1_000_000));
         check(e.Ranking().Count()==100&&e.Members(h).All(r=>r.OfficialSource=="manual-video"&&r.Quality.Contains("精度未验收")),"100 reverse-order manual results share one hardware start and retain unverified quality");
         check(e.Members(h).All(r=>RaceEngine.RankOf(r,e.Members(h))==1),"manual results use the same group CUT profile and competition ties");
+        var duplicate=e.Members(h).Last();int duplicateVersion=duplicate.Revision;
+        e.AdoptManualResult(new("another-same-result",h.Id,duplicate.Id,h.Version,duplicate.Revision,"review-"+duplicate.Id,""),Proof(duplicate,1_000_000));
+        check(duplicate.Revision==duplicateVersion,"reconfirming identical native evidence under a new request does not add a duplicate result version");
         var first=e.Members(h).First();int version=h.Version;var correction=new ManualResultCommand("manual-correction",h.Id,first.Id,h.Version,first.Revision,"review-"+first.Id,"rechecked finish");
         e.AdoptManualResult(correction,Proof(first,2_000_000));int revision=first.Revision;
         e.AdoptManualResult(correction,Proof(first,2_000_000));
@@ -51,5 +54,12 @@ internal static class ManualResultTests
         string backup=Directory.GetFiles(folder,"timing.pre-v5-*.sqlite").Single();
         check(File.Exists(Path.ChangeExtension(backup,"sync-proof.key")),"v5 migration backs up proof key alongside consistent SQLite snapshot");
         using(var db=new SqliteConnection("Data Source="+backup)){db.Open();using var cmd=db.CreateCommand();cmd.CommandText="PRAGMA user_version";check((long)cmd.ExecuteScalar()! ==4,"v5 backup remains readable by previous-version recovery tooling");}
+        string broken=Path.Combine(Path.GetTempPath(),"manual-failed-migration-"+Wire.Id());Directory.CreateDirectory(broken);
+        string database=Path.Combine(broken,"timing.sqlite");
+        using(var store=new Store(broken))store.Log("nativeVideoZero",new TimingHub.NativeVideoZero("old-zero","r",0,1,null,null,"pending",null,"hash","request","now"));
+        using(var db=new SqliteConnection("Data Source="+database)){db.Open();using var cmd=db.CreateCommand();cmd.CommandText="DROP TABLE native_video_zeros; PRAGMA user_version=4; UPDATE events SET json='{}' WHERE kind='nativeVideoZero'";cmd.ExecuteNonQuery();}
+        bool failed=false;try{using var store=new Store(broken);}catch(SqliteException){failed=true;}
+        using(var db=new SqliteConnection("Data Source="+database)){db.Open();using var cmd=db.CreateCommand();cmd.CommandText="PRAGMA user_version";check(failed&&(long)cmd.ExecuteScalar()! ==4,"failed migration rolls back schema version and leaves the pre-upgrade database intact");cmd.CommandText="DELETE FROM events WHERE kind='nativeVideoZero'";cmd.ExecuteNonQuery();}
+        using(var retry=new Store(broken))check(true,"failed migration releases the instance lock so corrected data can be retried");
     }
 }

@@ -174,7 +174,7 @@ public partial class MainWindow : Window
             string rank = RaceEngine.RankOf(r, data)?.ToString(CultureInfo.InvariantCulture) ?? "—";
             return new ResultRow(r.Id, r.HeatId == null ? "旧版估算" : heats.First(h => h.Id == r.HeatId).Name, rank, r.Athlete.Bib, r.Athlete.Name,
                 StateName(r.State), r.ElapsedUs.HasValue ? r.Profile?.Format(r.ElapsedUs.Value) ?? (r.ElapsedUs.Value / 1_000_000m).ToString("F2") : "—",
-                r.Revision, r.Quality, (r.Reviews.Count+(nativeReview?.Version??0)).ToString(), score ?? long.MaxValue,
+                r.Revision, r.Quality, (r.Reviews.Count+hub.NativeReviewCount(r.Id)).ToString(), score ?? long.MaxValue,
                 VideoTime(r), r.BackupElapsedUs.HasValue?(r.BackupElapsedUs.Value/1_000_000m).ToString("F4"):"—", DeltaTime(r),
                 r.OfficialSource switch { "manual-video"=>"人工视频／精度未验收", "camera"=>"视频主成绩", "photocell-backup"=>"裁判确认备份", _=>r.TimingMethod=="timy-device"?"历史设备成绩":"待核验" },
                 (nativeReview?.ElapsedUs??r.Reviews.LastOrDefault()?.Timing?.ElapsedUs) is { } manual ? r.Profile?.Format(manual) ?? (manual/1_000_000m).ToString("F2") : "—");
@@ -245,12 +245,12 @@ public partial class MainWindow : Window
     private void SimulateFinish(object s, RoutedEventArgs e) => Act(() => hub.Inject($"{++simulatedNumber:0000} C1 {DateTime.Now:HH:mm:ss.ffff} 00"));
     private void Export(object s, RoutedEventArgs e) { var dialog = new SaveFileDialog { FileName = "Timy3多人计时.csv", Filter = "CSV|*.csv" }; if (dialog.ShowDialog() == true) Act(() => hub.ExportCsv(dialog.FileName)); }
     private void ExportAudit(object s,RoutedEventArgs e){var dialog=new SaveFileDialog{FileName="计时判读完整历史.json",Filter="JSON|*.json"};if(dialog.ShowDialog()==true)Act(()=>hub.ExportAudit(dialog.FileName));}
-    private void BackupWorkspace(object s,RoutedEventArgs e)=>Act(()=>{string folder=hub.BackupWorkspace();MessageLabel.Text="数据库与凭据快照已保存："+folder+"；原片仍在原数据目录，请一并归档。";Process.Start(new ProcessStartInfo(folder){UseShellExecute=true});});
+    private void BackupWorkspace(object s,RoutedEventArgs e){try{string folder=hub.BackupWorkspace();MessageLabel.Text="数据库与凭据快照已保存："+folder+"；原片仍在原数据目录，请一并归档。";Process.Start(new ProcessStartInfo(folder){UseShellExecute=true});}catch(Exception ex){MessageLabel.Text=ex.Message;}}
     private void OpenData(object s, RoutedEventArgs e) => Process.Start(new ProcessStartInfo(hub.DataDirectory) { UseShellExecute = true });
     private void ResultSelected(object s, SelectionChangedEventArgs e)
     {
         var r = runs.FirstOrDefault(r => r.Id == (ResultsGrid.SelectedItem as ResultRow)?.Id);
-        RevisionDetails.Text = r == null ? "" : string.Join("\n", r.Revisions.Select(v => $"成绩 v{v.Revision} · {v.CreatedAt.LocalDateTime:g} · {v.ElapsedUs?.ToString() ?? "—"} μs · {v.Note}")) + $"\n独立录像判读版本：{r.Reviews.Count}；原始起终点、绑定与修改均保留。";
+        RevisionDetails.Text = r == null ? "" : string.Join("\n", r.Revisions.Select(v => $"成绩 v{v.Revision} · {v.CreatedAt.LocalDateTime:g} · {v.ElapsedUs?.ToString() ?? "—"} μs · {v.Note} · 来源 {v.TimingMethod}"+(v.ManualVideo is {} proof?$" · 原片 {proof.RecordingId} · 判读 {proof.ReviewId} · 基准v{proof.ZeroVersion}":""))) + $"\n独立录像判读版本：{r.Reviews.Count+hub.NativeReviewCount(r.Id)}；原始起终点、绑定与修改均保留。";
     }
     private void AddressChanged(object s, SelectionChangedEventArgs e)
     {

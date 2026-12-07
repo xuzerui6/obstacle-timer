@@ -70,11 +70,18 @@ internal static class Program
             Until(()=>Wait(browser.ExecuteScriptAsync("document.querySelector('#hfr-preview').dataset.decoded"))=="\"40\"","HFR decoded in embedded software");
             Check(Wait(browser.ExecuteScriptAsync("document.querySelector('#hfr-preview').dataset.received"))=="\"40\"","all 40 actual H264 frames received and decoded inside WPF WebView2");
             producer.Abort();
+            Wait(browser.ExecuteScriptAsync("window.preservedDraftMarker='same-webview';window.obstacleMonitor.setMode('review')"));
+            view.SetActive(false);
+            Until(()=>!JsonDocument.Parse(Wait(http.GetStringAsync("/api/native/session"))).RootElement.GetProperty("previewWanted").GetBoolean(),"paused monitor releases preview demand");
+            Check(view.BrowserCreated,"switching tabs retains the original WebView2 and draft memory");
+            view.SetActive(true);
+            Check(Wait(browser.ExecuteScriptAsync("window.preservedDraftMarker"))=="\"same-webview\"","returning to monitor retains original playback document");
+            Check(Wait(Dispatcher.CurrentDispatcher.InvokeAsync(()=>view.SaveDraftAsync()).Task.Unwrap()),"embedded close checkpoint confirms draft persistence");
             string output=Environment.GetEnvironmentVariable("E2E_OUTPUT")??Path.Combine(Environment.CurrentDirectory,"artifacts");Directory.CreateDirectory(output);
             using(var screenshot=File.Create(Path.Combine(output,"embedded-monitor.png")))Wait(browser.CoreWebView2.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png,screenshot).ContinueWith(t=>{t.GetAwaiter().GetResult();return true;}));
             view.Suspend();Check(!view.BrowserCreated,"leaving monitor disposes its view and releases monitoring connection");
             Check(hub.Engine.Runs.Count==0&&hub.Engine.DeviceImpulses.Count==0,"opening and closing monitor does not change race results or device events");
-            Console.WriteLine("10 embedded monitor checks passed; local synthetic JPEG and actual H264 fixture only");return 0;
+            Console.WriteLine("13 embedded monitor checks passed; local synthetic JPEG and actual H264 fixture only");return 0;
         }catch(Exception ex){Console.Error.WriteLine(ex);return 1;}
         finally{view.Dispose();window.Close();Wait(hub.DisposeAsync().AsTask().ContinueWith(t=>{t.GetAwaiter().GetResult();return true;}));app.Shutdown();}
     }

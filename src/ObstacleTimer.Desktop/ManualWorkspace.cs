@@ -14,6 +14,7 @@ public sealed partial class TimingHub
         latestReview=store.NativeReviewsForRun<NativeManualReview>(r.Id).LastOrDefault()?.RequestId};
 
     public NativeManualReview? LatestNativeReview(string runId){lock(gate)return store.NativeReviewsForRun<NativeManualReview>(runId).LastOrDefault();}
+    public int NativeReviewCount(string runId){lock(gate)return store.NativeReviewsForRun<NativeManualReview>(runId).Count;}
 
     private ManualVideoProof VerifyManualProof(NativeManualReview review,NativeRecording recording)
     {
@@ -94,7 +95,7 @@ public sealed partial class TimingHub
             if(!NativeViewer(c))return Results.StatusCode(403);
             lock(gate){var heat=Engine.GetHeat(id);return Results.Json(new{heatId=id,heatVersion=heat.Version,heat.Name,heat.State,heat.Profile,
                 results=Engine.Members(heat).Select(ManualRunView).ToArray(),
-                recordings=store.NativeRecordings<NativeRecording>().Select(x=>ReadNative(x.RecordingId)).Where(x=>x.HeatId==id).ToArray()},Wire.Json);}
+                recordings=store.NativeRecordings<NativeRecording>(heat:id,limit:10000).Select(x=>ReadNative(x.RecordingId)).Where(x=>x.HeatId==id).ToArray()},Wire.Json);}
         });
         foreach(string action in new[]{"adopt","revoke","restore","backup"}){
             string operation=action;

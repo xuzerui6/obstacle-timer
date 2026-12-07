@@ -52,8 +52,8 @@ public sealed partial class Store : IDisposable
             CREATE TABLE IF NOT EXISTS native_video_zeros(id TEXT PRIMARY KEY, recording_id TEXT NOT NULL, version INTEGER NOT NULL, json TEXT NOT NULL, UNIQUE(recording_id,version));
             CREATE TABLE IF NOT EXISTS native_manual_reviews(id TEXT PRIMARY KEY, recording_id TEXT NOT NULL, run_id TEXT NOT NULL, version INTEGER NOT NULL, json TEXT NOT NULL, UNIQUE(recording_id,run_id,version));
             CREATE INDEX IF NOT EXISTS native_reviews_run ON native_manual_reviews(run_id,version);
-            INSERT OR IGNORE INTO native_video_zeros SELECT json_extract(json,'$.requestId'),json_extract(json,'$.recordingId'),json_extract(json,'$.version'),json FROM events WHERE kind='nativeVideoZero';
-            INSERT OR IGNORE INTO native_manual_reviews SELECT json_extract(json,'$.requestId'),json_extract(json,'$.recordingId'),json_extract(json,'$.runId'),json_extract(json,'$.version'),json FROM events WHERE kind='nativeManualReview';
+            INSERT INTO native_video_zeros SELECT json_extract(json,'$.requestId'),json_extract(json,'$.recordingId'),json_extract(json,'$.version'),json FROM events WHERE kind='nativeVideoZero' ON CONFLICT(id) DO NOTHING;
+            INSERT INTO native_manual_reviews SELECT json_extract(json,'$.requestId'),json_extract(json,'$.recordingId'),json_extract(json,'$.runId'),json_extract(json,'$.version'),json FROM events WHERE kind='nativeManualReview' ON CONFLICT(id) DO NOTHING;
             PRAGMA user_version=5;
             """;
         cmd.ExecuteNonQuery();

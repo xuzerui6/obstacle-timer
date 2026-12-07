@@ -19,7 +19,7 @@ public sealed partial class TimingHub
     public void ExportAudit(string path){
         lock(gate){var body=new{appVersion=Wire.AppVersion,schema=5,nativeApiVersion=2,exportedUtc=DateTimeOffset.UtcNow,
             quality="人工视频／精度未验收",heats=Engine.Heats,runs=Engine.Runs,deviceImpulses=Engine.DeviceImpulses,
-            bindings=Engine.BindingHistory,recordings=store.NativeRecordings<NativeRecording>(limit:10000),
+            bindings=Engine.BindingHistory,recordings=store.NativeRecordings<NativeRecording>(limit:int.MaxValue),
             associations=store.ReadEvents<NativeRecordingLink>("nativeRecordingAssociated"),
             zeros=store.NativeRows<NativeVideoZero>("nativeVideoZero"),reviews=store.NativeRows<NativeManualReview>("nativeManualReview"),
             captures=NativeCaptureStates(),captureHistory=store.ReadEvents<NativeCaptureState>("nativeCaptureState")};

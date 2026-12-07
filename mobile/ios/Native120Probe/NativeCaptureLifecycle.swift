@@ -14,9 +14,13 @@ private struct NativeCaptureCheckpoint: Codable {
 
 @MainActor final class NativeCaptureLifecycle {
     private unowned let link: NativeTimyLink
+    private let root: URL
     private var queued: [URL: NativeCaptureCheckpoint] = [:]
     private var busy = false
-    init(link: NativeTimyLink) { self.link = link }
+    init(link: NativeTimyLink, root: URL? = nil) {
+        self.link = link
+        self.root = root ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Native120Runs")
+    }
     func change(folder: URL, heatId: String?, session: String, state: String, note: String) {
         let file = folder.appendingPathComponent("capture-state.json")
         let previous = queued[file] ?? (try? JSONDecoder().decode(NativeCaptureCheckpoint.self, from: Data(contentsOf: file)))
@@ -31,10 +35,17 @@ private struct NativeCaptureCheckpoint: Codable {
         Task { await retry() }
     }
     func recover() {
-        let root = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Native120Runs")
         for folder in (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [] {
             let file = folder.appendingPathComponent("capture-state.json")
-            if let value = try? JSONDecoder().decode(NativeCaptureCheckpoint.self, from: Data(contentsOf: file)), !value.acknowledged { queued[file] = value }
+            if let value = try? JSONDecoder().decode(NativeCaptureCheckpoint.self, from: Data(contentsOf: file)) {
+                if ["starting", "recording", "stopping"].contains(value.update.state) {
+                    // A fresh app process cannot still be recording that capture.
+                    // Keep files; never turn an abandoned session into saved footage.
+                    queued[file] = value
+                    change(folder: folder, heatId: value.update.heatId, session: value.update.sessionId,
+                        state: "failed", note: "App重新启动，上一段录像未确认完整保存；原文件保留，请恢复原片报告核对")
+                } else if !value.acknowledged { queued[file] = value }
+            }
         }
     }
     func retry() async {

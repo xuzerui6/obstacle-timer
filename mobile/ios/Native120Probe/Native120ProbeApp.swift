@@ -165,7 +165,11 @@ import Combine
                     .filter { FileManager.default.fileExists(atPath: $0.path) }
                 DispatchQueue.main.async {
                     self.preparing = false; self.report = result; self.exports = files
-                    if let recovered { self.openReview(recovered, alignment: alignment) }
+                    if let recovered, recovered.pts == pts {
+                        self.openReview(recovered, alignment: alignment)
+                        self.lifecycle.change(folder: recovered.folder, heatId: alignment?.heatId, session: alignment?.sessionId ?? self.link.sessionID,
+                            state: "saved", note: "用户恢复原片报告；实际PTS与保存的帧索引一致，原文件保留")
+                    }
                     self.status = dropped == nil ? "原片帧率报告已恢复；旧版未保存采集丢帧计数，不判定采集通过，也不恢复计时时钟" :
                         "原片帧率报告已恢复；不补造帧时钟，不生成比赛成绩"
                 }
