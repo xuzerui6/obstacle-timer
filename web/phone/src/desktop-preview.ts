@@ -42,7 +42,7 @@ manualSave.addEventListener('click',async()=>{
   if(result.saved){pendingManual=undefined;manualStatus.textContent=`人工判读 v${result.receipt.version} 已保存 · 正式成绩未自动改变`+(result.cleanupError?'；本机队列清理未完成，重复提交不会新增版本':'');await loadManual(id,true);}
   else{pendingManual=result.request;manualStatus.textContent=`保存失败：${result.error}；${result.queued?'本次截图保留在本机队列，可重试原请求':result.request?'截图仍保留在此页面，尚未确认写入本机队列，请勿关闭页面':'未生成截图，请按提示重新选帧或重试'}`;if(result.queued)await loadManual(id,true);}
  }catch(error){manualStatus.textContent=`保存未完成：${(error as Error).message}；原片与已有判读保留`;}
- finally{savingManual=false;retryingManual=false;updateManualButton();}
+ finally{savingManual=false;retryingManual=false;updateManualButton();manualStatus.scrollIntoView({block:"nearest",behavior:"smooth"});}
 });
 async function loadTiming(id:string,version:number){
  timingIssue='';clockQuality.textContent='正在读取原片帧索引…';

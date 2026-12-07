@@ -75,6 +75,7 @@ try{
   await page.locator('#manual-save').click();await until(()=>page.locator('#manual-status').innerText().then(t=>t.includes('本次截图保留在本机队列')),'durable failed manual submission');
   await page.unroute('**/api/native-view/recordings/native-video-fixture/reviews');await page.reload();await page.getByRole('button',{name:'回放原片'}).click();
   await page.getByRole('button',{name:'重试原请求'}).waitFor();await page.getByRole('button',{name:'重试原请求'}).click();await until(()=>page.locator('#manual-status').innerText().then(t=>t.includes('已保存')),'manual review save');
+  await until(()=>page.locator('#manual-status').evaluate(e=>{const box=e.getBoundingClientRect();return box.top>=0&&box.bottom<=innerHeight;}),'save confirmation visible without manual scrolling');
   const reviews=await api('/api/native-view/recordings/native-video-fixture/reviews');assert.equal(reviews.reviews.length,1);assert.equal(reviews.members[0].bib,'17');
   pass('manual queue survives interrupted submission and page reload, then retries its immutable request');
   pass('manual screenshot and archived frame time bind to the selected number without a single torso-detection event');
