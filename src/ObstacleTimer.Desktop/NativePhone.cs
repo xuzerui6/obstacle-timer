@@ -114,9 +114,10 @@ public sealed partial class TimingHub
         app.MapGet("/api/native-view/recordings/{id}/timing",(string id,HttpContext c)=>{
             if(!NativeViewer(c))return Results.StatusCode(403);
             _=ReadNative(id);
-            lock(gate)if(!store.HasEvidence("native-"+id,"frames",id)||!store.HasEvidence("native-"+id,"alignment",id))return Results.StatusCode(409);
+            lock(gate)if(!store.HasEvidence("native-"+id,"frames",id))return Results.StatusCode(409);
             using var frames=JsonDocument.Parse(File.ReadAllText(NativeFile(NativeFolder(id),"frames")));
-            using var alignment=JsonDocument.Parse(File.ReadAllText(NativeFile(NativeFolder(id),"alignment")));
+            bool hasAlignment;lock(gate)hasAlignment=store.HasEvidence("native-"+id,"alignment",id);
+            using var alignment=hasAlignment?JsonDocument.Parse(File.ReadAllText(NativeFile(NativeFolder(id),"alignment"))):JsonDocument.Parse("null");
             c.Response.Headers.CacheControl="no-store";
             return Results.Json(new{frames=frames.RootElement.Clone(),alignment=alignment.RootElement.Clone()},Wire.Json);
         });
