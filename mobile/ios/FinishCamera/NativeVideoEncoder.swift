@@ -37,7 +37,8 @@ final class NativeVideoEncoder {
         var header: [String: Any] = ["v": 1, "streamId": streamID, "sequence": sequence, "ptsUs": pts, "clientUs": clientUs, "key": key,
             "width": dimensions.width, "height": dimensions.height, "fps": fps]
         if key {
-            let extensions = CMFormatDescriptionGetExtensions(format) as NSDictionary
+            guard let rawExtensions = CMFormatDescriptionGetExtensions(format) else { throw failure("缺少视频格式扩展") }
+            let extensions = rawExtensions as NSDictionary
             guard let atoms = extensions[kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms] as? NSDictionary,
                   let avcc = atoms["avcC"] as? Data, avcc.count >= 7 else { throw failure("缺少H264配置") }
             header["codec"] = String(format: "avc1.%02X%02X%02X", avcc[1], avcc[2], avcc[3]); header["description"] = avcc.base64EncodedString()
