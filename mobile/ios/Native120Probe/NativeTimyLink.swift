@@ -48,7 +48,7 @@ struct NativeHTTPError: LocalizedError {
     private var previewUploading = false
     private var streamSocket: URLSessionWebSocketTask?
     private var streamSending: Task<Void, Never>?
-    private var streamQueue: [Data] = []
+    private var streamQueue: [(bytes: Data, queuedUs: Int64)] = []
     private var streamBytes = 0, streamWaitingForKey = true
     private var streamRetryUs: Int64 = 0
     @Published private(set) var streamStatus = "电脑120fps监看：等待开启相机"
@@ -267,7 +267,7 @@ struct NativeHTTPError: LocalizedError {
     func publishStream(_ bytes: Data, key: Bool) {
         guard connected, previewWanted, let credentials else { closeStream(); return }
         guard monoUs() >= streamRetryUs else { return }
-        if streamQueue.count >= 24 || streamBytes + bytes.count > 4 * 1024 * 1024 {
+        if streamQueue.count >= 8 || streamBytes + bytes.count > 1536 * 1024 {
             // Never accumulate seconds of old video or send a broken delta chain.
             closeStream(); streamStatus = "监看传输过载，等待关键帧；原片继续保存"
         }
@@ -280,15 +280,17 @@ struct NativeHTTPError: LocalizedError {
             request.setValue("Bearer \(credentials.token)", forHTTPHeaderField: "Authorization")
             let ws = transport.webSocketTask(with: request); streamSocket = ws; ws.resume()
         }
-        streamWaitingForKey = false; streamQueue.append(bytes); streamBytes += bytes.count
+        streamWaitingForKey = false; streamQueue.append((bytes, monoUs())); streamBytes += bytes.count
         guard streamSending == nil, let ws = streamSocket else { return }
         streamSending = Task { [weak self] in
             guard let self else { return }
             do {
                 while !Task.isCancelled, self.streamSocket === ws, !self.streamQueue.isEmpty {
-                    let packet = self.streamQueue.removeFirst(); self.streamBytes -= packet.count
-                    try await ws.send(.data(packet))
-                    self.streamStatus = "120fps编码流通过有线/当前接口发送 · 实收帧率见电脑"
+                    let packet = self.streamQueue.removeFirst(); self.streamBytes -= packet.bytes.count
+                    let stamped = try NativeStreamTiming.stamp(packet.bytes, queuedUs: packet.queuedUs, sentUs: monoUs(), map: self.latestMap, session: self.sessionID)
+                    try await ws.send(.data(stamped))
+                    let status = "120fps编码流通过有线/当前接口发送 · 实收帧率见电脑"
+                    if self.streamStatus != status { self.streamStatus = status }
                 }
                 if self.streamSocket === ws { self.streamSending = nil }
             } catch {
@@ -315,5 +317,26 @@ struct NativeHTTPError: LocalizedError {
             var query = keychainQuery; attributes.forEach { query[$0.key] = $0.value }
             guard SecItemAdd(query as CFDictionary, nil) == errSecSuccess else { throw failure("无法保存配对凭据，未覆盖原配对") }
         } else if updated != errSecSuccess { throw failure("无法更新配对凭据，原录像保留") }
+    }
+}
+
+
+// Diagnostic timestamps only; never adopted as timing results or calibration.
+enum NativeStreamTiming {
+    static func stamp(_ packet: Data, queuedUs: Int64, sentUs: Int64, map: NativeClockMap?, session: String) throws -> Data {
+        let bytes = [UInt8](packet.prefix(4)); guard bytes.count == 4 else { throw failure("视频帧头缺失") }
+        let length = bytes.reduce(0) { ($0 << 8) | Int($1) }
+        guard length > 0, length <= 16384, packet.count > 4 + length,
+              var header = try JSONSerialization.jsonObject(with: packet.subdata(in: 4..<(4+length))) as? [String: Any] else { throw failure("视频帧头无效") }
+        header["queuedClientUs"] = queuedUs; header["sentClientUs"] = sentUs
+        if let map, map.sessionId == session, map.samples.count >= 5,
+           sentUs >= map.sampledClientUs, sentUs - map.sampledClientUs <= 5_000_000,
+           map.rttUs >= 0, map.rttUs <= 100_000, map.jitterUs >= 0, map.jitterUs <= 20_000 {
+            header["clockSessionId"] = session; header["clockOffsetUs"] = map.offsetUs
+            header["clockRttUs"] = map.rttUs; header["clockJitterUs"] = map.jitterUs; header["clockSampledClientUs"] = map.sampledClientUs
+        }
+        let json = try JSONSerialization.data(withJSONObject: header)
+        var size = UInt32(json.count).bigEndian; var output = withUnsafeBytes(of: &size) { Data($0) }
+        output.append(json); output.append(packet.suffix(from: 4+length)); return output
     }
 }

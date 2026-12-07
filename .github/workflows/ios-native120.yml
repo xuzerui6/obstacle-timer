@@ -47,7 +47,7 @@ jobs:
           cd artifacts/native120
           ditto -c -k --keepParent Payload Native120Probe-unsigned.ipa
           shasum -a 256 Native120Probe-unsigned.ipa > SHA256.txt
-          printf '%s\n' 'UNSIGNED: sign using the same identity and update without uninstalling.' 'v0.4.0: one 120fps H264 encoder feeds original and wired desktop streaming; manual frame review and original upload retained.' 'Requires Windows 0.5.10 for HFR streaming. No official score adoption; USB/camera minimum latency remains uncalibrated.' 'A successful build does not validate physical timing accuracy or a 10ms error bound.' > READ-BEFORE-INSTALL.txt
+          printf '%s\n' 'UNSIGNED: sign using the same identity and update without uninstalling.' 'v0.4.1: low-latency H264 mode, periodic forced key frames, bounded live queues and phase timing diagnostics.' 'Requires Windows 0.5.11 for HFR streaming. No official score adoption; USB/camera minimum latency remains uncalibrated.' 'A successful build does not validate physical timing accuracy or a 10ms error bound.' > READ-BEFORE-INSTALL.txt
       - name: Preserve release symbols for crash diagnosis
         run: |
           DSYM=artifacts/ios-120/Build/Products/Release-iphoneos/Native120Probe.app.dSYM

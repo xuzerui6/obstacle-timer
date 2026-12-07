@@ -56,6 +56,15 @@ final class FixtureTrust: NSObject, URLSessionDelegate {
         precondition(FileManager.default.fileExists(atPath: recording.appendingPathComponent("recording.mp4").path))
         print("PASS phone retains the original after computer acknowledgement")
         try await wait("desktop transport is labeled by the actual endpoint interface", { link.transportLabel == "local fixture transport" })
+        let json = try JSONSerialization.data(withJSONObject: ["v": 1, "clientUs": monoUs()-5000])
+        var length = UInt32(json.count).bigEndian
+        var packet = withUnsafeBytes(of: &length) { Data($0) }; packet.append(json); packet.append(Data([0,0,0,2,65,1]))
+        let stamped = try NativeStreamTiming.stamp(packet, queuedUs: monoUs()-1000, sentUs: monoUs(), map: link.latestMap, session: link.sessionID)
+        precondition(stamped.suffix(6) == Data([0,0,0,2,65,1]))
+        let head = [UInt8](stamped.prefix(4)).reduce(0) { ($0 << 8) | Int($1) }
+        let telemetry = try JSONSerialization.jsonObject(with: stamped.subdata(in: 4..<(4+head))) as! [String: Any]
+        precondition(telemetry["sentClientUs"] != nil && telemetry["clockSessionId"] as? String == link.sessionID)
+        print("PASS stream diagnostics retain encoded bytes and use the current clock session")
         await link.publishPreview(Data([255,216,1,2,255,217]), clientUs: monoUs())
         let second = folder.appendingPathComponent("recording-2")
         try FileManager.default.createDirectory(at: second, withIntermediateDirectories: true)

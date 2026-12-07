@@ -58,7 +58,7 @@ struct NativeAlignmentArchive: Codable {
     let timingAccuracyVerified = false
 
     init(session: String, heat: NativeHeat?, maps: [NativeClockMap], anchors: [NativeDeviceClock]) {
-        version = 2; clockImplementation = "coremedia-host-us+file-pts-1e6+network-midpoint-usb-envelope-v2"
+        version = 2; clockImplementation = "coremedia-host-us+file-pts-1e6+network-midpoint-usb-envelope-v2+vt-low-latency-v1"
         let heat = heat?.sessionId == session ? heat : nil
         sessionId = session; heatId = heat?.id; start = heat?.start
         self.maps = maps.filter { $0.sessionId == session }

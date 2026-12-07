@@ -9,7 +9,7 @@ let url = directory.appendingPathComponent("encoded.mp4")
 let writer = try AVAssetWriter(url: url, fileType: .mp4)
 let encoder = try NativeVideoEncoder(width: 320, height: 180, fps: 120)
 let lock = NSLock(), done = DispatchSemaphore(value: 0)
-var input: AVAssetWriterInput?, packets = Data(), count = 0, errors: [String] = []
+var input: AVAssetWriterInput?, packets = Data(), count = 0, keyFrames = 0, errors: [String] = []
 for index in 0..<600 {
     var image: CVPixelBuffer?
     precondition(CVPixelBufferCreate(nil, 320, 180, kCVPixelFormatType_32BGRA, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &image) == kCVReturnSuccess)
@@ -27,9 +27,9 @@ for index in 0..<600 {
                 guard writer.startWriting() else { throw writer.error! }; writer.startSession(atSourceTime: pts)
             }
             guard input!.isReadyForMoreMediaData, input!.append(sample) else { throw failure("fixture passthrough append failed") }
-            let (packet, _) = try NativeVideoEncoder.packet(sample, streamID: "encoder-fixture", sequence: index+1, clientUs: 1_000_000+Int64(index)*8333, fps: 120)
+            let (packet, key) = try NativeVideoEncoder.packet(sample, streamID: "encoder-fixture", sequence: index+1, clientUs: 1_000_000+Int64(index)*8333, fps: 120)
             var length = UInt32(packet.count).bigEndian
-            packets.append(withUnsafeBytes(of: &length) { Data($0) }); packets.append(packet); count += 1
+            packets.append(withUnsafeBytes(of: &length) { Data($0) }); packets.append(packet); count += 1; if key { keyFrames += 1 }
         } catch { errors.append(error.localizedDescription) }
     }
     precondition(code == noErr, "encode submit failed")
@@ -37,7 +37,7 @@ for index in 0..<600 {
     // about the speed of the CI machine or a physical iPhone.
     precondition(done.wait(timeout: .now()+10) == .success, "encoder callback timeout")
 }
-encoder.finish(); precondition(errors.isEmpty, errors.joined(separator: ";")); precondition(count == 600)
+encoder.finish(); precondition(errors.isEmpty, errors.joined(separator: ";")); precondition(count == 600); precondition(keyFrames >= 5, "low latency encoder must preserve periodic reconnect key frames")
 input!.markAsFinished(); let finalized = DispatchSemaphore(value: 0)
 writer.finishWriting { finalized.signal() }
 precondition(finalized.wait(timeout: .now()+10) == .success && writer.status == .completed)
@@ -45,4 +45,5 @@ let pts = try MediaFrameIndex.read(url)
 precondition(pts.count == 600)
 for (index, value) in pts.enumerated() { precondition(abs(value-Int64((Double(index)/120*1_000_000).rounded()))<=2, "passthrough changed camera PTS") }
 try packets.write(to: directory.appendingPathComponent("packets.bin"))
+print("Encoder low-latency requested/accepted: \(encoder.lowLatency); frame delay limit: \(encoder.frameDelayLimited); key frames: \(keyFrames)")
 print("PASS 600 actual VideoToolbox access units, decoder configuration and MP4 passthrough timestamps; no physical FPS or timing accuracy claim")

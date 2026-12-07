@@ -169,7 +169,7 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         streamSequence += 1
         guard previewEnabled else { return }
         do {
-            let packet = try NativeVideoEncoder.packet(sample, streamID: streamID, sequence: streamSequence, clientUs: clientUs, fps: mode.fps)
+            let packet = try NativeVideoEncoder.packet(sample, streamID: streamID, sequence: streamSequence, clientUs: clientUs, fps: mode.fps, encoderMode: encoder?.lowLatency == true ? "low-latency-rate-control" : "realtime-compatible", frameClockVerified: verified)
             onStream?(packet.0, packet.1)
         } catch { /* Local original remains authoritative; monitor reports timeout. */ }
     }

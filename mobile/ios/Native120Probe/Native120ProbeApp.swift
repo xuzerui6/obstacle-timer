@@ -215,7 +215,7 @@ struct Native120Screen: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    Text("120fps · 120fps电脑监看 0.4.0").font(.title2.bold())
+                    Text("120fps · 低延迟120fps监看 0.4.1").font(.title2.bold())
                     Text("不使用Safari采集，不插帧，不自动降级。录完后按实际原片PTS检查帧率。").foregroundStyle(.secondary)
                     Text(model.link.status).font(.callout)
                     Text(model.link.transportLabel).font(.headline)
