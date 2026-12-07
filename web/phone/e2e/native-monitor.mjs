@@ -14,7 +14,7 @@ const host=spawn(dotnet,[join(root,'src/ObstacleTimer.Desktop/bin/Release/net10.
 let incoming='',counter=0;const pending=new Map();
 host.stdout.setEncoding('utf8');host.stdout.on('data',text=>{incoming+=text;while(incoming.includes('\n')){const end=incoming.indexOf('\n'),line=incoming.slice(0,end);incoming=incoming.slice(end+1);try{const r=JSON.parse(line),p=pending.get(r.id);if(p){pending.delete(r.id);r.ok?p.resolve(r.result):p.reject(Error(r.error));}}catch{}}});
 function command(type,body={}){return new Promise((resolve,reject)=>{const id='native-'+(++counter);pending.set(id,{resolve,reject});host.stdin.write(JSON.stringify({id,type,...body})+'\n');setTimeout(()=>{if(pending.delete(id))reject(Error('Command timeout '+type));},10000).unref();});}
-let browser;const checks=[];
+let browser;const checks=[],pageErrors=[],unexpectedConsole=[];
 async function until(fn,label,timeout=15000){const end=Date.now()+timeout;while(Date.now()<end){if(await fn())return;await new Promise(r=>setTimeout(r,100));}throw Error('Timeout '+label);}
 function pass(x){checks.push(x);console.log('PASS '+x);}
 try{
@@ -24,7 +24,10 @@ try{
  const headers={Authorization:`Bearer ${token}`};
  async function api(path,init={}){const r=await fetch(base+path,{...init,headers:{...headers,...init.headers}});assert.ok(r.ok,`${path}: ${r.status} ${await r.clone().text()}`);return r.json();}
  browser=await chromium.launch({headless:true});const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:1280,height:900}});const page=await context.newPage();
+ page.on('pageerror',error=>pageErrors.push(error.message));
+ page.on('console',message=>{if(message.type()==='error'&&!/Failed to load resource.*(?:409|503)/.test(message.text()))unexpectedConsole.push(message.text());});
  await page.goto(base+'/phone/desktop.html');assert.equal(await page.locator('#monitor-version').innerText(),'v'+(await api('/api/health')).appVersion);
+ assert.equal(new URL(page.url()).pathname,'/phone/desktop.html');assert.match(await page.title(),/手机实时画面/);assert.equal(await page.locator('h1').innerText(),'手机实时画面');
  await page.evaluate(({port,token})=>new Promise((resolve,reject)=>{const ws=new WebSocket(`wss://127.0.0.1:${port+1}/api/ws?access_token=${token}`);window.fixturePhone=ws;ws.onerror=reject;ws.onmessage=e=>{if(JSON.parse(e.data).type==='state')resolve();};}),{port,token});
  await until(async()=>(await api('/api/native/session')).previewWanted,'viewer demand');
  const athlete=await command('athlete',{bib:'17',name:'人工复核选手'}),heat=await command('prepareHeat',{athleteIds:[athlete.id]});
@@ -52,14 +55,25 @@ try{
   await until(()=>page.locator('#original-clock-quality').innerText().then(t=>t.includes('HTTP 409')),'timing failure visible');
   assert.equal(await page.locator('#manual-save').isDisabled(),true);assert.match(await page.locator('#manual-blocker').innerText(),/帧索引/);
   await page.getByRole('button',{name:'重新读取帧索引'}).click();
-  await until(()=>page.locator('#manual-save').isEnabled(),'paused first frame can save after delayed timing recovery');
+  await until(()=>page.locator('#set-video-zero').isEnabled(),'paused first frame can set zero after delayed timing recovery');
+  assert.equal(await page.locator('#manual-save').isDisabled(),true);
+  await page.locator('#set-video-zero').click();
+  await until(()=>page.locator('#manual-save').isEnabled(),'saving historical zero enables manual review');
+  const initialZero=(await api('/api/native-view/recordings/native-video-fixture/zeros'))[0];
+  assert.ok(initialZero.deviceUs>=43200000000);assert.ok(initialZero.proof);
   await page.unroute('**/api/native-view/recordings/native-video-fixture/timing');
   pass('missing index blocks save visibly; delayed metadata recovers the already-presented paused frame without a new seek');
   await page.locator('#original').evaluate(e=>{e.currentTime=.5;});await until(()=>page.locator('#original').evaluate(e=>Math.abs(e.currentTime-.5)<.1&&!e.seeking),'range seek');pass('computer plays and seeks the exact synchronized MP4 original');
   await until(()=>page.locator('#original-clock').innerText().then(t=>t.includes('12:00:00.')&&!t.includes('待核验')),'recorded device clock at displayed frame');
-  await page.locator('#original-position').evaluate(e=>{e.value='.8';e.dispatchEvent(new Event('input'));});
+  await page.locator('#set-video-zero').click();
+  await until(()=>page.locator('#video-zero-status').innerText().then(t=>t.includes('v2')),'second zero version');
+  const chosenZero=(await api('/api/native-view/recordings/native-video-fixture/zeros'))[1];
+  assert.ok(chosenZero.framePtsUs>300000);assert.ok(Number(await page.locator('#original-position').inputValue())<.001);
+  await page.locator('#original-position').evaluate(e=>{e.value='.3';e.dispatchEvent(new Event('input'));});
   await until(()=>page.locator('#original').evaluate(e=>!e.seeking&&e.currentTime>.7),'scrub input seeks while dragging');
   await until(()=>page.locator('#original-clock').innerText().then(t=>t.includes('12:00:00.')&&!t.includes('正在定位')),'scrub updates device clock');pass('dragging the video timeline displays the recorded Timy3 timestamp and shared-start elapsed');
+  assert.match(await page.locator('#video-relative-time').innerText(),/片段时间：0\./);
+  pass('selected replay frame becomes segment zero; later scrub uses frozen T0 plus actual PTS difference');
   await until(()=>page.locator('#manual-runner option').count().then(n=>n===1),'manual heat roster');
   await page.evaluate(()=>{const original=HTMLCanvasElement.prototype.toDataURL;HTMLCanvasElement.prototype.toDataURL=function(...args){HTMLCanvasElement.prototype.toDataURL=original;throw Error('synthetic screenshot failure');};});
   await page.locator('#manual-save').click();await until(()=>page.locator('#manual-status').innerText().then(t=>t.includes('synthetic screenshot failure')),'screenshot exception visible');
@@ -77,9 +91,20 @@ try{
   await page.getByRole('button',{name:'重试原请求'}).waitFor();await page.getByRole('button',{name:'重试原请求'}).click();await until(()=>page.locator('#manual-status').innerText().then(t=>t.includes('已保存')),'manual review save');
   await until(()=>page.locator('#manual-status').evaluate(e=>{const box=e.getBoundingClientRect();return box.top>=0&&box.bottom<=innerHeight;}),'save confirmation visible without manual scrolling');
   const reviews=await api('/api/native-view/recordings/native-video-fixture/reviews');assert.equal(reviews.reviews.length,1);assert.equal(reviews.members[0].bib,'17');
+  const savedReview=reviews.reviews[0];assert.equal(savedReview.zeroId,chosenZero.requestId);assert.equal(savedReview.zeroVersion,2);
+  assert.equal(savedReview.deviceUs,chosenZero.deviceUs+savedReview.framePtsUs-chosenZero.framePtsUs);
+  assert.match(await page.locator('#video-zero-status').innerText(),/v2/);
   pass('manual queue survives interrupted submission and page reload, then retries its immutable request');
   pass('manual screenshot and archived frame time bind to the selected number without a single torso-detection event');
+  pass('reload restores zero history and queued judgment keeps its selected origin version');
+  await until(()=>page.locator('#original').evaluate(e=>e.readyState>=2&&!e.seeking),'restored original ready');
+  assert.equal(await page.locator('vite-error-overlay').count(),0);assert.deepEqual(pageErrors,[]);assert.deepEqual(unexpectedConsole,[]);
   await page.screenshot({path:join(output,'native-monitor.png'),fullPage:true});
+  await page.locator('#video-zero-status').scrollIntoViewIfNeeded();await page.screenshot({path:join(output,'video-zero-desktop.png')});
+  await page.setViewportSize({width:720,height:1000});await page.locator('#video-zero-status').scrollIntoViewIfNeeded();
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  await page.screenshot({path:join(output,'video-zero-narrow.png')});
+  pass('page identity, meaningful content, no framework overlay, no unexpected console errors and desktop/narrow layouts verified');
  }finally{clearInterval(timer);}
  writeFileSync(join(output,'native-monitor-results.json'),JSON.stringify({checks,syntheticFixture:true,physicalPhoneValidated:false},null,2));
 }finally{await browser?.close();host.stdin.write(JSON.stringify({id:'stop',type:'shutdown'})+'\n');host.kill();}

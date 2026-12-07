@@ -63,11 +63,57 @@ internal static class NativePhoneTests
             using(var stale=await client.PostAsync("/api/native-view/recordings/native-recording/reviews",Json(request with{RequestId="manual-stale"})))check(stale.StatusCode==HttpStatusCode.Conflict,"manual correction rejects a stale version");
             using(var corrected=await client.PostAsync("/api/native-view/recordings/native-recording/reviews",Json(request with{RequestId="manual-corrected",ExpectedVersion=1,FramePtsUs=16667})))check(corrected.IsSuccessStatusCode,"manual correction appends the new selected frame");
             var manual=await State(client,"/api/native-view/recordings/native-recording/reviews");check(manual.GetProperty("reviews").GetArrayLength()==2&&run.State==RunState.Dnf&&run.ElapsedUs==null,"manual evidence retains history without torso detection, changing DNF or adopting an official time");
+            var zeroRequest=new TimingHub.NativeZeroSubmission("zero-fixture",8333,0);
+            var zeroPath="/api/native-view/recordings/native-recording/zeros";
+            using(var saved=await client.PostAsync(zeroPath,Json(zeroRequest))){saved.EnsureSuccessStatusCode();var z=JsonDocument.Parse(await saved.Content.ReadAsStringAsync()).RootElement;
+                check(z.GetProperty("deviceUs").GetInt64()==43200008333L&&z.GetProperty("proof").GetProperty("frameClientUs").GetInt64()==1008333&&z.GetProperty("timingEvidenceHash").GetString()!.Length==64,"zero frame freezes its historical T0, archived mapping/USB proof and evidence hash, not replay-current clock");}
+            using(var repeated=await client.PostAsync(zeroPath,Json(zeroRequest)))check(repeated.IsSuccessStatusCode,"zero request replay is idempotent");
+            using(var conflict=await client.PostAsync(zeroPath,Json(zeroRequest with{FramePtsUs=16667})))check(conflict.StatusCode==HttpStatusCode.Conflict,"zero request cannot change its selected frame");
+            using(var stale=await client.PostAsync(zeroPath,Json(zeroRequest with{RequestId="zero-stale"})))check(stale.StatusCode==HttpStatusCode.Conflict,"concurrent zero edits reject a stale expected version");
+            var zeroReview=request with{RequestId="manual-fixed-zero",ExpectedVersion=2,FramePtsUs=16667,ZeroId="zero-fixture",ZeroVersion=1};
+            using(var saved=await client.PostAsync("/api/native-view/recordings/native-recording/reviews",Json(zeroReview))){saved.EnsureSuccessStatusCode();var row=JsonDocument.Parse(await saved.Content.ReadAsStringAsync()).RootElement;
+                check(row.GetProperty("deviceUs").GetInt64()==43200016667L&&row.GetProperty("relativeUs").GetInt64()==8334&&row.GetProperty("zeroDeviceUs").GetInt64()==43200008333L&&row.GetProperty("timingMethod").GetString()=="fixed-zero-pts-v1","manual judgment pins the zero version and uses actual PTS delta rather than a frame-count estimate");}
+            using(var changed=await client.PostAsync(zeroPath,Json(new TimingHub.NativeZeroSubmission("zero-new",16667,1))))check(changed.IsSuccessStatusCode,"changing zero appends a version without overwriting its predecessor");
+            using(var replay=await client.PostAsync("/api/native-view/recordings/native-recording/reviews",Json(zeroReview)))check(replay.IsSuccessStatusCode,"queued review retains its frozen old zero after a newer origin is chosen");
+            using(var forged=await client.PostAsync("/api/native-view/recordings/native-recording/reviews",Json(zeroReview with{RequestId="wrong-zero",ExpectedVersion=3,ZeroVersion=2})))check(forged.StatusCode==HttpStatusCode.Conflict,"review cannot mix origin identity and version");
+            manual=await State(client,"/api/native-view/recordings/native-recording/reviews");
+            check(manual.GetProperty("reviews").GetArrayLength()==3&&manual.GetProperty("reviews")[0].GetProperty("deviceUs").GetInt64()==43200008333L&&run.State==RunState.Dnf&&run.ElapsedUs==null,"origin changes preserve legacy reviews, DNF and adopted results");
+            var zeros=await State(client,zeroPath);check(zeros.GetArrayLength()==2,"repeated immutable zero requests never append another version");
+            using(var notFrame=await client.PostAsync(zeroPath,Json(new TimingHub.NativeZeroSubmission("zero-not-frame",12345,2))))check(notFrame.StatusCode==HttpStatusCode.Conflict,"origin must be an actual archived frame, never a seek approximation");
+            using(var registered=await client.PostAsync("/api/native/recordings",Json(manifest with{RecordingId="pending-clock"})))registered.EnsureSuccessStatusCode();
+            byte[] pendingFrames=JsonSerializer.SerializeToUtf8Bytes(new{cameraMappingVerified=true,framePtsUs=new long[]{0,8333},frameClientUs=new long[]{1000000,1008333}},Wire.Json);
+            foreach(var part in new[]{(kind:"video",bytes:video),(kind:"frames",bytes:pendingFrames)}){
+                string sha=Convert.ToHexString(SHA256.HashData(part.bytes)).ToLowerInvariant();
+                using var uploaded=await client.PostAsync($"/api/native/recordings/pending-clock/{part.kind}?offset=0&length={part.bytes.Length}&sha256={sha}",new ByteArrayContent(part.bytes));uploaded.EnsureSuccessStatusCode();
+            }
+            using(var pending=await client.PostAsync("/api/native-view/recordings/pending-clock/zeros",Json(new TimingHub.NativeZeroSubmission("pending-zero",0,0)))){
+                pending.EnsureSuccessStatusCode();var row=JsonDocument.Parse(await pending.Content.ReadAsStringAsync()).RootElement;check(row.GetProperty("deviceUs").ValueKind==JsonValueKind.Null,"missing archived alignment stores a pending zero, not the live device clock");}
+            var pendingReview=request with{RequestId="pending-review",FramePtsUs=8333,ExpectedVersion=0,ZeroId="pending-zero",ZeroVersion=1};
+            using(var saved=await client.PostAsync("/api/native-view/recordings/pending-clock/reviews",Json(pendingReview))){saved.EnsureSuccessStatusCode();var row=JsonDocument.Parse(await saved.Content.ReadAsStringAsync()).RootElement;check(row.GetProperty("deviceUs").ValueKind==JsonValueKind.Null&&row.GetProperty("elapsedUs").ValueKind==JsonValueKind.Null,"pending zero still allows a screenshot judgment with time explicitly blank");}
+            using(var foreignZero=await client.PostAsync("/api/native-view/recordings/pending-clock/reviews",Json(pendingReview with{RequestId="foreign-origin",ExpectedVersion=1,ZeroId="zero-fixture"})))check(foreignZero.StatusCode==HttpStatusCode.Conflict,"an origin from another original cannot be reused");
             byte[] json=Encoding.UTF8.GetBytes("{\"test\":true}"),bad=Encoding.UTF8.GetBytes("{\"test\":fals}");string jsonHash=Convert.ToHexString(SHA256.HashData(json)).ToLowerInvariant();
             string endpoint=$"/api/native/recordings/native-recording/cadence?offset=0&length={json.Length}&sha256={jsonHash}";
             using(var corrupt=await client.PostAsync(endpoint,new ByteArrayContent(bad)))check((int)corrupt.StatusCode==422,"corrupt original fragment is retained separately and never acknowledged");
             var reset=await State(client,"/api/native/recordings/native-recording/cadence");check(reset.GetProperty("offset").GetInt64()==0,"corrupt transfer restarts at a verified zero checkpoint");
             using(var corrected=await client.PostAsync(endpoint,new ByteArrayContent(json)))check(corrected.IsSuccessStatusCode,"correct original can be retransmitted after checksum failure without changing identity");
         }
+        await using(var hub=new TimingHub(folder,port,true)){
+            await hub.StartAsync();using var client=new HttpClient{BaseAddress=new Uri($"http://127.0.0.1:{port}")};
+            var zeros=await State(client,"/api/native-view/recordings/native-recording/zeros");
+            var reviews=await State(client,"/api/native-view/recordings/native-recording/reviews");
+            check(zeros.GetArrayLength()==2&&zeros[0].GetProperty("deviceUs").GetInt64()==43200008333L&&reviews.GetProperty("reviews")[2].GetProperty("zeroVersion").GetInt32()==1,"restarting the host restores every zero and the historical version pinned by a review");
+            using var spoof=new HttpRequestMessage(HttpMethod.Post,"/api/native-view/recordings/native-recording/zeros"){Content=Json(new TimingHub.NativeZeroSubmission("forbidden-zero",0,2))};spoof.Headers.Add("Origin","https://unrelated.invalid");
+            using var denied=await client.SendAsync(spoof);check(denied.StatusCode==HttpStatusCode.Forbidden,"untrusted origins cannot change the local replay zero");
+        }
+        using var frameFixture=JsonDocument.Parse("""{"cameraMappingVerified":true,"framePtsUs":[0,8333,50000],"frameClientUs":[1000000,1008333,1050000]}""");
+        using var noCurrentMaps=JsonDocument.Parse("{}");
+        var fixedZero=new TimingHub.NativeVideoZero("z","r",8333,1,43200008333,43199000000,"estimate",null,"evidence","request","created");
+        var derived=TimingHub.CalculateNativeFromZero(frameFixture.RootElement,noCurrentMaps.RootElement,fixedZero,50000);
+        check(derived.DeviceUs==43200050000&&derived.ElapsedUs==1050000,"frozen zero calculation crosses dropped frames with exact original timestamps and no later network mapping");
+        check(TimingHub.CalculateNativeFromZero(frameFixture.RootElement,noCurrentMaps.RootElement,fixedZero with{DeviceUs=null},50000).DeviceUs==null,"missing historical T0 leaves a pending record instead of using replay time");
+        check(TimingHub.CalculateNativeFromZero(frameFixture.RootElement,noCurrentMaps.RootElement,fixedZero,0).DeviceUs==null,"frames preceding the chosen zero do not produce a segment time");
+        check(TimingHub.CalculateNativeFromZero(frameFixture.RootElement,noCurrentMaps.RootElement,fixedZero with{DeviceUs=86399999999},50000).DeviceUs==null,"midnight is not silently wrapped into a valid result");
+        using var invalid=JsonDocument.Parse("""{"invalidFromClientUs":1040000}""");
+        check(TimingHub.CalculateNativeFromZero(frameFixture.RootElement,invalid.RootElement,fixedZero,50000).DeviceUs==null,"an invalidated capture interval cannot be bypassed by freezing the zero");
     }
 }

@@ -8,9 +8,9 @@ namespace ObstacleTimer.Desktop;
 
 public sealed partial class TimingHub
 {
-    public sealed record NativeReviewSubmission(string RequestId,string RunId,long FramePtsUs,int ExpectedVersion,string Note,string ImageBase64);
-    public sealed record NativeManualReview(string RequestId,string RecordingId,string RunId,long FramePtsUs,int Version,string Note,string ImageSha256,string RequestHash,long? DeviceUs,long? ElapsedUs,string Reason,string CreatedUtc);
-    public sealed record NativeFrameTime(long? DeviceUs,long? ElapsedUs,string Reason);
+    public sealed record NativeReviewSubmission(string RequestId,string RunId,long FramePtsUs,int ExpectedVersion,string Note,string ImageBase64,string? ZeroId=null,int? ZeroVersion=null);
+    public sealed record NativeManualReview(string RequestId,string RecordingId,string RunId,long FramePtsUs,int Version,string Note,string ImageSha256,string RequestHash,long? DeviceUs,long? ElapsedUs,string Reason,string CreatedUtc,string? ZeroId=null,int? ZeroVersion=null,long? ZeroPtsUs=null,long? ZeroDeviceUs=null,long? RelativeUs=null,string TimingMethod="archived-frame-map-v1");
+    public sealed record NativeFrameTime(long? DeviceUs,long? ElapsedUs,string Reason,NativeClockProof? Proof=null);
     public static NativeFrameTime CalculateNativeFrame(JsonElement f,JsonElement a,long framePts)
     {
         const string unverified="录像时钟映射估算 · 未完成端到端精度验收";
@@ -38,10 +38,12 @@ public sealed partial class TimingHub
         if(choices.Length==0)return Missing("所选帧附近缺少同连接USB时间锚点");
         var anchor=choices[0];long device=N(anchor,"deviceTimeUs")+host-N(anchor,"hostUs")-N(a,"delayCorrectionUs");
         if(device is <0 or >=86400000000||hasStart&&N(anchor,"hostUs")>=N(start,"hostUs")&&N(anchor,"deviceTimeUs")<N(start,"deviceTimeUs"))return Missing("设备回拨或跨午夜，需人工核验");
-        return new(device,hasStart&&device>=N(start,"deviceTimeUs")?device-N(start,"deviceTimeUs"):null,unverified);
+        var proof=new NativeClockProof(session,client,host,maps[0].Clone(),anchor.Clone(),hasStart?start.Clone():null,N(a,"delayCorrectionUs"),S(a,"clockImplementation"));
+        return new(device,hasStart&&device>=N(start,"deviceTimeUs")?device-N(start,"deviceTimeUs"):null,unverified,proof);
     }
     private void MapNativeManualReview(WebApplication app)
     {
+        MapNativeVideoZero(app);
         app.MapGet("/api/native-view/recordings/{id}/reviews",(string id,HttpContext c)=>{
             if(!NativeViewer(c))return Results.StatusCode(403);var item=ReadNative(id);
             lock(gate){var heat=Engine.Heats.FirstOrDefault(h=>h.Id==item.HeatId);
@@ -55,7 +57,10 @@ public sealed partial class TimingHub
             if(!SafeId(request.RequestId)||request.Note==null||request.Note.Length>2000||request.ImageBase64==null)throw new DomainException("判读请求无效");
             byte[] image;try{image=Convert.FromBase64String(request.ImageBase64);}catch(FormatException){throw new DomainException("截图无效");}
             if(image.Length is <4 or >2*1024*1024||image[0]!=255||image[1]!=216||image[^2]!=255||image[^1]!=217)throw new DomainException("需完整JPEG截图");
-            string requestHash=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(request,Wire.Json))).ToLowerInvariant();
+            if((request.ZeroId==null)!=(request.ZeroVersion==null)||request.ZeroId!=null&&!SafeId(request.ZeroId))throw new DomainException("片段基准标识无效");
+            // Preserve the hash of six-field requests already queued/saved by older clients.
+            byte[] hashBytes=request.ZeroId==null?JsonSerializer.SerializeToUtf8Bytes(new{request.RequestId,request.RunId,request.FramePtsUs,request.ExpectedVersion,request.Note,request.ImageBase64},Wire.Json):JsonSerializer.SerializeToUtf8Bytes(request,Wire.Json);
+            string requestHash=Convert.ToHexString(SHA256.HashData(hashBytes)).ToLowerInvariant();
             lock(gate){
                 var history=store.ReadEvents<NativeManualReview>("nativeManualReview");var replay=history.FirstOrDefault(r=>r.RequestId==request.RequestId);
                 if(replay!=null){if(replay.RecordingId!=id||replay.RequestHash!=requestHash)throw new DomainException("判读请求内容冲突，旧记录保留");return Results.Json(replay,Wire.Json);}
@@ -66,9 +71,11 @@ public sealed partial class TimingHub
                 if(!store.HasEvidence("native-"+id,"video",id)||!store.HasEvidence("native-"+id,"frames",id))throw new DomainException("请等待原片和帧索引完整接收");
                 using var frames=JsonDocument.Parse(File.ReadAllText(NativeFile(NativeFolder(id),"frames")));
                 using var alignment=store.HasEvidence("native-"+id,"alignment",id)?JsonDocument.Parse(File.ReadAllText(NativeFile(NativeFolder(id),"alignment"))):JsonDocument.Parse("{}");
-                NativeFrameTime time;try{time=CalculateNativeFrame(frames.RootElement,alignment.RootElement,request.FramePtsUs);}catch(Exception ex)when(ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException){throw new DomainException("原片时间索引无效，原文件保留");}
+                NativeVideoZero? zero=null;
+                if(request.ZeroId!=null){zero=store.ReadEvents<NativeVideoZero>("nativeVideoZero").FirstOrDefault(z=>z.RecordingId==id&&z.RequestId==request.ZeroId&&z.Version==request.ZeroVersion)??throw new DomainException("找不到该原片的指定基准版本，请核对后重试");}
+                NativeFrameTime time;try{time=zero==null?CalculateNativeFrame(frames.RootElement,alignment.RootElement,request.FramePtsUs):CalculateNativeFromZero(frames.RootElement,alignment.RootElement,zero,request.FramePtsUs);}catch(Exception ex)when(ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException){throw new DomainException("原片时间索引无效，原文件保留");}
                 string imageHash=Convert.ToHexString(SHA256.HashData(image)).ToLowerInvariant();
-                var row=new NativeManualReview(request.RequestId,id,request.RunId,request.FramePtsUs,version+1,request.Note,imageHash,requestHash,time.DeviceUs,time.ElapsedUs,time.Reason,DateTimeOffset.UtcNow.ToString("O"));
+                var row=new NativeManualReview(request.RequestId,id,request.RunId,request.FramePtsUs,version+1,request.Note,imageHash,requestHash,time.DeviceUs,time.ElapsedUs,time.Reason,DateTimeOffset.UtcNow.ToString("O"),zero?.RequestId,zero?.Version,zero?.FramePtsUs,zero?.DeviceUs,zero==null?null:request.FramePtsUs-zero.FramePtsUs,zero==null?"archived-frame-map-v1":"fixed-zero-pts-v1");
                 string folder=Path.Combine(NativeFolder(id),"desktop-reviews");Directory.CreateDirectory(folder);
                 string path=Path.Combine(folder,request.RequestId+".jpg");
                 if(File.Exists(path)&&!File.ReadAllBytes(path).SequenceEqual(image))throw new DomainException("已有不同截图，拒绝覆盖");
