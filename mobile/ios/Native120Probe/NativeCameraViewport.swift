@@ -52,17 +52,17 @@ struct NativeCameraViewport: View {
                     Text(model.recording ? "● 录像中 · \(model.elapsed)秒" : model.frameImage == nil ? "相机预览" : "原片判读")
                         .font(.callout.bold()).monospacedDigit()
                     if fullScreen {
-                        TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in
-                            Text("Timy3估算 \(Native120Model.deviceText(model.recording ? model.link.liveTime()?.deviceTimeUs : model.alignedTime?.deviceTimeUs))")
+                        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: model.layoutPreview)) { _ in
+                            Text("Timy3估算 \(Native120Model.deviceText(model.frameImage != nil && !model.recording ? model.alignedTime?.deviceTimeUs : model.link.liveTime()?.deviceTimeUs))")
                                 .font(.caption).monospacedDigit()
                         }
                     }
-                }.padding(10).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
+                }.padding(10).background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
                 Spacer(minLength: 8)
                 Button { fullScreen.toggle() } label: {
                     Label(fullScreen ? "退出全屏" : "全屏", systemImage: fullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                         .font(.callout.bold()).padding(12)
-                }.background(.ultraThinMaterial, in: Capsule())
+                }.background(.black.opacity(0.65), in: Capsule())
                     .accessibilityIdentifier("cameraFullscreenToggle")
             }.padding(12).foregroundStyle(.white)
         }

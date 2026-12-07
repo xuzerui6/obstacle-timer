@@ -57,10 +57,17 @@ import Combine
             do { _ = try self?.link.finishRecording() } catch { self?.status = message + "；时间记录保存失败：\(error.localizedDescription)" }
         }
     }
+    var layoutPreview: Bool {
+        #if DEBUG
+        return ProcessInfo.processInfo.arguments.contains("--layout-preview")
+        #else
+        return false
+        #endif
+    }
     func inspect() async {
         guard !permissionsChecked else { return }; permissionsChecked = true
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--layout-preview") {
+        if layoutPreview {
             frameImage = NativeCameraLayoutFixture.image()
             status = "布局测试图像 · 未开启相机或生成计时"
             return
@@ -246,7 +253,7 @@ struct Native120Screen: View {
             .background { if fullScreen { Color.black.ignoresSafeArea() } }
             .navigationTitle("终点相机").navigationBarTitleDisplayMode(.inline)
             .toolbar(fullScreen ? .hidden : .visible, for: .navigationBar)
-            .safeAreaInset(edge: .bottom, spacing: 0) { NativeCameraControls(model: model) }
+            .safeAreaInset(edge: .bottom, spacing: 0) { NativeCameraControls(model: model, showStatus: fullScreen) }
             .task { await model.inspect() }
             .onReceive(timer) { _ in model.tick() }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
@@ -276,7 +283,7 @@ struct Native120Screen: View {
                 Button("连接电脑") { let text = model.pairingText; model.pairingText = ""; Task { await model.link.pair(text) } }.disabled(model.recording || model.preparing)
             }
             Text("Timy3最新USB读数：\(Native120Model.deviceText(model.link.latestClock?.deviceTimeUs))").monospacedDigit()
-            TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in
+            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: model.layoutPreview)) { _ in
                 Text("对齐估算时间：\(Native120Model.deviceText(model.link.liveTime()?.deviceTimeUs))").font(.headline).monospacedDigit()
             }
             if let map = model.link.latestMap {
@@ -327,8 +334,10 @@ struct Native120Screen: View {
 }
 private struct NativeCameraControls: View {
     @ObservedObject var model: Native120Model
+    var showStatus = false
     var body: some View {
         VStack(spacing: 6) {
+            if showStatus { Text(model.status).font(.caption).lineLimit(2).accessibilityIdentifier("fullscreenCaptureStatus") }
             Button {
                 if model.recording { model.stop() } else { model.start() }
             } label: {
