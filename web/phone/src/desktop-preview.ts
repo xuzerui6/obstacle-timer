@@ -3,6 +3,7 @@ import {manualBlockReason,selectedNativePts,saveManual} from './manual-save.mjs'
 import {keepManual,acknowledgeManual,pendingManualFor,saveDraft,readDraft,keepOperation,acknowledgeOperation,pendingOperation} from './manual-review-outbox.mjs';
 import {startHighFrameRate} from './high-frame-rate.mjs';
 import './desktop-preview.css';
+import {displayRotation,frameRotation,rotatedSize,drawUpright} from './video-orientation.mjs';
 import {deviceTimeText} from './native-playback-time.mjs';
 import {videoZeroTime} from './video-zero-time.mjs';
 document.querySelector('#monitor-version')!.textContent='v'+APP_VERSION;
@@ -14,6 +15,7 @@ const manualRunner=document.querySelector<HTMLSelectElement>('#manual-runner')!,
 let timingIssue='',timing:any,originalVersion=0,frameCallback:number|undefined,recordingId='',displayedSeconds:number|undefined,manualRows:any[]=[],savingManual=false,pendingManual:any;
 let manualBlocked='',retryingManual=false;
 let workspaceData:any,workspaceSignature='',adopting=false,pendingAdoption:any,draftTimer:ReturnType<typeof setTimeout>|undefined,draftRestoring=false,draftRestore:any,desiredSeekSeconds:number|undefined;
+let liveRotation='auto',originalRotation='auto',originalZoom=1,appliedRotation=0;
 let monitorMode='live',hostActive=true,libraryLimit=50,libraryHeat='';
 const zeroButton=document.querySelector<HTMLButtonElement>('#set-video-zero')!,zeroStatus=document.querySelector('#video-zero-status')!,zeroHistory=document.querySelector('#video-zero-history')!,relativeClock=document.querySelector('#video-relative-time')!;
 let videoZero:any,zeroRows:any[]=[],zeroBusy=false,zeroLoading=false,zeroIssue='',pendingZero:any,seekZeroOnOpen=false;
@@ -66,10 +68,10 @@ manualSave.addEventListener('click',async()=>{
   const result=await saveManual({request:pendingManual,
    capture:()=>{
     const pts=selectedNativePts(timing?.frames?.framePtsUs,displayedSeconds!);
-    const canvas=document.createElement('canvas');canvas.width=original.videoWidth;canvas.height=original.videoHeight;
-    const context=canvas.getContext('2d');if(!context)throw Error('无法创建截图，请重新打开原片后重试');context.drawImage(original,0,0);
+    const canvas=document.createElement('canvas');
+    const context=canvas.getContext('2d');if(!context)throw Error('无法创建截图，请重新打开原片后重试');drawUpright(canvas,context,original,appliedRotation);
     const image=canvas.toDataURL('image/jpeg',.85);if(!image.startsWith('data:image/jpeg;base64,'))throw Error('当前画面未能生成有效截图');
-    return {requestId:crypto.randomUUID().replaceAll('-',''),runId:manualRunner.value,framePtsUs:pts,expectedVersion:Math.max(0,...manualRows.filter(r=>r.runId===manualRunner.value).map(r=>r.version)),note:manualNote.value,imageBase64:image.split(',')[1],zeroId:videoZero.requestId,zeroVersion:videoZero.version};
+    return {requestId:crypto.randomUUID().replaceAll('-',''),runId:manualRunner.value,framePtsUs:pts,expectedVersion:Math.max(0,...manualRows.filter(r=>r.runId===manualRunner.value).map(r=>r.version)),note:manualNote.value,imageBase64:image.split(',')[1],zeroId:videoZero.requestId,zeroVersion:videoZero.version,displayRotation:appliedRotation};
    },keep:(request:any)=>keepManual(id,request),
    submit:async(request:any)=>responseJson(await fetch(`/api/native-view/recordings/${id}/reviews`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(request),signal:AbortSignal.timeout(15000)})),
    acknowledge:async(request:any)=>{await acknowledgeManual(request.requestId);if(request.replacesRequestId)await acknowledgeManual(request.replacesRequestId);},
@@ -89,6 +91,7 @@ async function loadTiming(id:string,version:number){
 }
 document.querySelector('#reload-timing')!.addEventListener('click',()=>{void loadTiming(recordingId,originalVersion);void loadZeros(recordingId,originalVersion);});
 function showOriginalTime(seconds:number){
+ layoutOriginal(seconds);
  const time=videoZeroTime(timing,videoZero,seconds);
  originalClock.textContent=`Timy3时间（估算）：${deviceTimeText(time.deviceUs)} · 本组用时：${time.elapsedUs==null?'待核验':(time.elapsedUs/1e6).toFixed(3)+'秒'}`;
  clockQuality.textContent=timingIssue||`${time.index==null?'':`帧 ${time.index+1} · PTS ${time.ptsUs}μs · `}${time.reason}`;
@@ -100,7 +103,7 @@ async function openOriginal(row:any){
  const version=++originalVersion;draftRestoring=true;draftRestore=undefined;workspaceSignature='';workspaceData=undefined;pendingAdoption=undefined;
  seekZeroOnOpen=true;videoZero=undefined;zeroRows=[];zeroIssue='';pendingZero=undefined;zeroBusy=false;timing=undefined;timingIssue='';recordingId=row.recordingId;displayedSeconds=undefined;pendingManual=undefined;manualStatus.textContent='';manualRows=[];manualRunner.replaceChildren();manualNote.value='';updateManualButton();setMonitorMode('review');
  try{draftRestore=await readDraft(recordingId);}catch(error){document.querySelector('#draft-status')!.textContent=`草稿读取未完成：${(error as Error).message}`;}
- if(version!==originalVersion)return;desiredSeekSeconds=draftRestore?.seconds;manualNote.value=draftRestore?.note??'';
+ if(version!==originalVersion)return;desiredSeekSeconds=draftRestore?.seconds;manualNote.value=draftRestore?.note??'';originalRotation=draftRestore?.rotation??'auto';originalZoom=draftRestore?.zoom??1;(document.querySelector('#original-rotation') as HTMLSelectElement).value=originalRotation;(document.querySelector('#original-zoom') as HTMLSelectElement).value=String(originalZoom);
  if(frameCallback!=null)original.cancelVideoFrameCallback(frameCallback);
  const next=(_:number,frame:VideoFrameCallbackMetadata)=>{if(version!==originalVersion)return;displayedSeconds=frame.mediaTime;showOriginalTime(frame.mediaTime);updateManualButton();frameCallback=original.requestVideoFrameCallback(next);};
  if(original.requestVideoFrameCallback)frameCallback=original.requestVideoFrameCallback(next);
@@ -113,7 +116,7 @@ const video=document.querySelector<HTMLVideoElement>('#preview')!,status=documen
 const nativeImage=document.querySelector<HTMLImageElement>('#native-preview')!,original=document.querySelector<HTMLVideoElement>('#original')!,recordings=document.querySelector('#recordings')!,recordingStatus=document.querySelector('#recording-status')!;
 let highFrameActive=false;
 let closeHighFrameRate:(()=>void)|undefined;
-function openHfr(){if(closeHighFrameRate)return;closeHighFrameRate=startHighFrameRate({latency:document.querySelector('#live-latency'),canvas:document.querySelector('#hfr-preview'),status,cadence,onActive:(active:boolean)=>{highFrameActive=active;if(active){nativeImage.hidden=true;video.hidden=true;}}});}
+function openHfr(){if(closeHighFrameRate)return;closeHighFrameRate=startHighFrameRate({rotationOverride:()=>liveRotation,latency:document.querySelector('#live-latency'),canvas:document.querySelector('#hfr-preview'),status,cadence,onActive:(active:boolean)=>{highFrameActive=active;if(active){nativeImage.hidden=true;video.hidden=true;}}});}
 let nativeURL='',nativeBusy=false,nativeActive=false,lastNative=0,archiveSignature='';
 async function nativeFrame(){
  if(nativeBusy||document.hidden||highFrameActive||!hostActive||monitorMode!=='live')return;nativeBusy=true;
@@ -163,7 +166,7 @@ function connect(){
  socket.onerror=()=>{if(ws===socket)status.textContent='本机预览连接失败';};
 }
 document.querySelector('#reconnect')!.addEventListener('click',()=>{setMonitorMode('live');connect();});video.addEventListener('click',()=>void video.play());
-original.addEventListener('loadedmetadata',()=>{restoreZeroPosition();position.max=String(Number.isFinite(original.duration)?original.duration:1);updateManualButton();});original.addEventListener('loadeddata',updateManualButton);original.addEventListener('error',()=>{manualStatus.textContent='原片无法解码，请重开录像并检查同步是否完整';updateManualButton();});
+original.addEventListener('loadedmetadata',()=>{layoutOriginal(original.currentTime);restoreZeroPosition();position.max=String(Number.isFinite(original.duration)?original.duration:1);updateManualButton();});original.addEventListener('loadeddata',updateManualButton);original.addEventListener('error',()=>{manualStatus.textContent='原片无法解码，请重开录像并检查同步是否完整';updateManualButton();});
 original.addEventListener('play',updateManualButton);original.addEventListener('pause',updateManualButton);
 original.addEventListener('seeking',()=>{displayedSeconds=undefined;updateManualButton();originalClock.textContent='正在定位画面与Timy3时间…';});
 original.addEventListener('seeked',()=>{scheduleDraft();if(!original.requestVideoFrameCallback){displayedSeconds=original.currentTime;showOriginalTime(original.currentTime);}updateManualButton();});
@@ -178,14 +181,14 @@ setInterval(()=>void nativeFrame(),200);setInterval(()=>void refreshRecordings()
 window.addEventListener('pagehide',()=>{void flushDraft().catch(()=>{});closeHighFrameRate?.();clearTimeout(retry);if(nativeURL)URL.revokeObjectURL(nativeURL);const old=ws;ws=undefined;old?.close();clearPeer();});openHfr();connect();void refreshRecordings();void loadHeatFilter();setInterval(()=>void refreshLifecycle(),2000);setInterval(()=>void loadHeatFilter(),5000);setInterval(()=>{if(recordingId&&!savingManual&&!adopting&&!zeroBusy&&!draftRestoring)void loadManual(recordingId,true);},3000);
 
 function scheduleDraft(){if(draftRestoring||!recordingId)return;clearTimeout(draftTimer);draftTimer=setTimeout(()=>void flushDraft().catch(()=>{}),350);}
-async function flushDraft(){clearTimeout(draftTimer);if(!recordingId||draftRestoring)return;const snapshot={seconds:displayedSeconds??original.currentTime,runner:manualRunner.value,note:manualNote.value,mode:monitorMode};try{await saveDraft(recordingId,snapshot);document.querySelector('#draft-status')!.textContent='回放位置、号码与备注草稿已保留';}catch(error){document.querySelector('#draft-status')!.textContent=`草稿尚未确认保留：${(error as Error).message}；请勿关闭页面`;throw error;}}
+async function flushDraft(){clearTimeout(draftTimer);if(!recordingId||draftRestoring)return;const snapshot={seconds:displayedSeconds??original.currentTime,runner:manualRunner.value,note:manualNote.value,mode:monitorMode,rotation:originalRotation,zoom:originalZoom};try{await saveDraft(recordingId,snapshot);document.querySelector('#draft-status')!.textContent='回放位置、号码与备注草稿已保留';}catch(error){document.querySelector('#draft-status')!.textContent=`草稿尚未确认保留：${(error as Error).message}；请勿关闭页面`;throw error;}}
 function closeLive(){closeHighFrameRate?.();closeHighFrameRate=undefined;highFrameActive=false;clearTimeout(retry);const old=ws;ws=undefined;old?.close();clearPeer();}
 function setMonitorMode(mode:string){monitorMode=mode==='review'?'review':'live';document.querySelector<HTMLElement>('#live-panel')!.hidden=monitorMode!=='live';document.querySelector<HTMLElement>('#review-panel')!.hidden=monitorMode!=='review';document.querySelector('h1')!.textContent=monitorMode==='live'?'手机实时画面':'原片判读';document.querySelector('#show-live')!.setAttribute('aria-pressed',String(monitorMode==='live'));document.querySelector('#show-review')!.setAttribute('aria-pressed',String(monitorMode==='review'));if(monitorMode==='live'&&hostActive){openHfr();connect();}else closeLive();scheduleDraft();}
 document.querySelector('#show-live')!.addEventListener('click',()=>setMonitorMode('live'));document.querySelector('#show-review')!.addEventListener('click',()=>setMonitorMode('review'));
 (window as any).obstacleMonitor={setMode:setMonitorMode,pause:()=>{hostActive=false;closeLive();original.pause();return flushDraft();},resume:()=>{hostActive=true;if(monitorMode==='live'){openHfr();connect();}},saveDraft:flushDraft,checkpoint:()=>{(window as any).__draftCheckpoint=0;void flushDraft().then(()=>(window as any).__draftCheckpoint=1,()=>(window as any).__draftCheckpoint=-1);},setHeat:async(id:string)=>{await loadHeatFilter();const select=document.querySelector<HTMLSelectElement>('#heat-filter')!;select.value=id;libraryHeat=id;archiveSignature='';await refreshRecordings();}};
 document.querySelector('#zero-frame')!.addEventListener('click',()=>{original.pause();original.currentTime=(videoZero?.framePtsUs??0)/1e6;});
 document.querySelector('#original-fullscreen')!.addEventListener('click',()=>{void document.querySelector<HTMLElement>('#video-stage')!.requestFullscreen().catch(e=>{manualStatus.textContent=`全屏未开启：${e.message}`;});});
-document.querySelector<HTMLSelectElement>('#original-zoom')!.addEventListener('change',e=>{const scale=Number((e.target as HTMLSelectElement).value);original.style.width=`${scale*100}%`;original.style.height=`${scale*100}%`;});
+document.querySelector<HTMLSelectElement>('#original-zoom')!.addEventListener('change',e=>{originalZoom=Number((e.target as HTMLSelectElement).value);layoutOriginal(displayedSeconds??original.currentTime);scheduleDraft();});
 document.addEventListener('keydown',e=>{if(monitorMode!=='review'||!recordingId||e.altKey||e.ctrlKey||e.metaKey||(e.target as HTMLElement)?.closest('input,textarea,select,button,[contenteditable]'))return;const key=e.key;if(key==='ArrowLeft'||key==='ArrowRight'||key==='Home'||key===' '){e.preventDefault();if(key===' ')original.paused?void original.play():original.pause();else document.querySelector<HTMLButtonElement>('#'+(key==='Home'?'zero-frame':key==='ArrowLeft'?'previous-frame':'next-frame'))!.click();}});
 let heatSignature='';async function loadHeatFilter(){try{const rows=await responseJson(await fetch('/api/native-view/heats',{signal:AbortSignal.timeout(5000)}));const signature=JSON.stringify(rows.map((r:any)=>[r.id,r.name]));if(signature===heatSignature)return;heatSignature=signature;const select=document.querySelector<HTMLSelectElement>('#heat-filter')!,selected=select.value;select.replaceChildren(new Option('全部组次',''));for(const row of rows){const option=document.createElement('option');option.value=row.id;option.textContent=row.name;select.append(option);}select.value=selected;}catch{document.querySelector('#recording-status')!.textContent='组次筛选暂不可用，原片仍可回放';}}
 document.querySelector<HTMLSelectElement>('#heat-filter')!.addEventListener('change',e=>{libraryHeat=(e.target as HTMLSelectElement).value;libraryLimit=50;archiveSignature='';void refreshRecordings();});
@@ -217,3 +220,18 @@ async function submitAdoption(action:string,retryOriginal=false){
 document.querySelector('#adopt-review')!.addEventListener('click',()=>void submitAdoption('adopt'));document.querySelector('#revoke-review')!.addEventListener('click',()=>void submitAdoption('revoke'));document.querySelector('#retry-adoption')!.addEventListener('click',()=>void submitAdoption('',true));document.querySelector('#archive-adoption')!.addEventListener('click',async()=>{if(!pendingAdoption)return;try{await keepOperation(recordingId,{...pendingAdoption,state:'archived'});pendingAdoption=undefined;await loadManual(recordingId,true,true);document.querySelector('#adoption-status')!.textContent='冲突请求已保留；请核对版本和原因后重新确认';renderAdoption();}catch(e){document.querySelector('#adoption-status')!.textContent=`请求仍保留：${(e as Error).message}`;}});
 
 document.querySelector('#restore-manual-runner')!.addEventListener('click',()=>void submitAdoption('restore'));document.querySelector('#adopt-manual-backup')!.addEventListener('click',()=>void submitAdoption('backup'));
+
+function layoutOriginal(seconds:number){
+ const w=original.videoWidth,h=original.videoHeight;if(!w||!h)return;
+ const pts=timing?.frames?.framePtsUs?.length?selectedNativePts(timing.frames.framePtsUs,seconds):Math.round(seconds*1e6);
+ appliedRotation=displayRotation(frameRotation(timing?.frames,pts),originalRotation);
+ const size=rotatedSize(w,h,appliedRotation),stage=document.querySelector<HTMLElement>('#video-stage')!,surface=document.querySelector<HTMLElement>('#original-surface')!;
+ const scale=Math.min(stage.clientWidth/size.width,stage.clientHeight/size.height)*originalZoom;
+ surface.style.width=`${size.width*scale}px`;surface.style.height=`${size.height*scale}px`;
+ original.style.width=`${w*scale}px`;original.style.height=`${h*scale}px`;original.style.transform=`translate(-50%,-50%) rotate(${appliedRotation}deg)`;original.dataset.rotation=String(appliedRotation);
+}
+document.querySelector<HTMLSelectElement>('#live-rotation')!.addEventListener('change',e=>{liveRotation=(e.target as HTMLSelectElement).value;});
+document.querySelector<HTMLSelectElement>('#original-rotation')!.addEventListener('change',e=>{originalRotation=(e.target as HTMLSelectElement).value;layoutOriginal(displayedSeconds??original.currentTime);scheduleDraft();});
+new ResizeObserver(()=>layoutOriginal(displayedSeconds??original.currentTime)).observe(document.querySelector('#video-stage')!);
+document.querySelector('#original-play')!.addEventListener('click',()=>{if(original.paused)void original.play().catch(e=>{manualStatus.textContent=`播放未开启：${e.message}`;});else original.pause();});
+original.addEventListener('play',()=>{document.querySelector('#original-play')!.textContent='暂停';});original.addEventListener('pause',()=>{document.querySelector('#original-play')!.textContent='播放';});

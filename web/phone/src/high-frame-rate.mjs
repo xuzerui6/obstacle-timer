@@ -1,9 +1,11 @@
 import {latencyParts,LatestFramePainter} from './live-latency.mjs';
+import {validRotation} from './video-orientation.mjs';
 export function unpackHfr(buffer){
  const bytes=new Uint8Array(buffer);if(bytes.length<8||bytes.length>2097152)throw Error('帧长度无效');
  const n=new DataView(buffer).getUint32(0);if(n<2||n>16384||n+4>=bytes.length)throw Error('帧头无效');
  const header=JSON.parse(new TextDecoder().decode(bytes.subarray(4,4+n)));
  if(header.v!==1||!Number.isSafeInteger(header.sequence)||header.sequence<1||!Number.isSafeInteger(header.ptsUs)||header.ptsUs<0)throw Error('帧身份无效');
+ if(header.rotationDegrees!=null&&!validRotation(header.rotationDegrees))throw Error('画面方向无效');
  return {header,data:bytes.subarray(n+4)};
 }
 export class HfrDecoder {
@@ -27,11 +29,11 @@ export class HfrDecoder {
  }
  close(){this.ticket++;this.pending.clear();this.decoder?.close();}
 }
-export function startHighFrameRate({canvas,status,cadence,onActive,latency}){
+export function startHighFrameRate({canvas,status,cadence,onActive,latency,rotationOverride}){
  let ws,decoder,retry,closed=false,received=0,shown=0,lastAt=performance.now(),lastReceived=0,lastDecoded=0,decoded=0,lastShown=0,lastFrameAt=0,raf,lastTiming;
  let active=false,clockMap,clockSamples=[],clockBusy=false;
  const context=canvas.getContext('2d',{alpha:false,desynchronized:true});
- const painter=new LatestFramePainter(canvas,context,meta=>{shown++;const now=performance.now()*1000;lastTiming=latencyParts(meta?.header,meta?.receivedUs,meta?.decodedUs,now,clockMap);});
+ const painter=new LatestFramePainter(canvas,context,meta=>{shown++;const now=performance.now()*1000;lastTiming=latencyParts(meta?.header,meta?.receivedUs,meta?.decodedUs,now,clockMap);},rotationOverride);
  function setActive(value){if(active!==value){active=value;canvas.hidden=!value;onActive(value);}}
  function setStatus(text){if(status.textContent!==text)status.textContent=text;}
  async function sampleClock(){

@@ -54,6 +54,10 @@ import Combine
     private var observations = Set<AnyCancellable>()
 
     init() {
+        UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+        NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification).receive(on: DispatchQueue.main).sink { [weak self] _ in
+            self?.capture.setDisplayOrientation(NativeCameraOrientation.current)
+        }.store(in: &observations)
         capture.$recording.receive(on: DispatchQueue.main).sink { [weak self] value in self?.recording = value; self?.uploader.paused = value; UIApplication.shared.isIdleTimerDisabled = value }.store(in: &observations)
         link.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &observations)
         uploader.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &observations)
@@ -228,7 +232,7 @@ import Combine
                 let image = UIImage(cgImage: cg)
                 DispatchQueue.main.async {
                     guard request == self.generation else { return }
-                    self.frameImage = image; self.decodedFrameIndex = index; self.frameLabel = "帧\(index + 1)/\(record.pts.count) · 原片PTS \(pts)μs"
+                    self.frameImage = NativeCameraOrientation.rotated(image, degrees: record.rotations.indices.contains(index) ? record.rotations[index] : 0); self.decodedFrameIndex = index; self.frameLabel = "帧\(index + 1)/\(record.pts.count) · 原片PTS \(pts)μs"
                     self.updateReplayTime(index)
                     if let next = self.seeker.finished() { self.decodeFrame(next) }
                 }
@@ -326,7 +330,7 @@ struct Native120Screen: View {
     }
     private var details: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("120fps · 电脑统一判读 0.5.0").font(.title2.bold())
+            Text("120fps · 电脑统一判读 0.5.1").font(.title2.bold())
             Text("不使用Safari采集，不插帧，不自动降级。录完后按实际原片PTS检查帧率。").foregroundStyle(.secondary)
             Text(model.link.status).font(.callout)
             Text(model.link.transportLabel).font(.headline)

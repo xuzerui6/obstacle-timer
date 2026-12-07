@@ -16,17 +16,18 @@ struct CaptureRecord {
     let pts: [Int64], clientTimes: [Int64]
     let verified: Bool, startUs: Int64, endUs: Int64
     let fps: Int, width: Int, height: Int, dropped: Int
+    var rotations: [Int] = []
     var metadata: [String: Any] {
         ["platform": "ios", "model": UIDevice.current.model, "clockDomain": "coremedia-host-time-us", "framePtsUs": pts,
          "frameClientUs": clientTimes, "cameraMappingVerified": verified, "startClientUs": startUs, "endClientUs": endUs,
-         "fps": fps, "width": width, "height": height, "dropped": dropped]
+         "fps": fps, "width": width, "height": height, "dropped": dropped, "frameRotationDegrees": rotations]
     }
     static func load(_ folder: URL) throws -> CaptureRecord {
         let data = try readJSON(folder.appendingPathComponent("frames.json"))
         guard let pts = data["framePtsUs"] as? [NSNumber], let times = data["frameClientUs"] as? [NSNumber], !pts.isEmpty, pts.count == times.count else { throw failure("帧索引无效") }
         return CaptureRecord(folder: folder, video: folder.appendingPathComponent("recording.mp4"), pts: pts.map(\.int64Value), clientTimes: times.map(\.int64Value),
             verified: data["cameraMappingVerified"] as? Bool ?? false, startUs: int64(data["startClientUs"]), endUs: int64(data["endClientUs"]),
-            fps: Int(int64(data["fps"])), width: Int(int64(data["width"])), height: Int(int64(data["height"])), dropped: Int(int64(data["dropped"])))
+            fps: Int(int64(data["fps"])), width: Int(int64(data["width"])), height: Int(int64(data["height"])), dropped: Int(int64(data["dropped"])), rotations: (data["frameRotationDegrees"] as? [NSNumber])?.map(\.intValue) ?? [])
     }
 }
 
@@ -38,6 +39,10 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     private var encoder: NativeVideoEncoder?
     private var pendingEncodes = 0
     private var streamID = "", streamSequence = 0
+    private var captureOrientation: AVCaptureVideoOrientation = .portrait
+    private var displayOrientation: AVCaptureVideoOrientation = .portrait
+    private var rotations: [Int] = []
+    func setDisplayOrientation(_ value: AVCaptureVideoOrientation) { queue.async { self.displayOrientation = value } }
     var onStream: ((Data, Bool) -> Void)?
     func setPreviewEnabled(_ enabled: Bool) { queue.async { self.previewEnabled = enabled } }
     @Published private(set) var recording = false
@@ -80,6 +85,7 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
             do {
                 self.folder = folder; self.mode = mode; self.captureStart = monoUs(); self.captureEnd = 0
                 self.captureGeneration += 1; self.streamID = UUID().uuidString; self.streamSequence = 0; self.pendingEncodes = 0
+                self.captureOrientation = orientation; self.displayOrientation = orientation; self.rotations = []
                 self.firstPTS = nil; self.input = nil; self.sourcePTS = []; self.captureTimes = []; self.dropped = 0; self.verified = true; self.muxFailed = false
                 self.session.beginConfiguration()
                 configuring = true
@@ -133,6 +139,7 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         guard let encoder, pendingEncodes < 24 else { dropped += 1; return }
         pendingEncodes += 1
         let generation = captureGeneration, frameTime = clientUs
+        let rotation = NativeVideoEncoder.displayRotation(capture: captureOrientation.rawValue, display: displayOrientation.rawValue)
         let code = encoder.encode(image, pts: pts) { [weak self] status, flags, encoded in
                 // Never synchronously enter the capture queue: CompleteFrames may
                 // wait for this callback during stop. The retained sample is queued
@@ -142,12 +149,12 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                     guard generation == self.captureGeneration else { return }
                     self.pendingEncodes -= 1
                     guard status == noErr, !flags.contains(.frameDropped), let encoded else { self.dropped += 1; return }
-                    self.appendEncoded(encoded, clientUs: frameTime, mode: mode, writer: writer)
+                    self.appendEncoded(encoded, clientUs: frameTime, mode: mode, writer: writer, rotation: rotation)
                 }
             }
         if code != noErr { pendingEncodes -= 1; dropped += 1 }
     }
-    private func appendEncoded(_ sample: CMSampleBuffer, clientUs: Int64, mode: CaptureMode, writer: AVAssetWriter) {
+    private func appendEncoded(_ sample: CMSampleBuffer, clientUs: Int64, mode: CaptureMode, writer: AVAssetWriter, rotation: Int) {
         guard !muxFailed else { return }
         let pts = CMSampleBufferGetPresentationTimeStamp(sample)
         guard let format = CMSampleBufferGetFormatDescription(sample), CMSampleBufferDataIsReady(sample) else { dropped += 1; return }
@@ -161,7 +168,7 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         }
         guard let input, input.isReadyForMoreMediaData else { dropped += 1; reportFailure("原片封装过载，已停止以保留完整帧链；请检查原片"); return }
         guard input.append(sample) else { reportFailure(writer.error?.localizedDescription ?? "原片保存失败"); return }
-        sourcePTS.append(pts); captureTimes.append(clientUs)
+        sourcePTS.append(pts); captureTimes.append(clientUs); rotations.append(rotation)
         if captureTimes.count == 1 {
             let valid = verified
             DispatchQueue.main.async { self.onFirst?(clientUs, mode, valid) }
@@ -169,7 +176,7 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         streamSequence += 1
         guard previewEnabled else { return }
         do {
-            let packet = try NativeVideoEncoder.packet(sample, streamID: streamID, sequence: streamSequence, clientUs: clientUs, fps: mode.fps, encoderMode: encoder?.lowLatency == true ? "low-latency-rate-control" : "realtime-compatible", frameClockVerified: verified)
+            let packet = try NativeVideoEncoder.packet(sample, streamID: streamID, sequence: streamSequence, clientUs: clientUs, fps: mode.fps, encoderMode: encoder?.lowLatency == true ? "low-latency-rate-control" : "realtime-compatible", frameClockVerified: verified, rotationDegrees: rotation)
             onStream?(packet.0, packet.1)
         } catch { /* Local original remains authoritative; monitor reports timeout. */ }
     }
@@ -223,7 +230,7 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                         }
                         let times = self.captureTimes
                         let record = CaptureRecord(folder: folder, video: video, pts: pts, clientTimes: times, verified: valid,
-                            startUs: times[0], endUs: self.captureEnd, fps: mode.fps, width: self.videoWidth, height: self.videoHeight, dropped: self.dropped)
+                            startUs: times[0], endUs: self.captureEnd, fps: mode.fps, width: self.videoWidth, height: self.videoHeight, dropped: self.dropped, rotations: self.rotations)
                         try saveJSON(folder.appendingPathComponent("frames.json"), record.metadata)
                         DispatchQueue.main.async { self.recording = false; self.onStop?(record) }
                     } catch { DispatchQueue.main.async { self.recording = false; self.onError?("原片保留，帧索引失败：\(error.localizedDescription)") } }

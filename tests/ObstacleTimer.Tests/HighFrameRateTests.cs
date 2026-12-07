@@ -53,6 +53,9 @@ internal static class HighFrameRateTests
         var telemetry=baseHeader with{EncodedClientUs=1202*8333L+8000,SentClientUs=1202*8333L+9000,ClockSessionId=hub.Engine.SessionId,ClockOffsetUs=123,HostReceivedUs=1,HostSessionId="spoofed"};
         var stamped=TimingHub.StampHfrReceipt(original,telemetry,456,hub.Engine.SessionId);var verified=TimingHub.ValidateHfrPacket(stamped);
         check(verified.HostReceivedUs==456&&verified.HostSessionId==hub.Engine.SessionId&&stamped[^6..].SequenceEqual(original[^6..]),"host receipt diagnostics overwrite supplied times without changing compressed video bytes");
+        var rotated=TimingHub.StampHfrReceipt(original,telemetry with{RotationDegrees=270},456,hub.Engine.SessionId);
+        check(TimingHub.ValidateHfrPacket(rotated).RotationDegrees==270&&rotated[^6..].SequenceEqual(original[^6..]),"relay preserves phone orientation without rewriting encoded pixels or PTS");
+        try{TimingHub.ValidateHfrPacket(TimingHub.StampHfrReceipt(original,telemetry with{RotationDegrees=45},456,hub.Engine.SessionId));check(false,"invalid rotation must fail");}catch(DomainException){check(true,"unsupported orientation cannot silently rotate live evidence");}
         var stale=TimingHub.ValidateHfrPacket(TimingHub.StampHfrReceipt(original,telemetry with{ClockSessionId="old"},456,hub.Engine.SessionId));
         check(stale.ClockOffsetUs==null,"old-session phone mapping is excluded from live latency estimates");
         long before=Wire.NowUs();await producer.SendAsync(stamped,WebSocketMessageType.Binary,true,timeout.Token);

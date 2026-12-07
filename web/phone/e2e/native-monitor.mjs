@@ -45,7 +45,7 @@ try{
   async function upload(kind,bytes){const hash=createHash('sha256').update(bytes).digest('hex'),split=Math.floor(bytes.length/2);for(const [offset,part]of [[0,bytes.subarray(0,split)],[split,bytes.subarray(split)]])await api(`/api/native/recordings/native-video-fixture/${kind}?offset=${offset}&length=${bytes.length}&sha256=${hash}`,{method:'POST',body:part});}
   const file=createFile(false);let track;file.onReady=info=>track=info.videoTracks[0];const buffer=video.buffer.slice(video.byteOffset,video.byteOffset+video.byteLength);buffer.fileStart=0;file.appendBuffer(buffer);file.flush();
   const pts=file.getTrackSamplesInfo(track.id).map(s=>Math.round(s.cts*1e6/s.timescale));
-  await upload('frames',Buffer.from(JSON.stringify({cameraMappingVerified:true,framePtsUs:pts,frameClientUs:pts.map(p=>1000000+p)})));
+  await upload('frames',Buffer.from(JSON.stringify({cameraMappingVerified:true,framePtsUs:pts,frameClientUs:pts.map(p=>1000000+p),frameRotationDegrees:pts.map(p=>p<200000?0:p<500000?90:p<800000?180:270)})));
   await upload('alignment',Buffer.from(JSON.stringify({version:2,sessionId:pair.sessionId,maps:[{sessionId:pair.sessionId,sampledClientUs:1000000,offsetUs:100000,rttUs:1000,jitterUs:0,samples:[1,2,3,4,5]}],anchors:[{sessionId:pair.sessionId,hostUs:1100000,deviceTimeUs:43200000000,deviceId:'d',connectionId:'c',source:'simulation'}],start:{deviceTimeUs:43199000000,hostUs:100000,deviceId:'d',connectionId:'c',source:'simulation'}})));
   await upload('video',video);
   await page.getByRole('button',{name:'回放原片'}).waitFor();pass('completed original appears only after checksum acknowledgement and independent time-evidence receipt');
@@ -74,6 +74,13 @@ try{
   await until(()=>page.locator('#original-clock').innerText().then(t=>t.includes('12:00:00.')&&!t.includes('正在定位')),'scrub updates device clock');pass('dragging the video timeline displays the recorded Timy3 timestamp and shared-start elapsed');
   assert.match(await page.locator('#video-relative-time').innerText(),/片段时间：0\./);
   pass('selected replay frame becomes segment zero; later scrub uses frozen T0 plus actual PTS difference');
+  await until(()=>page.locator('#original').evaluate(e=>['180','270'].includes(e.dataset.rotation)),'replay follows recorded frame direction');
+  const clockBeforeRotate=await page.locator('#original-clock').innerText();
+  await page.locator('#original-rotation').selectOption('90');
+  await until(()=>page.locator('#original').evaluate(e=>e.dataset.rotation==='90'),'old original manual direction override');
+  assert.equal(await page.locator('#original-clock').innerText(),clockBeforeRotate);
+  assert.ok(await page.locator('#original').evaluate(e=>{const b=e.getBoundingClientRect(),s=document.querySelector('#video-stage').getBoundingClientRect();return b.width<=s.width+2&&b.height<=s.height+2;}));
+  pass('replay follows per-frame direction; manual correction fits the entire rotated picture and leaves clock unchanged');
   await until(()=>page.locator('#manual-runner option').count().then(n=>n===1),'manual heat roster');
   await page.evaluate(()=>{const original=HTMLCanvasElement.prototype.toDataURL;HTMLCanvasElement.prototype.toDataURL=function(...args){HTMLCanvasElement.prototype.toDataURL=original;throw Error('synthetic screenshot failure');};});
   await page.locator('#manual-save').click();await until(()=>page.locator('#manual-status').innerText().then(t=>t.includes('synthetic screenshot failure')),'screenshot exception visible');
@@ -92,6 +99,10 @@ try{
   await until(()=>page.locator('#manual-status').evaluate(e=>{const box=e.getBoundingClientRect();return box.top>=0&&box.bottom<=innerHeight;}),'save confirmation visible without manual scrolling');
   const reviews=await api('/api/native-view/recordings/native-video-fixture/reviews');assert.equal(reviews.reviews.length,1);assert.equal(reviews.members[0].bib,'17');
   const savedReview=reviews.reviews[0];assert.equal(savedReview.zeroId,chosenZero.requestId);assert.equal(savedReview.zeroVersion,2);
+  assert.equal(savedReview.displayRotation,90);
+  const savedImage=readFileSync(join(data,'native-recordings/native-video-fixture/desktop-reviews',savedReview.requestId+'.jpg'));
+  assert.deepEqual(await page.evaluate(async bytes=>{const image=await createImageBitmap(new Blob([new Uint8Array(bytes)],{type:'image/jpeg'}));const size=[image.width,image.height];image.close();return size;},Array.from(savedImage)),[180,320]);
+  pass('saved JPEG uses the same corrected orientation and original PTS as the displayed judgment');
   assert.equal(savedReview.deviceUs,chosenZero.deviceUs+savedReview.framePtsUs-chosenZero.framePtsUs);
   assert.match(await page.locator('#video-zero-status').innerText(),/v2/);
   pass('manual queue survives interrupted submission and page reload, then retries its immutable request');

@@ -1,6 +1,13 @@
 import Foundation
 import AVFoundation
 import VideoToolbox
+precondition(NativeVideoEncoder.displayRotation(capture: 1, display: 1) == 0)
+precondition(NativeVideoEncoder.displayRotation(capture: 1, display: 3) == 270)
+precondition(NativeVideoEncoder.displayRotation(capture: 1, display: 4) == 90)
+precondition(NativeVideoEncoder.displayRotation(capture: 1, display: 2) == 180)
+precondition(NativeVideoEncoder.displayRotation(capture: 3, display: 4) == 180)
+precondition(NativeVideoEncoder.displayRotation(capture: 4, display: 3) == 180)
+print("PASS portrait, both landscape directions and upside-down map relative to frozen encoded pixels without changing PTS")
 
 func failure(_ text: String) -> NSError { NSError(domain: "HfrFixture", code: 1, userInfo: [NSLocalizedDescriptionKey:text]) }
 let directory = URL(fileURLWithPath: CommandLine.arguments[1])

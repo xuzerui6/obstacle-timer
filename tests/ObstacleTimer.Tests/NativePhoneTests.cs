@@ -96,6 +96,10 @@ internal static class NativePhoneTests
             using(var corrupt=await client.PostAsync(endpoint,new ByteArrayContent(bad)))check((int)corrupt.StatusCode==422,"corrupt original fragment is retained separately and never acknowledged");
             var reset=await State(client,"/api/native/recordings/native-recording/cadence");check(reset.GetProperty("offset").GetInt64()==0,"corrupt transfer restarts at a verified zero checkpoint");
             using(var corrected=await client.PostAsync(endpoint,new ByteArrayContent(json)))check(corrected.IsSuccessStatusCode,"correct original can be retransmitted after checksum failure without changing identity");
+            using(var rotated=await client.PostAsync("/api/native-view/recordings/native-recording/reviews",Json(zeroReview with{RequestId="rotated-evidence",ExpectedVersion=3,DisplayRotation=90}))){
+                rotated.EnsureSuccessStatusCode();var row=JsonDocument.Parse(await rotated.Content.ReadAsStringAsync()).RootElement;
+                check(row.GetProperty("displayRotation").GetInt32()==90&&row.GetProperty("framePtsUs").GetInt64()==16667&&row.GetProperty("deviceUs").GetInt64()==43200016667L&&run.State==RunState.Dnf,"rotated evidence preserves exact original PTS, frozen device time and terminal athlete state");
+            }
         }
         await using(var hub=new TimingHub(folder,port,true)){
             await hub.StartAsync();using var client=new HttpClient{BaseAddress=new Uri($"http://127.0.0.1:{port}")};

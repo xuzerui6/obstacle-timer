@@ -78,6 +78,11 @@ jobs:
         run: node web/phone/e2e/long-original.mjs
       - name: Actual H264 high frame rate relay and decode
         run: node web/phone/e2e/high-frame-rate.mjs
+      - name: Actual H264 orientation and corner pixel regression
+        env:
+          HFR_ROTATIONS: '1'
+          E2E_OUTPUT: ${{ github.workspace }}\artifacts\ci-browser\rotation
+        run: node web/phone/e2e/high-frame-rate.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

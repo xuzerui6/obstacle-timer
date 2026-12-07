@@ -3,10 +3,28 @@ import AVFoundation
 import UIKit
 
 enum NativeCameraOrientation {
+    private static var lastStable: AVCaptureVideoOrientation?
     static var current: AVCaptureVideoOrientation {
+        // Physical orientation also works with the iOS portrait lock enabled.
+        switch UIDevice.current.orientation {
+        case .portrait: lastStable = .portrait
+        case .portraitUpsideDown: lastStable = .portraitUpsideDown
+        case .landscapeLeft: lastStable = .landscapeRight
+        case .landscapeRight: lastStable = .landscapeLeft
+        default: break
+        }
+        if let lastStable { return lastStable }
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
             .first { $0.activationState == .foregroundActive }
         return capture(scene?.interfaceOrientation)
+    }
+    static func rotated(_ image: UIImage, degrees: Int) -> UIImage {
+        guard [90,180,270].contains(degrees) else { return image }
+        let size = degrees == 180 ? image.size : CGSize(width: image.size.height, height: image.size.width)
+        return UIGraphicsImageRenderer(size: size).image { context in
+            let cg = context.cgContext; cg.translateBy(x: size.width/2, y: size.height/2); cg.rotate(by: CGFloat(degrees) * .pi / 180)
+            image.draw(in: CGRect(x: -image.size.width/2, y: -image.size.height/2, width: image.size.width, height: image.size.height))
+        }
     }
     // Interface orientation, not UIDeviceOrientation (whose landscape names are reversed).
     static func capture(_ orientation: UIInterfaceOrientation?) -> AVCaptureVideoOrientation {
@@ -73,21 +91,23 @@ private final class Native120PreviewView: UIView {
     override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
     var preview: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
     private var observer: NSObjectProtocol?
+    private var orientationObserver: NSObjectProtocol?
     override init(frame: CGRect) {
         super.init(frame: frame)
+        orientationObserver = NotificationCenter.default.addObserver(forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.setNeedsLayout() }
         observer = NotificationCenter.default.addObserver(forName: AVCaptureSession.didStartRunningNotification, object: nil, queue: .main) { [weak self] note in
             guard let self, let session = note.object as? AVCaptureSession, session === self.preview.session else { return }
             self.setNeedsLayout()
         }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
+    deinit { if let observer { NotificationCenter.default.removeObserver(observer) }; if let orientationObserver { NotificationCenter.default.removeObserver(orientationObserver) } }
     override func didMoveToWindow() { super.didMoveToWindow(); setNeedsLayout() }
     override func layoutSubviews() {
         super.layoutSubviews()
         guard let connection = preview.connection, connection.isVideoOrientationSupported,
-              let orientation = window?.windowScene?.interfaceOrientation else { return }
-        let direction = NativeCameraOrientation.capture(orientation)
+              window?.windowScene != nil else { return }
+        let direction = NativeCameraOrientation.current
         if connection.videoOrientation != direction { connection.videoOrientation = direction }
     }
 }

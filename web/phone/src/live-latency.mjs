@@ -1,3 +1,4 @@
+import {drawUpright,displayRotation} from './video-orientation.mjs';
 // Monotonic-clock diagnostics, never a timing correction or official result.
 export function latencyParts(header,receivedUs,decodedUs,drawnUs,localMap){
  const interval=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)&&a>=b&&a-b<=10e6?a-b:null;
@@ -17,11 +18,11 @@ export function latencyParts(header,receivedUs,decodedUs,drawnUs,localMap){
 // One pending display frame. Resizing a canvas on every draw reallocates its
 // backing store and synchronizes the GPU; only actual format changes resize it.
 export class LatestFramePainter {
- constructor(canvas,context,onDraw=()=>{}){this.canvas=canvas;this.context=context;this.onDraw=onDraw;this.replaced=0;}
+ constructor(canvas,context,onDraw=()=>{},rotationOverride=()=> 'auto'){this.canvas=canvas;this.context=context;this.onDraw=onDraw;this.rotationOverride=rotationOverride;this.replaced=0;}
  offer(frame,meta){if(this.pending){this.pending.frame.close();this.replaced++;}this.pending={frame,meta};}
  paint(){if(!this.pending)return false;const {frame,meta}=this.pending;this.pending=undefined;
-  try{if(this.canvas.width!==frame.displayWidth)this.canvas.width=frame.displayWidth;if(this.canvas.height!==frame.displayHeight)this.canvas.height=frame.displayHeight;
-   this.context.drawImage(frame,0,0);this.onDraw(meta);return true;
+  try{const rotation=displayRotation(meta?.header?.rotationDegrees??0,this.rotationOverride());drawUpright(this.canvas,this.context,frame,rotation);
+   this.canvas.dataset&&(this.canvas.dataset.rotation=String(rotation));this.onDraw(meta);return true;
   }finally{frame.close();}
  }
  clear(){this.pending?.frame.close();this.pending=undefined;}
