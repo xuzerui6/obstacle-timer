@@ -53,7 +53,7 @@ async function openOriginal(row:any){
 const video=document.querySelector<HTMLVideoElement>('#preview')!,status=document.querySelector('#status')!,cadence=document.querySelector('#cadence')!,capture=document.querySelector('#capture')!;
 const nativeImage=document.querySelector<HTMLImageElement>('#native-preview')!,original=document.querySelector<HTMLVideoElement>('#original')!,recordings=document.querySelector('#recordings')!,recordingStatus=document.querySelector('#recording-status')!;
 let highFrameActive=false;
-const closeHighFrameRate=startHighFrameRate({canvas:document.querySelector('#hfr-preview'),status,cadence,onActive:(active:boolean)=>{highFrameActive=active;if(active){nativeImage.hidden=true;video.hidden=true;}}});
+const closeHighFrameRate=startHighFrameRate({latency:document.querySelector('#live-latency'),canvas:document.querySelector('#hfr-preview'),status,cadence,onActive:(active:boolean)=>{highFrameActive=active;if(active){nativeImage.hidden=true;video.hidden=true;}}});
 let nativeURL='',nativeBusy=false,nativeActive=false,lastNative=0,archiveSignature='';
 async function nativeFrame(){
  if(nativeBusy||document.hidden||highFrameActive)return;nativeBusy=true;

@@ -13,13 +13,26 @@ public sealed partial class TimingHub
     private sealed class HfrViewer(WebSocket socket)
     {
         public WebSocket Socket { get; } = socket;
-        public Channel<byte[]> Queue { get; } = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(24){SingleReader=true,FullMode=BoundedChannelFullMode.Wait});
+        public Channel<byte[]> Queue { get; } = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(8){SingleReader=true,FullMode=BoundedChannelFullMode.Wait});
         public string Stream = "";
         public bool WaitingForKey = true;
     }
     private HfrViewer? hfrViewer;
     private WebSocket? hfrProducer;
-    public sealed record HfrHeader(int V,string StreamId,long Sequence,long PtsUs,long ClientUs,bool Key,int Width,int Height,int Fps,string? Codec,string? Description);
+    public sealed record HfrHeader(int V,string StreamId,long Sequence,long PtsUs,long ClientUs,bool Key,int Width,int Height,int Fps,string? Codec,string? Description,
+        long? EncodedClientUs=null,long? QueuedClientUs=null,long? SentClientUs=null,string? ClockSessionId=null,double? ClockOffsetUs=null,double? ClockRttUs=null,double? ClockJitterUs=null,long? ClockSampledClientUs=null,
+        long? HostReceivedUs=null,string? HostSessionId=null,string? EncoderMode=null,bool FrameClockVerified=false);
+    public static byte[] StampHfrReceipt(byte[] packet,HfrHeader h,long hostUs,string session)
+    {
+        // Legacy frames stay byte-identical. Only diagnostic headers change;
+        // the compressed access unit and its camera PTS are never rewritten.
+        if(h.EncodedClientUs==null)return packet;
+        int oldLength=(int)BinaryPrimitives.ReadUInt32BigEndian(packet);
+        var stamp=h with{HostReceivedUs=hostUs,HostSessionId=session};
+        if(h.ClockSessionId!=session)stamp=stamp with{ClockOffsetUs=null};
+        byte[] json=JsonSerializer.SerializeToUtf8Bytes(stamp,Wire.Json),output=new byte[packet.Length-oldLength+json.Length];
+        BinaryPrimitives.WriteUInt32BigEndian(output,(uint)json.Length);json.CopyTo(output,4);packet.AsSpan(4+oldLength).CopyTo(output.AsSpan(4+json.Length));return output;
+    }
     public static HfrHeader ValidateHfrPacket(byte[] packet)
     {
         if(packet.Length<8||packet.Length>2*1024*1024)throw new DomainException("高帧率帧长度无效");
@@ -43,6 +56,11 @@ public sealed partial class TimingHub
     {
         app.MapGet("/api/native/hfr/ws",ServeHfrProducer);
         app.MapGet("/api/native-view/hfr/ws",ServeHfrViewer);
+        app.MapGet("/api/native-view/hfr/clock",(HttpContext c)=>{
+            if(!NativeViewer(c))return Results.StatusCode(403);
+            c.Response.Headers.CacheControl="no-store";
+            return Results.Json(new{sessionId=Engine.SessionId,hostUs=Wire.NowUs()},Wire.Json);
+        });
     }
     private async Task ServeHfrProducer(HttpContext c)
     {
@@ -60,10 +78,11 @@ public sealed partial class TimingHub
                     if(part.MessageType!=WebSocketMessageType.Binary||body.Length+part.Count>2*1024*1024)throw new DomainException("高帧率消息无效");body.Write(buffer,0,part.Count);
                 }while(!part.EndOfMessage);
                 if(hfrProducer!=ws||phone!=Engine.OnlinePhone||session!=Engine.SessionId)return;
-                byte[] packet=body.ToArray();var h=ValidateHfrPacket(packet);
+                long receivedUs=Wire.NowUs();byte[] packet=body.ToArray();var h=ValidateHfrPacket(packet);
                 if(stream!=h.StreamId){if(!h.Key)continue;stream=h.StreamId;sequence=0;pts=-1;}
                 if(h.Sequence<=sequence||h.PtsUs<=pts)throw new DomainException("重复或回拨的视频帧");
                 sequence=h.Sequence;pts=h.PtsUs;
+                packet=StampHfrReceipt(packet,h,receivedUs,Engine.SessionId);
                 var viewer=Volatile.Read(ref hfrViewer);if(viewer==null)continue;
                 lock(viewer){
                     if(viewer.Stream!=stream){viewer.Stream=stream;viewer.WaitingForKey=true;}
