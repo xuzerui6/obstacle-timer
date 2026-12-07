@@ -9,7 +9,7 @@ namespace ObstacleTimer.Core;
 public static class Wire
 {
     public const int Protocol = 4;
-    public const string AppVersion = "0.6.0";
+    public const string AppVersion = "0.7.0";
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
@@ -39,7 +39,7 @@ public record FinishSubmission(string RequestId, string RunId, string DeviceId, 
     long FramePtsUs, long FrameClientUs, long RecordingEndClientUs, string EvidenceId,
     double FinishLine, string Note, bool CameraMappingVerified, string VideoMime = "video/mp4", string TimingMethod = "native");
 public record ResultRevision(int Revision, string RequestId, string Status, long? ElapsedUs,
-    long? FramePtsUs, long? FrameClientUs, string? EvidenceId, string Note, DateTimeOffset CreatedAt, string VideoMime = "video/mp4", string TimingMethod = "native");
+    long? FramePtsUs, long? FrameClientUs, string? EvidenceId, string Note, DateTimeOffset CreatedAt, string VideoMime = "video/mp4", string TimingMethod = "native",ManualVideoProof? ManualVideo=null,string OperationHash="");
 
 public sealed class RaceRun
 {
@@ -67,6 +67,7 @@ public sealed class RaceRun
     public int Revision => Revisions.Count;
     public long? ElapsedUs => Revisions.LastOrDefault()?.ElapsedUs;
     public string Quality => Start?.Source == "simulation" ? "模拟数据 · 不计入正式排名" :
+        OfficialSource == "manual-video" ? "人工视频／精度未验收 · 裁判明确采用" :
         TimingMethod == "camera-primary" ? OfficialSource == "photocell-backup" ? (BackupManual ? "Timy3 手动触发备份" : "光电门备份")+" · 裁判明确启用" : OfficialSource == "camera" ? "视频躯干主成绩 · 已验证配置" : "视频主成绩待核验 · " + VisionStatus :
         TimingMethod == "timy-device" ? (Start?.Manual == true || Revisions.LastOrDefault()?.TimingMethod == "timy-manual" ? "Timy3 设备时间／手动触发" : "Timy3 设备时间／外部触发") :
         Ready?.CameraTimebase.StartsWith("browser", StringComparison.Ordinal) == true ? "浏览器估计 · 相机延迟未校准 · 训练参考" :

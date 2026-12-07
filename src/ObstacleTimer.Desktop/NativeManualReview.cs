@@ -44,11 +44,12 @@ public sealed partial class TimingHub
     private void MapNativeManualReview(WebApplication app)
     {
         MapNativeVideoZero(app);
+        MapManualWorkspace(app);
         app.MapGet("/api/native-view/recordings/{id}/reviews",(string id,HttpContext c)=>{
             if(!NativeViewer(c))return Results.StatusCode(403);var item=ReadNative(id);
             lock(gate){var heat=Engine.Heats.FirstOrDefault(h=>h.Id==item.HeatId);
                 return Results.Json(new{members=heat==null?[]:Engine.Members(heat).Select(r=>new{runId=r.Id,bib=r.Athlete.Bib,name=r.Athlete.Name,status=r.State.ToString()}).ToArray(),
-                    reviews=store.ReadEvents<NativeManualReview>("nativeManualReview").Where(r=>r.RecordingId==id).ToArray()},Wire.Json);}
+                    reviews=store.NativeRows<NativeManualReview>("nativeManualReview",id).ToArray(),heatId=heat?.Id,heatVersion=heat?.Version,results=heat==null?[]:Engine.Members(heat).Select(ManualRunView).ToArray()},Wire.Json);}
         });
         app.MapPost("/api/native-view/recordings/{id}/reviews",async(string id,HttpContext c)=>{
             if(!NativeViewer(c))return Results.StatusCode(403);var item=ReadNative(id);
@@ -62,18 +63,17 @@ public sealed partial class TimingHub
             byte[] hashBytes=request.ZeroId==null?JsonSerializer.SerializeToUtf8Bytes(new{request.RequestId,request.RunId,request.FramePtsUs,request.ExpectedVersion,request.Note,request.ImageBase64},Wire.Json):JsonSerializer.SerializeToUtf8Bytes(request,Wire.Json);
             string requestHash=Convert.ToHexString(SHA256.HashData(hashBytes)).ToLowerInvariant();
             lock(gate){
-                var history=store.ReadEvents<NativeManualReview>("nativeManualReview");var replay=history.FirstOrDefault(r=>r.RequestId==request.RequestId);
+                var history=store.NativeRows<NativeManualReview>("nativeManualReview");var replay=history.FirstOrDefault(r=>r.RequestId==request.RequestId);
                 if(replay!=null){if(replay.RecordingId!=id||replay.RequestHash!=requestHash)throw new DomainException("判读请求内容冲突，旧记录保留");return Results.Json(replay,Wire.Json);}
                 var heat=Engine.Heats.FirstOrDefault(h=>h.Id==item.HeatId)??throw new DomainException("原片未关联组次，请先核对组次");
                 if(!Engine.Members(heat).Any(r=>r.Id==request.RunId))throw new DomainException("选手不属于该录像组次");
                 int version=history.Where(r=>r.RecordingId==id&&r.RunId==request.RunId).Select(r=>r.Version).DefaultIfEmpty(0).Max();
                 if(request.ExpectedVersion!=version)throw new DomainException("判读版本已改变，请刷新后核对；本次选帧仍保留");
                 if(!store.HasEvidence("native-"+id,"video",id)||!store.HasEvidence("native-"+id,"frames",id))throw new DomainException("请等待原片和帧索引完整接收");
-                using var frames=JsonDocument.Parse(File.ReadAllText(NativeFile(NativeFolder(id),"frames")));
-                using var alignment=store.HasEvidence("native-"+id,"alignment",id)?JsonDocument.Parse(File.ReadAllText(NativeFile(NativeFolder(id),"alignment"))):JsonDocument.Parse("{}");
+                var clock=ReadNativeClock(id);
                 NativeVideoZero? zero=null;
-                if(request.ZeroId!=null){zero=store.ReadEvents<NativeVideoZero>("nativeVideoZero").FirstOrDefault(z=>z.RecordingId==id&&z.RequestId==request.ZeroId&&z.Version==request.ZeroVersion)??throw new DomainException("找不到该原片的指定基准版本，请核对后重试");}
-                NativeFrameTime time;try{time=zero==null?CalculateNativeFrame(frames.RootElement,alignment.RootElement,request.FramePtsUs):CalculateNativeFromZero(frames.RootElement,alignment.RootElement,zero,request.FramePtsUs);}catch(Exception ex)when(ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException){throw new DomainException("原片时间索引无效，原文件保留");}
+                if(request.ZeroId!=null){zero=store.NativeRows<NativeVideoZero>("nativeVideoZero",id,request.ZeroId).FirstOrDefault(z=>z.Version==request.ZeroVersion)??throw new DomainException("找不到该原片的指定基准版本，请核对后重试");}
+                NativeFrameTime time;try{time=zero==null?CalculateNativeFrame(clock.Index.Frames,clock.Index.Alignment,request.FramePtsUs):clock.Index.FromZero(zero,request.FramePtsUs);}catch(Exception ex)when(ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException){throw new DomainException("原片时间索引无效，原文件保留");}
                 string imageHash=Convert.ToHexString(SHA256.HashData(image)).ToLowerInvariant();
                 var row=new NativeManualReview(request.RequestId,id,request.RunId,request.FramePtsUs,version+1,request.Note,imageHash,requestHash,time.DeviceUs,time.ElapsedUs,time.Reason,DateTimeOffset.UtcNow.ToString("O"),zero?.RequestId,zero?.Version,zero?.FramePtsUs,zero?.DeviceUs,zero==null?null:request.FramePtsUs-zero.FramePtsUs,zero==null?"archived-frame-map-v1":"fixed-zero-pts-v1");
                 string folder=Path.Combine(NativeFolder(id),"desktop-reviews");Directory.CreateDirectory(folder);
@@ -81,6 +81,7 @@ public sealed partial class TimingHub
                 if(File.Exists(path)&&!File.ReadAllBytes(path).SequenceEqual(image))throw new DomainException("已有不同截图，拒绝覆盖");
                 if(!File.Exists(path))File.WriteAllBytes(path,image);
                 store.Log("nativeManualReview",row,eventId:"native-manual-"+request.RequestId);
+                Notify();
                 // Evidence only: never reset DNS/DNF/DSQ or bypass source approval.
                 return Results.Json(row,Wire.Json);
             }

@@ -36,10 +36,20 @@ final class FixtureTrust: NSObject, URLSessionDelegate {
         print("PASS native CoreMedia clock and live Timy3 fixture time map independently of message-arrival display")
         let recording = folder.appendingPathComponent("recording")
         try FileManager.default.createDirectory(at: recording, withIntermediateDirectories: true)
+        try await wait("native v2 capabilities remain separate from v4 transport", { link.nativeApiVersion == 2 })
+        let lifecycle = NativeCaptureLifecycle(link: link)
+        lifecycle.change(folder: recording, heatId: "fixture-heat", session: link.sessionID, state: "starting", note: "fixture")
+        try await Task.sleep(nanoseconds: 200_000_000)
+        try await Task.sleep(nanoseconds: 2_100_000_000)
+        await lifecycle.retry()
+        let checkpoint = try JSONSerialization.jsonObject(with: Data(contentsOf: recording.appendingPathComponent("capture-state.json"))) as! [String: Any]
+        precondition(checkpoint["acknowledged"] as? Bool == true)
+        print("PASS persisted capture state retries a lost acknowledgement without changing capture identity")
         try link.beginRecording(folder: recording)
         let frameClientUs = monoUs()
         try await Task.sleep(nanoseconds: 700_000_000)
         let file = try link.finishRecording()!
+        lifecycle.change(folder: recording, heatId: "fixture-heat", session: link.sessionID, state: "saved", note: "original saved")
         let archive = try JSONDecoder().decode(NativeAlignmentArchive.self, from: Data(contentsOf: file))
         precondition(archive.maps.count > 0 && archive.anchors.count > 0 && archive.start != nil)
         let time = archive.align(clientUs: frameClientUs, frameClockVerified: true)
@@ -78,6 +88,7 @@ final class FixtureTrust: NSObject, URLSessionDelegate {
         let stats = try JSONSerialization.jsonObject(with: data) as! [String: Int]
         precondition(stats["textSyncs"]! >= 5 && stats["binarySyncs"] == 0)
         precondition(stats["previewFrames"]! >= 1 && stats["uploadCompleteCount"]! >= 3 && stats["failedVideoAck"] == 1)
+        precondition(stats["captureStates"]! >= 2 && stats["failedCaptureAck"] == 1)
         print("PASS native preview and hash-checked resumable original upload share the authenticated wired-capable connection")
         print("PASS native requests use the actual desktop v4 text-message format")
         await link.pair(server + "/setup#secret=wrong-secret")

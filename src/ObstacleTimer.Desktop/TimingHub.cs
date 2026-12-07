@@ -85,7 +85,7 @@ public sealed partial class TimingHub : IAsyncDisposable
             hostUs = Wire.NowUs()
         };
     }
-    private T Mutate<T>(string kind, Func<T> action)
+    private T Mutate<T>(string kind, Func<T> action,Action<Microsoft.Data.Sqlite.SqliteTransaction>? extra=null)
     {
         T value;
         lock (gate)
@@ -95,7 +95,7 @@ public sealed partial class TimingHub : IAsyncDisposable
             var oldHeats = JsonSerializer.Serialize(Engine.Heats, Wire.Json);
             var oldImpulses = Engine.DeviceImpulses.ToArray(); var oldBindings = Engine.BindingHistory.ToArray();
             var oldProfiles = Engine.ValidationProfiles.ToArray();
-            try { value = action(); store.Save(Engine, kind, new { hostUs = Wire.NowUs() }); }
+            try { value = action(); store.Save(Engine, kind, new { hostUs = Wire.NowUs() },extra); }
             catch
             {
                 Engine.Athletes.Clear(); Engine.Athletes.AddRange(oldAthletes);
@@ -206,7 +206,7 @@ public sealed partial class TimingHub : IAsyncDisposable
                 await ctx.Response.WriteAsJsonAsync(new { error = "操作未保存：" + ex.Message }, Wire.Json);
             }
         });
-        server.MapGet("/api/health", () => new { name = "ObstacleTimer", protocol = Wire.Protocol, appVersion=Wire.AppVersion, sessionId = Engine.SessionId });
+        server.MapGet("/api/health", () => new { name = "ObstacleTimer", protocol = Wire.Protocol, appVersion=Wire.AppVersion, databaseSchema=5, nativeApiVersion=2, sessionId = Engine.SessionId });
         server.MapGet("/", () => Results.Redirect("/setup"));
         server.MapGet("/favicon.ico", () => Results.NoContent());
         server.MapGet("/setup", (HttpContext c) => Results.Content(LocalCertificates.SetupHtml(c.Request.Host.Host, HttpsPort), "text/html; charset=utf-8"));
@@ -498,11 +498,13 @@ public sealed partial class TimingHub : IAsyncDisposable
         static string Cell(string? s) => "\"" + (s ?? "").Replace("\"", "\"\"") + "\"";
         lock (gate)
         {
-            var rows = new List<string> { "组次,组内名次,场次,号码,姓名,队伍,状态,原始微秒,显示秒,精度微秒,舍入,版本,计时质量,终点事件,判读版本,备注,视频事件,视频候选微秒,备份微秒,视频减备份微秒,采用来源,视频核验状态,验证配置,候选来源,原片帧微秒,文件核验状态,人工估算原始微秒,人工估算显示秒,撞线设备时刻估算,人工复核状态,校正前撞线设备微秒,试验固定校正微秒" };
-            foreach (var r in Engine.Runs)
+            var rows = new List<string> { "组次,组内名次,场次,号码,姓名,队伍,状态,原始微秒,显示秒,精度微秒,舍入,版本,计时质量,终点事件,判读版本,备注,视频事件,视频候选微秒,备份微秒,视频减备份微秒,采用来源,视频核验状态,验证配置,候选来源,原片帧微秒,文件核验状态,人工估算原始微秒,人工估算显示秒,撞线设备时刻估算,人工复核状态,校正前撞线设备微秒,试验固定校正微秒,人工判读标识,原片标识,固定基准标识,固定基准版本,基准原片PTS微秒,基准电计微秒,采用判读标识,待确认新判读" };
+            foreach (var r in Engine.Runs) {
+                var native=LatestNativeReview(r.Id);var adopted=r.Revisions.LastOrDefault()?.ManualVideo;
                 rows.Add(string.Join(',', new[] { Cell(r.HeatId == null ? "旧版记录" : Engine.GetHeat(r.HeatId).Name), RaceEngine.RankOf(r, Engine.Runs.Where(member => member.HeatId == r.HeatId))?.ToString() ?? "", Cell(r.Id), Cell(r.Athlete.Bib), Cell(r.Athlete.Name), Cell(r.Athlete.Team), Cell(r.State.ToString()),
                     r.ElapsedUs?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "", r.ElapsedUs.HasValue ? r.Profile?.Format(r.ElapsedUs.Value) ?? (r.ElapsedUs.Value / 1_000_000d).ToString("F2", System.Globalization.CultureInfo.InvariantCulture) : "",
-                    r.Profile?.UnitUs.ToString() ?? "", r.Profile?.Rounding.ToString() ?? "", r.Revision.ToString(), Cell(r.Quality), Cell(r.FinishEventId), r.Reviews.Count.ToString(), Cell(r.Revisions.LastOrDefault()?.Note), Cell(r.VisionEventId), Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.EstimatedElapsedUs?.ToString()??"", r.BackupElapsedUs?.ToString()??"", (Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.EstimatedElapsedUs-r.BackupElapsedUs)?.ToString()??"",Cell(r.OfficialSource),Cell(r.VisionStatus),Cell(Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.ValidationId),Cell(Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.Submission.Origin),Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.Submission.OriginalFramePtsUs?.ToString()??"",Cell(Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.FileVerificationState), r.Reviews.LastOrDefault()?.Timing?.ElapsedUs?.ToString()??"", r.Reviews.LastOrDefault()?.Timing?.ElapsedUs is {} manual ? r.Profile?.Format(manual)??(manual/1_000_000m).ToString("F2",System.Globalization.CultureInfo.InvariantCulture):"", r.Reviews.LastOrDefault()?.Timing?.FinishDeviceTimeUs is {} finish ? LiveRaceClock.FormatDeviceTime(finish):"", Cell(r.Reviews.LastOrDefault()?.Timing?.Quality), r.Reviews.LastOrDefault()?.Timing?.UncorrectedFinishDeviceTimeUs?.ToString()??"", r.Reviews.LastOrDefault()?.Timing?.DelayCorrectionUs.ToString()??"" }));
+                    r.Profile?.UnitUs.ToString() ?? "", r.Profile?.Rounding.ToString() ?? "", r.Revision.ToString(), Cell(r.Quality), Cell(r.FinishEventId), r.Reviews.Count.ToString(), Cell(r.Revisions.LastOrDefault()?.Note), Cell(r.VisionEventId), Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.EstimatedElapsedUs?.ToString()??"", r.BackupElapsedUs?.ToString()??"", (Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.EstimatedElapsedUs-r.BackupElapsedUs)?.ToString()??"",Cell(r.OfficialSource),Cell(r.VisionStatus),Cell(Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.ValidationId),Cell(Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.Submission.Origin),Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.Submission.OriginalFramePtsUs?.ToString()??"",Cell(Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.FileVerificationState), native?.ElapsedUs?.ToString()??r.Reviews.LastOrDefault()?.Timing?.ElapsedUs?.ToString()??"", (native?.ElapsedUs??r.Reviews.LastOrDefault()?.Timing?.ElapsedUs) is {} manual ? r.Profile?.Format(manual)??(manual/1_000_000m).ToString("F2",System.Globalization.CultureInfo.InvariantCulture):"", (native?.DeviceUs??r.Reviews.LastOrDefault()?.Timing?.FinishDeviceTimeUs) is {} finish ? LiveRaceClock.FormatDeviceTime(finish):"", Cell(native?.Reason??r.Reviews.LastOrDefault()?.Timing?.Quality), r.Reviews.LastOrDefault()?.Timing?.UncorrectedFinishDeviceTimeUs?.ToString()??"", r.Reviews.LastOrDefault()?.Timing?.DelayCorrectionUs.ToString()??"",Cell(native?.RequestId),Cell(native?.RecordingId),Cell(native?.ZeroId),native?.ZeroVersion?.ToString()??"",native?.ZeroPtsUs?.ToString()??"",native?.ZeroDeviceUs?.ToString()??"",Cell(adopted?.ReviewId),Cell(adopted!=null&&native?.RequestId!=adopted.ReviewId?"有新判读待确认":"") }));
+            }
             File.WriteAllLines(path, rows, new UTF8Encoding(true));
         }
     }

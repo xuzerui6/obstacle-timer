@@ -29,12 +29,13 @@ public sealed partial class TimingHub
         return Path.Combine(NativeRoot,id);
     }
     private static string NativeFile(string folder,string kind) => Path.Combine(folder,kind+(kind=="video"?".mp4":kind.StartsWith("image-")?".jpg":".json"));
-    private NativeRecording ReadNative(string id,string? owner=null)
+    private NativeRecording ReadNative(string id,string? owner=null,bool effective=true)
     {
         string file=Path.Combine(NativeFolder(id),"manifest.json");
         if(!File.Exists(file))throw new DomainException("原片尚未登记");
         var item=JsonSerializer.Deserialize<NativeRecording>(File.ReadAllText(file),Wire.Json)??throw new DomainException("原片登记损坏");
         if(owner!=null&&owner!=item.DeviceId)throw new DomainException("录像不属于当前手机");
+        if(effective&&item.HeatId==null){lock(gate)if(store.NativeLink<NativeRecordingLink>(id) is {} link)item=item with{HeatId=link.HeatId};}
         return item;
     }
     private static bool NativeViewer(HttpContext c) => LocalViewer(c,false)&&
@@ -53,8 +54,9 @@ public sealed partial class TimingHub
     }
     private void MapNativePhone(WebApplication app)
     {
-        app.MapGet("/api/native/session",(HttpContext c)=>Results.Json(new{protocol=1,sessionId=Engine.SessionId,
-            transport=NativeTransport(c),previewWanted=liveViewer?.PhoneId==Device(c)||hfrViewer!=null},Wire.Json));
+        MapNativeLifecycle(app);
+        app.MapGet("/api/native/session",(HttpContext c)=>Results.Json(new{protocol=1,nativeApiVersion=2,appVersion=Wire.AppVersion,features=new[]{"capture-state-v1","fixed-zero-pts-v1","manual-video-adoption-v1"},sessionId=Engine.SessionId,
+            stopRequests=NativeStopRequests(Device(c)),transport=NativeTransport(c),previewWanted=liveViewer?.PhoneId==Device(c)||hfrViewer!=null},Wire.Json));
         app.MapPost("/api/native/preview",async(HttpContext c)=>{
             string device=Device(c),session=c.Request.Query["sessionId"].ToString();
             if(session!=Engine.SessionId||device!=Engine.OnlinePhone)throw new DomainException("预览会话已失效");
@@ -84,8 +86,9 @@ public sealed partial class TimingHub
             await semaphore.WaitAsync(c.RequestAborted);
             try{
                 Directory.CreateDirectory(folder);string file=Path.Combine(folder,"manifest.json");
-                if(File.Exists(file)){if(ReadNative(item.RecordingId)!=item)throw new DomainException("录像标识已登记为其他内容，原记录保留");}
+                if(File.Exists(file)){if(ReadNative(item.RecordingId,effective:false)!=item)throw new DomainException("录像标识已登记为其他内容，原记录保留");}
                 else{await NativeJsonFile(file,item,c.RequestAborted);lock(gate)store.Log("nativeRecordingRegistered",item);}
+                lock(gate)store.IndexRecording(item);
             }finally{semaphore.Release();}
             await c.Response.WriteAsJsonAsync(new{accepted=true},Wire.Json);
         });
@@ -93,8 +96,10 @@ public sealed partial class TimingHub
         app.MapGet("/api/native-view/recordings",(HttpContext c)=>{
             if(!NativeViewer(c))return Results.StatusCode(403);
             var rows=new List<object>();
-            foreach(string folder in Directory.Exists(NativeRoot)?Directory.GetDirectories(NativeRoot):[]){
-                try{var item=ReadNative(Path.GetFileName(folder));string name;
+            int limit=int.TryParse(c.Request.Query["limit"],out var wanted)?Math.Clamp(wanted,1,10000):1000;string? heat=string.IsNullOrEmpty(c.Request.Query["heatId"])?null:c.Request.Query["heatId"].ToString();
+            NativeRecording[] known;lock(gate)known=store.NativeRecordings<NativeRecording>(heat,limit).ToArray();
+            foreach(var knownItem in known){
+                try{var item=ReadNative(knownItem.RecordingId);string name;
                     bool video,frames,alignment;
                     lock(gate){name=Engine.Heats.FirstOrDefault(h=>h.Id==item.HeatId)?.Name??"未关联组次";
                         video=store.HasEvidence("native-"+item.RecordingId,"video",item.RecordingId);
@@ -104,7 +109,7 @@ public sealed partial class TimingHub
                         url=video?$"/api/native-view/recordings/{item.RecordingId}/video":null});
                 }catch(IOException){}catch(JsonException){}catch(DomainException){}
             }
-            return Results.Json(rows.OrderByDescending(r=>JsonSerializer.SerializeToElement(r,Wire.Json).GetProperty("createdUtc").GetString()).Take(1000),Wire.Json);
+            return Results.Json(rows.OrderByDescending(r=>JsonSerializer.SerializeToElement(r,Wire.Json).GetProperty("createdUtc").GetString()).Take(limit),Wire.Json);
         });
         app.MapGet("/api/native-view/recordings/{id}/video",(string id,HttpContext c)=>{
             if(!NativeViewer(c))return Results.StatusCode(403);
@@ -115,11 +120,9 @@ public sealed partial class TimingHub
             if(!NativeViewer(c))return Results.StatusCode(403);
             _=ReadNative(id);
             lock(gate)if(!store.HasEvidence("native-"+id,"frames",id))return Results.StatusCode(409);
-            using var frames=JsonDocument.Parse(File.ReadAllText(NativeFile(NativeFolder(id),"frames")));
-            bool hasAlignment;lock(gate)hasAlignment=store.HasEvidence("native-"+id,"alignment",id);
-            using var alignment=hasAlignment?JsonDocument.Parse(File.ReadAllText(NativeFile(NativeFolder(id),"alignment"))):JsonDocument.Parse("null");
+            var clock=ReadNativeClock(id);bool hasAlignment;lock(gate)hasAlignment=store.HasEvidence("native-"+id,"alignment",id);
             c.Response.Headers.CacheControl="no-store";
-            return Results.Json(new{frames=frames.RootElement.Clone(),alignment=alignment.RootElement.Clone()},Wire.Json);
+            return Results.Json(new{frames=clock.Index.Frames,alignment=hasAlignment?(JsonElement?)clock.Index.Alignment:null},Wire.Json);
         });
     }
     private async Task UploadNativeFile(HttpContext c)

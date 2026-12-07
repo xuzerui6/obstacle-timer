@@ -1,0 +1,119 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using ObstacleTimer.Core;
+
+namespace ObstacleTimer.Desktop;
+
+public sealed partial class TimingHub
+{
+    private object ManualRunView(RaceRun r)=>new{runId=r.Id,bib=r.Athlete.Bib,name=r.Athlete.Name,state=r.State,
+        revision=r.Revision,source=r.OfficialSource,elapsedUs=r.ElapsedUs,display=r.ElapsedUs is long us?r.Profile?.Format(us):null,
+        backupElapsedUs=r.BackupElapsedUs,rank=RaceEngine.RankOf(r,Engine.Runs.Where(x=>x.HeatId==r.HeatId)),quality=r.Quality,adopted=r.Revisions.LastOrDefault()?.ManualVideo,
+        latestReview=store.NativeReviewsForRun<NativeManualReview>(r.Id).LastOrDefault()?.RequestId};
+
+    public NativeManualReview? LatestNativeReview(string runId){lock(gate)return store.NativeReviewsForRun<NativeManualReview>(runId).LastOrDefault();}
+
+    private ManualVideoProof VerifyManualProof(NativeManualReview review,NativeRecording recording)
+    {
+        var heat=Engine.GetHeat(recording.HeatId??throw new DomainException("原片未关联组次"));
+        if(review.TimingMethod!="fixed-zero-pts-v1"||review.ZeroId==null||review.DeviceUs==null||review.ElapsedUs==null||heat.Start==null)
+            throw new DomainException("本判读缺少有效固定基准或起跑；请重新设零判读，不能采用旧版估算");
+        var zero=store.NativeRows<NativeVideoZero>("nativeVideoZero",recording.RecordingId,review.ZeroId).SingleOrDefault()??throw new DomainException("基准版本不存在");
+        var clock=ReadNativeClock(recording.RecordingId);
+        string receipt=store.EvidenceHash("native-"+recording.RecordingId,"video",recording.RecordingId);
+        if(!verifiedOriginals.TryGetValue(recording.RecordingId,out var verified)||verified!=receipt+":"+OriginalSignature(recording.RecordingId))throw new DomainException("原片需要重新校验，请重试确认采用");
+        if(zero.TimingEvidenceHash!=clock.EvidenceHash)throw new DomainException("原片时间依据已改变，请重新核验基准");
+        if(!store.HasEvidence("native-"+recording.RecordingId,"video",recording.RecordingId)||
+            !File.Exists(NativeFile(NativeFolder(recording.RecordingId),"video")))throw new DomainException("原片尚未校验完整接收");
+        if(zero.Proof is not {} proof||proof.SessionId!=heat.SessionId||recording.SessionId!=heat.SessionId||zero.StartDeviceUs!=heat.Start.DeviceTimeUs)
+            throw new DomainException("历史时钟与本组起跑会话不符");
+        var start=proof.Start;var actual=heat.Start;
+        if(start==null||start.Value.GetProperty("eventId").GetString()!=actual.EventId||start.Value.GetProperty("deviceTimeUs").GetInt64()!=actual.DeviceTimeUs||
+            start.Value.GetProperty("hostUs").GetInt64()!=actual.HostUs||start.Value.GetProperty("connectionId").GetString()!=actual.ConnectionId||
+            start.Value.GetProperty("deviceId").GetString()!=actual.DeviceId||start.Value.GetProperty("source").GetString()!=actual.Source)
+            throw new DomainException("基准起跑依据与原始Timy3事件不符");
+        var anchor=proof.Anchor;var original=store.FindDeviceClock(anchor.GetProperty("id").GetString()??"");
+        if(original==null||original.SessionId!=heat.SessionId||original.DeviceId!=actual.DeviceId||original.ConnectionId!=actual.ConnectionId||original.Source!=actual.Source||
+            original.HostUs!=anchor.GetProperty("hostUs").GetInt64()||original.DeviceTimeUs!=anchor.GetProperty("deviceTimeUs").GetInt64())
+            throw new DomainException("USB锚点未能与电脑原始记录对应");
+        var samples=proof.Map.GetProperty("samples").Deserialize<SignedSyncSample[]>(Wire.Json)??[];
+        if(samples.Length is <5 or >120||samples.Any(s=>s.T1<=0||s.T2<=0||s.T3<s.T2||s.T4<s.T1||s.Proof!=SyncProofFor(heat.SessionId,recording.DeviceId,s.Id,s.T1,s.T2,s.T3)))
+            throw new DomainException("历史同步样本未通过电脑凭据校验");
+        var offsets=samples.Select(s=>((double)s.T2-s.T1+s.T3-s.T4)/2).Order().ToArray();
+        double median=offsets[offsets.Length/2],rtt=samples.Min(s=>(double)s.T4-s.T1-(s.T3-s.T2));
+        if(Math.Abs(proof.Map.GetProperty("offsetUs").GetDouble()-median)>.001||Math.Abs(proof.Map.GetProperty("rttUs").GetDouble()-rtt)>.001||
+            Math.Abs(proof.Map.GetProperty("jitterUs").GetDouble()-(offsets[^1]-offsets[0]))>.001)
+            throw new DomainException("历史映射参数与原同步样本不符");
+        long mapped=(long)Math.Floor(proof.FrameClientUs+median+.5);
+        if(clock.Index.ClientAt(zero.FramePtsUs)!=proof.FrameClientUs||mapped!=proof.MappedHostUs||proof.DelayCorrectionUs!=0||
+            zero.DeviceUs!=original.DeviceTimeUs+mapped-original.HostUs||review.ZeroVersion!=zero.Version||review.ZeroPtsUs!=zero.FramePtsUs||review.ZeroDeviceUs!=zero.DeviceUs)
+            throw new DomainException("固定基准与采集帧/原始USB时间不能对应");
+        var calculated=clock.Index.FromZero(zero,review.FramePtsUs);
+        if(calculated.DeviceUs!=review.DeviceUs||calculated.ElapsedUs!=review.ElapsedUs)throw new DomainException("判读与固定基准计算不一致");
+        string image=Path.Combine(NativeFolder(recording.RecordingId),"desktop-reviews",review.RequestId+".jpg");
+        if(!File.Exists(image)||Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(image))).ToLowerInvariant()!=review.ImageSha256)
+            throw new DomainException("判读截图缺失或校验失败");
+        return new(recording.RecordingId,review.RequestId,zero.RequestId,zero.Version,zero.FramePtsUs,zero.DeviceUs!.Value,
+            review.FramePtsUs,review.DeviceUs.Value,review.ElapsedUs.Value,actual.EventId,zero.TimingEvidenceHash,review.ImageSha256);
+    }
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string,string> verifiedOriginals=[];
+    private string OriginalSignature(string recording){string path=NativeFile(NativeFolder(recording),"video");var info=new FileInfo(path);return info.Exists?info.Length+":"+info.LastWriteTimeUtc.Ticks:"missing";}
+    public async Task<ResultRevision> AdoptNativeReviewAsync(ManualResultCommand command,CancellationToken cancel=default){
+        NativeManualReview review;string sha;long size;
+        lock(gate){if(Engine.ReplayManualResult(command,"adopt") is {} old)return old;
+            review=store.NativeRows<NativeManualReview>("nativeManualReview",id:command.ReviewId).SingleOrDefault()??throw new DomainException("判读不存在");
+            sha=store.EvidenceHash("native-"+review.RecordingId,"video",review.RecordingId);size=store.EvidenceLength("native-"+review.RecordingId,"video",review.RecordingId);}
+        string path=NativeFile(NativeFolder(review.RecordingId),"video"),signature=OriginalSignature(review.RecordingId),key=sha+":"+signature;
+        if(sha.Length!=64||size<1||!File.Exists(path)||new FileInfo(path).Length!=size)throw new DomainException("原片尚未校验完整接收");
+        if(!verifiedOriginals.TryGetValue(review.RecordingId,out var existing)||existing!=key){
+            await using var file=File.OpenRead(path);string actual=Convert.ToHexString(await SHA256.HashDataAsync(file,cancel)).ToLowerInvariant();
+            if(actual!=sha||OriginalSignature(review.RecordingId)!=signature)throw new DomainException("原片校验失败，不能采用成绩；原文件保留");
+            verifiedOriginals[review.RecordingId]=key;
+        }
+        return AdoptNativeReview(command);
+    }
+    public ResultRevision AdoptNativeReview(ManualResultCommand command)=>Mutate("manualVideoAdopted",()=>{
+        if(Engine.ReplayManualResult(command,"adopt") is {} old)return old;
+        var review=store.NativeRows<NativeManualReview>("nativeManualReview",id:command.ReviewId).SingleOrDefault()??throw new DomainException("判读不存在");
+        var recording=ReadNative(review.RecordingId);
+        if(recording.HeatId!=command.HeatId||review.RunId!=command.RunId)throw new DomainException("判读不属于当前组次或选手");
+        try{return Engine.AdoptManualResult(command,VerifyManualProof(review,recording));}
+        catch(Exception ex)when(ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException){throw new DomainException("判读的时间依据不完整，原文件保留");}
+    });
+    public ResultRevision RevokeNativeReview(ManualResultCommand command)=>Mutate("manualVideoRevoked",()=>Engine.RevokeManualResult(command));
+
+    private void MapManualWorkspace(WebApplication app)
+    {
+        app.MapGet("/api/native-view/heats",(HttpContext c)=>{
+            if(!NativeViewer(c))return Results.StatusCode(403);
+            lock(gate)return Results.Json(Engine.Heats.Select(h=>new{h.Id,h.Name,h.State,h.Version,hasStart=h.Start!=null}).ToArray(),Wire.Json);
+        });
+        app.MapGet("/api/native-view/heats/{id}/manual-review",(string id,HttpContext c)=>{
+            if(!NativeViewer(c))return Results.StatusCode(403);
+            lock(gate){var heat=Engine.GetHeat(id);return Results.Json(new{heatId=id,heatVersion=heat.Version,heat.Name,heat.State,heat.Profile,
+                results=Engine.Members(heat).Select(ManualRunView).ToArray(),
+                recordings=store.NativeRecordings<NativeRecording>().Select(x=>ReadNative(x.RecordingId)).Where(x=>x.HeatId==id).ToArray()},Wire.Json);}
+        });
+        foreach(string action in new[]{"adopt","revoke","restore","backup"}){
+            string operation=action;
+            app.MapPost("/api/native-view/heats/{id}/manual-results/"+action,async(string id,HttpContext c)=>{
+                if(!NativeViewer(c))return Results.StatusCode(403);
+                if(c.Request.ContentLength is not (>0 and <=16384))return Results.StatusCode(413);
+                var command=await JsonSerializer.DeserializeAsync<ManualResultCommand>(c.Request.Body,Wire.Json,c.RequestAborted)??throw new DomainException("缺少确认操作");
+                if(command.HeatId!=id||!SafeId(command.RequestId))throw new DomainException("成绩操作标识无效");
+                var revision=operation switch{
+                    "adopt"=>await AdoptNativeReviewAsync(command,c.RequestAborted),"revoke"=>RevokeNativeReview(command),
+                    "restore"=>Mutate("manualRunnerRestored",()=>Engine.RestoreManualRunner(command)),
+                    _=>Mutate("manualBackupAdopted",()=>Engine.AdoptManualBackup(command))};
+                return Results.Json(revision,Wire.Json);
+            });
+        }
+        app.MapGet("/api/native/recordings/{id}/review-state",(string id,HttpContext c)=>{
+            var item=ReadNative(id,Device(c));
+            lock(gate)return Results.Json(new{nativeApiVersion=2,zero=store.NativeRows<NativeVideoZero>("nativeVideoZero",id).LastOrDefault(),
+                heatId=item.HeatId,results=item.HeatId==null?[]:Engine.Members(Engine.GetHeat(item.HeatId)).Select(ManualRunView).ToArray()},Wire.Json);
+        });
+    }
+}

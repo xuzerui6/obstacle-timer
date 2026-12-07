@@ -29,6 +29,8 @@ struct NativeHTTPError: LocalizedError {
     @Published private(set) var latestClock: NativeDeviceClock?
     @Published private(set) var latestMap: NativeClockMap?
     @Published private(set) var transportLabel = "传输接口待电脑确认"
+    @Published private(set) var nativeApiVersion = 0
+    @Published private(set) var stopCaptureIds: [String] = []
     @Published private(set) var previewWanted = false
     private(set) var sessionID = ""
     let deviceID: String
@@ -77,6 +79,10 @@ struct NativeHTTPError: LocalizedError {
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
                 guard let self, !Task.isCancelled else { return }
                 if self.connected, let info = try? await self.request("/api/native/session"), let transport = info["transport"] as? [String: Any] {
+                    let apiVersion = info["nativeApiVersion"] as? Int ?? 1
+                    if self.nativeApiVersion != apiVersion { self.nativeApiVersion = apiVersion }
+                    let stops = (info["stopRequests"] as? [[String: Any]] ?? []).compactMap { $0["captureId"] as? String }
+                    if self.stopCaptureIds != stops { self.stopCaptureIds = stops }
                     self.transportLabel = transport["label"] as? String ?? "传输接口未确认"
                     self.previewWanted = info["previewWanted"] as? Bool ?? false
                 }
@@ -216,6 +222,7 @@ struct NativeHTTPError: LocalizedError {
             try await socket?.send(.string(String(decoding: data, as: UTF8.self)))
         } catch { status = "同步发送失败，等待重连；原片继续保存" }
     }
+    func reportLifecycleIssue(_ text: String) { status = text }
     func beginRecording(folder: URL) throws {
         guard !pairing else { throw failure("请等待电脑配对结束，再开始录像") }
         guard archive == nil else { throw failure("上次录像时间记录尚未保存，请先停止并检查原片") }

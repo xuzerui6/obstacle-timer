@@ -1,0 +1,79 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+
+namespace ObstacleTimer.Core;
+
+public sealed record ManualVideoProof(string RecordingId,string ReviewId,string ZeroId,int ZeroVersion,
+    long ZeroPtsUs,long ZeroDeviceUs,long FramePtsUs,long FinishDeviceUs,long ElapsedUs,string StartEventId,
+    string TimingEvidenceHash,string ImageSha256,string Quality="人工视频／精度未验收");
+public sealed record ManualResultCommand(string RequestId,string HeatId,string RunId,int ExpectedHeatVersion,
+    int ExpectedRevision,string ReviewId,string Note);
+
+public sealed partial class RaceEngine
+{
+    public static string ManualOperationHash(ManualResultCommand command,string action) =>
+        Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new{action,command},Wire.Json))).ToLowerInvariant();
+
+    public ResultRevision? ReplayManualResult(ManualResultCommand command,string action)
+    {
+        if(string.IsNullOrWhiteSpace(command.RequestId)||command.RequestId.Length>100||command.Note==null||command.Note.Length>2000)
+            throw new DomainException("人工成绩操作无效");
+        var old=Runs.SelectMany(r=>r.Revisions.Select(v=>(run:r,revision:v))).FirstOrDefault(x=>x.revision.RequestId==command.RequestId);
+        if(old.revision==null)return null;
+        if(old.run.Id!=command.RunId||old.run.HeatId!=command.HeatId||old.revision.OperationHash!=ManualOperationHash(command,action))
+            throw new DomainException("成绩请求内容冲突，原成绩保留");
+        return old.revision;
+    }
+    public ResultRevision AdoptManualResult(ManualResultCommand command,ManualVideoProof proof)
+    {
+        if(ReplayManualResult(command,"adopt") is {} replay)return replay;
+        var h=EditableHeat(command.HeatId,command.ExpectedHeatVersion);var r=Get(command.RunId);
+        if(r.HeatId!=h.Id||h.FinishAuthority!="camera-primary"||r.Revision!=command.ExpectedRevision)
+            throw new DomainException("成绩或组次版本已改变，请核对后重试");
+        if(r.State is RunState.Dns or RunState.Dnf or RunState.Dsq or RunState.Cancelled)
+            throw new DomainException("请先明确恢复选手状态，再采用人工视频成绩");
+        if(h.Start==null||r.Start?.EventId!=h.Start.EventId||proof.StartEventId!=h.Start.EventId||
+            proof.ReviewId!=command.ReviewId||proof.ElapsedUs<0||proof.FinishDeviceUs-h.Start.DeviceTimeUs!=proof.ElapsedUs||
+            proof.FramePtsUs<proof.ZeroPtsUs||proof.ZeroDeviceUs+proof.FramePtsUs-proof.ZeroPtsUs!=proof.FinishDeviceUs||
+            proof.ImageSha256.Length!=64||proof.TimingEvidenceHash.Length!=64)
+            throw new DomainException("人工视频成绩的起跑、基准或证据不完整");
+        if(r.ElapsedUs.HasValue && (r.OfficialSource!="manual-video"||r.Revisions.LastOrDefault()?.ManualVideo?.ReviewId!=proof.ReviewId))RequireNote(command.Note);
+        var revision=new ResultRevision(r.Revision+1,command.RequestId,"confirmed",proof.ElapsedUs,proof.FramePtsUs,null,proof.ReviewId,
+            string.IsNullOrWhiteSpace(command.Note)?"裁判确认人工视频成绩／精度未验收":command.Note,DateTimeOffset.UtcNow,"video/mp4","manual-video",proof,ManualOperationHash(command,"adopt"));
+        r.Revisions.Add(revision);r.State=RunState.Confirmed;r.OfficialSource="manual-video";r.SourceReviewRequired=true;
+        h.Version++;Audit(h,"manualVideoAdopted",revision.Note);return revision;
+    }
+    public ResultRevision RevokeManualResult(ManualResultCommand command)
+    {
+        if(ReplayManualResult(command,"revoke") is {} replay)return replay;
+        var h=EditableHeat(command.HeatId,command.ExpectedHeatVersion);var r=Get(command.RunId);RequireNote(command.Note);
+        if(r.HeatId!=h.Id||r.Revision!=command.ExpectedRevision||r.OfficialSource!="manual-video"||
+            r.Revisions.LastOrDefault()?.ManualVideo?.ReviewId!=command.ReviewId)throw new DomainException("当前人工视频成绩已改变，请重新核对");
+        var revision=new ResultRevision(r.Revision+1,command.RequestId,"pending",null,null,null,command.ReviewId,command.Note,
+            DateTimeOffset.UtcNow,"video/mp4","manual-video-revoked",null,ManualOperationHash(command,"revoke"));
+        r.Revisions.Add(revision);r.State=RunState.Pending;r.OfficialSource="pending";r.SourceReviewRequired=true;
+        h.Version++;Audit(h,"manualVideoRevoked",command.Note);return revision;
+    }
+    public ResultRevision RestoreManualRunner(ManualResultCommand command)
+    {
+        if(ReplayManualResult(command,"restore") is {} replay)return replay;
+        var h=EditableHeat(command.HeatId,command.ExpectedHeatVersion);var r=Get(command.RunId);RequireNote(command.Note);
+        if(r.HeatId!=h.Id||r.Revision!=command.ExpectedRevision||r.State is not (RunState.Dns or RunState.Dnf or RunState.Dsq or RunState.Cancelled)||r.FinishEventId!=null||r.VisionEventId!=null)
+            throw new DomainException("选手状态或绑定已改变，请先核对");
+        var revision=new ResultRevision(r.Revision+1,command.RequestId,"pending",null,null,null,null,command.Note,DateTimeOffset.UtcNow,"","manual-runner-restored",null,ManualOperationHash(command,"restore"));
+        r.Revisions.Add(revision);r.State=RunState.Pending;r.OfficialSource="pending";r.SourceReviewRequired=true;
+        h.Version++;Audit(h,"manualRunnerRestored",command.Note);return revision;
+    }
+    public ResultRevision AdoptManualBackup(ManualResultCommand command)
+    {
+        if(ReplayManualResult(command,"backup") is {} replay)return replay;
+        var h=EditableHeat(command.HeatId,command.ExpectedHeatVersion);var r=Get(command.RunId);RequireNote(command.Note);
+        if(r.HeatId!=h.Id||h.FinishAuthority!="camera-primary"||r.Revision!=command.ExpectedRevision||r.BackupElapsedUs==null||r.FinishEventId==null||
+            r.State is RunState.Dns or RunState.Dnf or RunState.Dsq or RunState.Cancelled)throw new DomainException("请先匹配并核验本人的光电门备份，终止状态须先恢复");
+        var finish=FindFinish(h,r.FinishEventId);long elapsed=DeviceElapsed(h,finish);
+        if(finish.RunId!=r.Id||finish.Ignored||elapsed!=r.BackupElapsedUs)throw new DomainException("备份绑定或设备时刻已改变");
+        var revision=new ResultRevision(r.Revision+1,command.RequestId,"confirmed",elapsed,null,null,finish.Id,command.Note,DateTimeOffset.UtcNow,"","photocell-backup",null,ManualOperationHash(command,"backup"));
+        r.Revisions.Add(revision);r.State=RunState.Confirmed;r.OfficialSource="photocell-backup";r.SourceReviewRequired=true;
+        h.Version++;Audit(h,"manualBackupAdopted",command.Note);return revision;
+    }
+}

@@ -9,8 +9,10 @@ import {createFile} from 'mp4box';
 import assert from 'node:assert/strict';
 const root=fileURLToPath(new URL('../../../',import.meta.url)),data=mkdtempSync(join(tmpdir(),'hfr-monitor-')),port=30000+Math.floor(Math.random()*20000);
 const output=process.env.E2E_OUTPUT??join(root,'artifacts/hfr-monitor');mkdirSync(output,{recursive:true});
+const seconds=Number(process.env.HFR_SECONDS??5),frameCount=Math.round(seconds*120);
+assert.ok(seconds>=5&&seconds<=3600);
 const dotnet=process.env.DOTNET_PATH??(existsSync(join(root,'.tools/dotnet/dotnet.exe'))?join(root,'.tools/dotnet/dotnet.exe'):'dotnet');
-const host=spawn(dotnet,[join(root,'src/ObstacleTimer.Desktop/bin/Release/net10.0-windows/ObstacleTimer.dll'),'--headless','--simulate','--data',data,'--port',String(port)],{stdio:['pipe','ignore','pipe'],windowsHide:true});host.stderr.on('data',x=>process.stderr.write(x));
+const host=spawn(dotnet,[process.env.E2E_HOST_DLL??join(root,'src/ObstacleTimer.Desktop/bin/Release/net10.0-windows/ObstacleTimer.dll'),'--headless','--simulate','--data',data,'--port',String(port)],{stdio:['pipe','ignore','pipe'],windowsHide:true});host.stderr.on('data',x=>process.stderr.write(x));
 let browser;const checks=[];
 async function until(fn,label,timeout=15000){const end=Date.now()+timeout;while(Date.now()<end){if(await fn())return;await new Promise(r=>setTimeout(r,100));}throw Error('Timeout '+label);}
 function pass(x){checks.push(x);console.log('PASS '+x);}
@@ -20,13 +22,13 @@ try{
  const response=await fetch(base+'/api/pair',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({secret:pair.secret,deviceId:'native-fixture'})});assert.ok(response.ok);const {token}=await response.json();
  const headers={Authorization:`Bearer ${token}`};
  async function api(path,init={}){const r=await fetch(base+path,{...init,headers:{...headers,...init.headers}});assert.ok(r.ok,`${path}: ${r.status} ${await r.clone().text()}`);return r.json();}
- browser=await chromium.launch({headless:true});const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:1280,height:900}});const page=await context.newPage();
+ browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE,headless:true});const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:1280,height:900}});const page=await context.newPage();
  await page.goto(base+'/phone/desktop.html');
  await page.evaluate(({port,token})=>new Promise((resolve,reject)=>{const ws=new WebSocket(`wss://127.0.0.1:${port+1}/api/ws?access_token=${token}`);window.fixturePhone=ws;ws.onerror=reject;ws.onmessage=e=>{if(JSON.parse(e.data).type==='state')resolve();};}),{port,token});
  await until(async()=>(await api('/api/native/session')).previewWanted,'viewer demand');
 
  await context.setExtraHTTPHeaders({Authorization:`Bearer ${token}`});
- const result=await page.evaluate(async({port,token,sessionId})=>{
+ const result=await page.evaluate(async({port,token,sessionId,frameCount})=>{
   const canvas=document.createElement('canvas');canvas.width=320;canvas.height=180;const ctx=canvas.getContext('2d');
   const socket=new WebSocket(`wss://127.0.0.1:${port+1}/api/native/hfr/ws?sessionId=${sessionId}&access_token=${token}`);
   await new Promise((resolve,reject)=>{socket.onopen=resolve;socket.onerror=reject;});
@@ -37,24 +39,26 @@ try{
   const encoder=new VideoEncoder({error:e=>encoderError=String(e),output:(chunk,metadata)=>{
    if(metadata.decoderConfig?.description)description=Array.from(new Uint8Array(metadata.decoderConfig.description));
    const h={v:1,streamId:'browser-encoder-fixture',sequence:++encoded,ptsUs:chunk.timestamp,clientUs:captures.get(chunk.timestamp),key:chunk.type==='key',width:320,height:180,fps:120,encodedClientUs:Math.round(performance.now()*1000),queuedClientUs:Math.round(performance.now()*1000),sentClientUs:Math.round(performance.now()*1000),frameClockVerified:true,clockSessionId:clock.sessionId,clockOffsetUs:clock.offset,clockSampledClientUs:Math.round(clock.sampled),clockRttUs:clock.rtt,clockJitterUs:0,encoderMode:'test-encoder'};
+   captures.delete(chunk.timestamp);
+   captures.delete(chunk.timestamp);
    if(h.key){h.codec=metadata.decoderConfig?.codec??'avc1.42E01F';h.description=btoa(String.fromCharCode(...description));}
    const json=new TextEncoder().encode(JSON.stringify(h)),packet=new Uint8Array(4+json.length+chunk.byteLength);new DataView(packet.buffer).setUint32(0,json.length);packet.set(json,4);chunk.copyTo(packet.subarray(4+json.length));socket.send(packet);
   }});
   encoder.configure({codec:'avc1.42E01F',width:320,height:180,bitrate:800000,framerate:120,latencyMode:'realtime',avc:{format:'avc'}});
   const begin=performance.now();
-  for(let i=0;i<600;i++){
+  for(let i=0;i<frameCount;i++){
    ctx.fillStyle=`hsl(${i%360} 70% 50%)`;ctx.fillRect(0,0,320,180);ctx.fillStyle='white';ctx.font='28px sans-serif';ctx.fillText(`FRAME ${i}`,20,90);
-   if(i===300)await clockSample();const timestamp=Math.round(i*1000000/120);captures.set(timestamp,Math.round(performance.now()*1000));
+   if(i>0&&i%300===0)await clockSample();const timestamp=Math.round(i*1000000/120);captures.set(timestamp,Math.round(performance.now()*1000));
    const frame=new VideoFrame(canvas,{timestamp});encoder.encode(frame,{keyFrame:i%120===0});frame.close();
    const delay=begin+(i+1)*1000/120-performance.now();if(delay>0)await new Promise(r=>setTimeout(r,delay));
   }
-  await encoder.flush();encoder.close();window.hfrProducer=socket;return {encoded,encoderError};
- },{port,token,sessionId:pair.sessionId});
- assert.equal(result.encoderError,undefined);assert.equal(result.encoded,600);
- await until(()=>page.locator('#hfr-preview').evaluate(e=>Number(e.dataset.decoded)===600),'600 decoded frames',20000);
+  await encoder.flush();encoder.close();window.hfrProducer=socket;return {encoded,encoderError,remainingCaptureRecords:captures.size,durationMs:performance.now()-begin};
+ },{port,token,sessionId:pair.sessionId,frameCount});
+ assert.equal(result.encoderError,undefined);assert.equal(result.encoded,frameCount);assert.equal(result.remainingCaptureRecords,0);
+ await until(()=>page.locator('#hfr-preview').evaluate((e,n)=>Number(e.dataset.decoded)===n,frameCount),'all decoded frames',20000);
  const counts=await page.locator('#hfr-preview').evaluate(e=>({received:Number(e.dataset.received),decoded:Number(e.dataset.decoded),shown:Number(e.dataset.shown)}));
- assert.equal(counts.received,600);assert.equal(counts.decoded,600);assert.ok(counts.shown>0&&counts.shown<=600);
- pass('600 real H264 frames at 120fps target pass authenticated relay and actual WebCodecs decoding exactly once');
+ assert.equal(counts.received,frameCount);assert.equal(counts.decoded,frameCount);assert.ok(counts.shown>0&&counts.shown<=frameCount);
+ pass(`${frameCount} real H264 frames at 120fps target pass authenticated relay and actual WebCodecs decoding exactly once`);
  assert.match(await page.locator('#cadence').innerText(),/实收.*解码.*屏幕呈现/);pass('receive, decode and screen cadence are separate; monitor never claims 120Hz display');
  await until(()=>page.locator('#live-latency').evaluate(e=>e.dataset.totalMs!==undefined&&e.dataset.totalMs!==''),'session-scoped frame latency estimate');
  const measured=await page.locator('#live-latency').evaluate(e=>({totalMs:Number(e.dataset.totalMs),localMs:Number(e.dataset.localMs)}));assert.ok(measured.totalMs>=0&&measured.totalMs<500&&measured.localMs>=0);pass('actual receive/decode/draw latency diagnostics use paired clocks, independent of fps');
@@ -66,9 +70,9 @@ try{
    window.hfrProducer.close();const socket=new WebSocket(`wss://127.0.0.1:${port+1}/api/native/hfr/ws?sessionId=${sessionId}`);await new Promise((resolve,reject)=>{socket.onopen=resolve;socket.onerror=reject;});window.hfrProducer=socket;
    const begin=performance.now();for(let i=0;i<packets.length;i++){socket.send(new Uint8Array(packets[i]));const delay=begin+(i+1)*1000/120-performance.now();if(delay>0)await new Promise(r=>setTimeout(r,delay));}
   },{packets,port,token,sessionId:pair.sessionId});
-  await until(()=>page.locator('#hfr-preview').evaluate(e=>Number(e.dataset.decoded)===1200),'600 actual Apple encoded frames decoded',20000);
+  await until(()=>page.locator('#hfr-preview').evaluate(e=>Number(e.dataset.decoded)===frameCount+600),'600 actual Apple encoded frames decoded',20000);
   pass('600 actual Apple VideoToolbox packets decode unchanged in Windows Chromium after stream switch');
  }
  await page.screenshot({path:join(output,'hfr-monitor.png'),fullPage:true});
- writeFileSync(join(output,'hfr-results.json'),JSON.stringify({checks,counts,syntheticFixture:true,physicalPhoneValidated:false},null,2));
+ writeFileSync(join(output,'hfr-results.json'),JSON.stringify({checks,counts,seconds,producer:result,syntheticFixture:true,physicalPhoneValidated:false},null,2));
 }finally{await browser?.close();host.stdin.write(JSON.stringify({id:'stop',type:'shutdown'})+'\n');host.kill();}

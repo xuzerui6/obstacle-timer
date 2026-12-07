@@ -76,6 +76,6 @@ internal static class Program
             Check(hub.Engine.Runs.Count==0&&hub.Engine.DeviceImpulses.Count==0,"opening and closing monitor does not change race results or device events");
             Console.WriteLine("10 embedded monitor checks passed; local synthetic JPEG and actual H264 fixture only");return 0;
         }catch(Exception ex){Console.Error.WriteLine(ex);return 1;}
-        finally{window.Close();view.Dispose();Wait(hub.DisposeAsync().AsTask().ContinueWith(t=>{t.GetAwaiter().GetResult();return true;}));app.Shutdown();}
+        finally{view.Dispose();window.Close();Wait(hub.DisposeAsync().AsTask().ContinueWith(t=>{t.GetAwaiter().GetResult();return true;}));app.Shutdown();}
     }
 }

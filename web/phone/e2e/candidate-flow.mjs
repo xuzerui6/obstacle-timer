@@ -17,7 +17,7 @@ let browser,context,page;
 
 try{
  await until(()=>existsSync(join(data,'headless-pair.json')),'host');const pair=JSON.parse(readFileSync(join(data,'headless-pair.json'),'utf8'));
- browser=await chromium.launch({headless:true,args:['--autoplay-policy=no-user-gesture-required']});context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:390,height:844}});page=await context.newPage();
+ browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE,headless:true,args:['--autoplay-policy=no-user-gesture-required']});context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:390,height:844}});page=await context.newPage();
  page.on('response',async r=>{if(r.status()>=400)console.error('HTTP_FAILURE',r.status(),r.url(),await r.text());});page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});page.on('dialog',d=>d.accept());
  await page.route('**/qa-person.jpg',r=>r.fulfill({contentType:'image/jpeg',body:readFileSync(process.env.E2E_FIXTURE??join(root,'.tools/e2e-fixtures/person.jpg'))}));
  await page.addInitScript(()=>{

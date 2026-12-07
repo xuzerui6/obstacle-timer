@@ -12,6 +12,7 @@ execFileSync('openssl',['x509','-in',`${folder}/root.pem`,'-outform','DER','-out
 const now=()=>Number(process.hrtime.bigint()/1000n)+2000000,base=now();
 let session='fixture-session-1',sequence=0,textSyncs=0,binarySyncs=0;
 let previewFrames=0,failedVideoAck=false;const uploads=new Map(),manifests=new Map();
+let captureStates=0,failedCaptureAck=false;const captures=new Map();
 const clients=new Set();
 const clock=()=>({id:`anchor-${++sequence}`,sessionId:session,deviceId:'fixture-timy',connectionId:'fixture-usb',source:'simulation',raw:'TIMY: synthetic',hostUs:now(),deviceTimeUs:43200000000+now()-base});
 const state=()=>({sessionId:session,protocol:4,timyOnline:true,currentHeat:{heat:{id:'fixture-heat',sessionId:session,name:'synthetic',state:'running',start:{eventId:'start',deviceId:'fixture-timy',connectionId:'fixture-usb',source:'simulation',raw:'C0 synthetic',deviceTimeUs:43199000000,hostUs:base-1000000}}},deviceClock:clock()});
@@ -29,9 +30,16 @@ const server=https.createServer({key:readFileSync(`${folder}/key.pem`),cert:read
    return res.end(JSON.stringify({token:'fixture-token',sessionId:session,protocol:4}));
   }
   if(req.url==='/test/restart'){session='fixture-session-2';for(const socket of clients)send(socket,'state',state());return res.end('{}');}
-  if(req.url==='/test/stats')return res.end(JSON.stringify({textSyncs,binarySyncs,previewFrames,uploadCompleteCount:[...uploads.values()].filter(x=>x.complete).length,failedVideoAck:failedVideoAck?1:0}));
+  if(req.url==='/test/stats')return res.end(JSON.stringify({textSyncs,binarySyncs,previewFrames,captureStates,failedCaptureAck:failedCaptureAck?1:0,uploadCompleteCount:[...uploads.values()].filter(x=>x.complete).length,failedVideoAck:failedVideoAck?1:0}));
   if(req.headers.authorization!=='Bearer fixture-token'){res.statusCode=401;return res.end('{}');}
-  if(req.url==='/api/native/session')return res.end(JSON.stringify({protocol:1,sessionId:session,transport:{kind:'other',label:'local fixture transport'},previewWanted:true}));
+  if(req.url==='/api/native/session')return res.end(JSON.stringify({protocol:1,nativeApiVersion:2,stopRequests:[],sessionId:session,transport:{kind:'other',label:'local fixture transport'},previewWanted:true}));
+  if(req.url==='/api/native/capture-state'){
+   const value=JSON.parse(body),old=captures.get(value.captureId);
+   if(old&&value.revision===old.revision&&!isDeepStrictEqual(old,value)){res.statusCode=409;return res.end('{"error":"capture version conflict"}');}
+   if(!old||value.revision>old.revision){captures.set(value.captureId,value);captureStates++;}
+   if(!failedCaptureAck){failedCaptureAck=true;res.statusCode=503;return res.end('{"error":"lost capture acknowledgement"}');}
+   return res.end('{"accepted":true}');
+  }
   if(req.url.startsWith('/api/native/preview')){previewFrames++;return res.end('{"accepted":true}');}
   if(req.url==='/api/native/recordings'){
    const value=JSON.parse(body),old=manifests.get(value.recordingId);

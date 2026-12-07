@@ -23,11 +23,14 @@ public partial class MainWindow : Window
     private List<AthletePick> picks = [];
     private string? selectedHeat;
     private bool refreshing;
+    private bool closingAfterDraft;
     private int simulatedNumber;
     private Heat? Current => heats.FirstOrDefault(h => h.Id == selectedHeat);
-    private void OpenLivePreview(object sender, RoutedEventArgs e)
+    private async void OpenLivePreview(object sender, RoutedEventArgs e)
     {
         MonitorTab.IsSelected=true;
+        string mode=sender is Button button&&button.Content?.ToString()?.Contains("原片")==true?"review":"live";
+        await PhoneMonitor.ShowModeAsync(mode,mode=="review"?selectedHeat:null);
     }
     private async void ReloadMonitor(object sender,RoutedEventArgs e)=>await PhoneMonitor.ReloadAsync();
     private void MainTabChanged(object sender,SelectionChangedEventArgs e){if(ReferenceEquals(e.OriginalSource,sender))PhoneMonitor?.SetActive(MonitorTab?.IsSelected==true);}
@@ -43,6 +46,10 @@ public partial class MainWindow : Window
         SimulationControls.Visibility = hub.Simulation ? Visibility.Visible : Visibility.Collapsed;
         liveClockTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(20) };
         liveClockTimer.Tick += (_, _) => UpdateLiveClock();
+        Closing+=async(_,e)=>{if(closingAfterDraft||!PhoneMonitor.BrowserCreated)return;e.Cancel=true;
+            bool saved=await PhoneMonitor.SaveDraftAsync();
+            if(!saved&&MessageBox.Show(this,"判读草稿尚未确认写入本机。原片与已保存判读仍保留。是否仍要关闭？","草稿保存未完成",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
+            closingAfterDraft=true;Close();};
         hub.Changed += OnChanged; Closed += (_, _) => { PhoneMonitor.Dispose();liveClockTimer.Stop(); hub.Changed -= OnChanged; }; Refresh();
         liveClockTimer.Start();
     }
@@ -87,10 +94,10 @@ public partial class MainWindow : Window
             RunStatus.Text = h == null ? "先连接手机；核对 Timy3 精度及舍入后创建组次" :
                 $"起跑：{(h.Start == null ? "等待 START" : TimeOfDay(h.Start.DeviceTimeUs) + " [设备号" + h.Start.DeviceNumber + "]")} · 待匹配 {h.Finishes.Count(f => !f.Ignored && f.RunId == null)} · {h.Profile.UnitUs / 1_000_000m} 秒 / {h.Profile.Rounding.ToString().ToUpperInvariant()}" +
                 (h.ClosedWithPending ? " · 已结束，未处理记录保留待复核" : "") + (h.EvidenceIncomplete ? " · 录像证据不完整" : "") + (h.Warning.Length > 0 ? "\n" + h.Warning : "");
-            if (h != null) RunStatus.Text += " · 相机：" + (h.StopRecordingRequested&&!h.RecordingSaveConfirmed ? "已请求停止，等待手机保存确认" : h.RecordingStopped ? "已结束/缺失已记录" : h.RecordingId.Length == 0 ? "未开启（可先发令）" : h.RecordingLive ? "录像中" : "离线/状态未知");
+            if (h != null) RunStatus.Text += " · 相机：" + (h.StopRecordingRequested&&!h.RecordingSaveConfirmed ? "已请求停止，等待手机保存确认" : h.RecordingStopped ? "已结束/缺失已记录" : h.RecordingLive ? "录像中" : h.RecordingId.Length == 0 ? "未开启（可先发令）" : "离线/状态未知");
             ArmButton.IsEnabled = h != null && (h.State is HeatState.Preparing or HeatState.Ready) && online && (!h.RequireRecordingBeforeStart || h.RecordingLive && phone);
             ArmButton.Content = h?.RequireRecordingBeforeStart == true ? "旧组：录像就绪 → 待发令" : "进入待发令（无需先录像）";
-            QualityLabel.Text = hub.Simulation ? "模拟模式 · 模拟数据不进入排名" : "视频候选不受精度配置限制 · 达标配置只控制成绩自动确认 · 光电门备份须裁判确认";
+            QualityLabel.Text = hub.Simulation ? "模拟模式 · 模拟数据不进入排名" : "电脑手动判读 → 明确确认后排名 · 人工视频精度未验收 · 光电门独立备份";
             var members = h == null ? [] : runs.Where(r => r.HeatId == h.Id).ToArray();
             var selectedMembers = MemberGrid.SelectedItems.Cast<ResultRow>().Select(r => r.Id).ToHashSet();
             var memberRows = Rows(members); var memberChanged=UpdateRows(MemberGrid,memberRows);
@@ -107,7 +114,7 @@ public partial class MainWindow : Window
                 v.EstimatedElapsedUs.HasValue?(v.EstimatedElapsedUs.Value/1_000_000m).ToString("F4"):"—",v.Ignored?"已忽略":v.Eligible?"已通过核验":(v.Submission.Origin=="live"?"实时候选 · ":"原片/人工候选 · ")+string.Join("；",v.Reasons),v.Revision)).ToArray()??[];
             if(UpdateRows(VisionGrid,visionRows))VisionGrid.SelectedItem=visionRows.FirstOrDefault(v=>v.Id==chosenVision)??visionRows.FirstOrDefault();
             var diagnostic=snapshot.GetProperty("visionDiagnostics").Deserialize<List<VisionDiagnostic>>(Wire.Json)?.FirstOrDefault(d=>d.HeatId==h?.Id);
-            VisionPipelineStatus.Text=h==null?"尚无组次，请配对手机并创建组次":$"{h.Name} · {(h.ClosedWithPending?"已结束，保留待复核":HeatNameOf(h.State))} · {(h.StopRecordingRequested&&!h.RecordingSaveConfirmed?"已请求停录，等待保存确认":h.RecordingStopped?"相机已停止":h.RecordingId.Length==0?"尚未开启录像":h.RecordingLive?"整组录像中":"相机离线/状态未知")} · 电脑已收候选 {visionRows.Length}";
+            VisionPipelineStatus.Text=h==null?"尚无组次，请配对手机并创建组次":$"{h.Name} · {(h.ClosedWithPending?"已结束，保留待复核":HeatNameOf(h.State))} · {(h.StopRecordingRequested&&!h.RecordingSaveConfirmed?"已请求停录，等待保存确认":h.RecordingStopped?"相机已停止":h.RecordingLive?"整组录像中":h.RecordingId.Length==0?"尚未开启录像":"相机离线/状态未知")} · 电脑已收候选 {visionRows.Length}";
             if(diagnostic!=null)VisionPipelineStatus.Text+=$"\n{diagnostic.Status} · 采集 {diagnostic.Captured} 帧 / 分析 {diagnostic.Analyzed} 帧 · 可见目标 {diagnostic.People} / 躯干像素 {diagnostic.TorsoPixels} · 本机候选 {diagnostic.Generated} / 已保存 {diagnostic.Saved} · 排队 {diagnostic.Queued}"+(diagnostic.LastError.Length>0?"\n检测错误："+diagnostic.LastError:"");
             VisionEmptyState.Visibility=visionRows.Length==0?Visibility.Visible:Visibility.Collapsed;
             VisionEmptyState.Text="手动复核无需检测躯干。点上方“打开原片手动复核”，选择已同步录像 → 拖动/逐帧 → 选择号码 → 保存人工判读。下方列表仅保留可选的自动检测候选；列表为空不影响手动复核。";
@@ -163,13 +170,14 @@ public partial class MainWindow : Window
         return data.Select(r =>
         {
             long? score = r.ElapsedUs.HasValue ? r.Profile?.Round(r.ElapsedUs.Value) ?? r.ElapsedUs.Value : null;
+            var nativeReview=hub.LatestNativeReview(r.Id);
             string rank = RaceEngine.RankOf(r, data)?.ToString(CultureInfo.InvariantCulture) ?? "—";
             return new ResultRow(r.Id, r.HeatId == null ? "旧版估算" : heats.First(h => h.Id == r.HeatId).Name, rank, r.Athlete.Bib, r.Athlete.Name,
                 StateName(r.State), r.ElapsedUs.HasValue ? r.Profile?.Format(r.ElapsedUs.Value) ?? (r.ElapsedUs.Value / 1_000_000m).ToString("F2") : "—",
-                r.Revision, r.Quality, r.Reviews.Count.ToString(), score ?? long.MaxValue,
+                r.Revision, r.Quality, (r.Reviews.Count+(nativeReview?.Version??0)).ToString(), score ?? long.MaxValue,
                 VideoTime(r), r.BackupElapsedUs.HasValue?(r.BackupElapsedUs.Value/1_000_000m).ToString("F4"):"—", DeltaTime(r),
-                r.OfficialSource switch { "camera"=>"视频主成绩", "photocell-backup"=>"裁判确认备份", _=>r.TimingMethod=="timy-device"?"历史设备成绩":"待核验" },
-                r.Reviews.LastOrDefault()?.Timing?.ElapsedUs is { } manual ? r.Profile?.Format(manual) ?? (manual/1_000_000m).ToString("F2") : "—");
+                r.OfficialSource switch { "manual-video"=>"人工视频／精度未验收", "camera"=>"视频主成绩", "photocell-backup"=>"裁判确认备份", _=>r.TimingMethod=="timy-device"?"历史设备成绩":"待核验" },
+                (nativeReview?.ElapsedUs??r.Reviews.LastOrDefault()?.Timing?.ElapsedUs) is { } manual ? r.Profile?.Format(manual) ?? (manual/1_000_000m).ToString("F2") : "—");
         }).ToArray();
     }
     private VisionEvent? VisionOf(RaceRun r)=>heats.SelectMany(h=>h.VisionEvents).FirstOrDefault(v=>v.Id==r.VisionEventId);
@@ -236,6 +244,8 @@ public partial class MainWindow : Window
     private void SimulateStart(object s, RoutedEventArgs e) => Act(() => hub.Inject($"{++simulatedNumber:0000} C0 {DateTime.Now:HH:mm:ss.ffff} 00"));
     private void SimulateFinish(object s, RoutedEventArgs e) => Act(() => hub.Inject($"{++simulatedNumber:0000} C1 {DateTime.Now:HH:mm:ss.ffff} 00"));
     private void Export(object s, RoutedEventArgs e) { var dialog = new SaveFileDialog { FileName = "Timy3多人计时.csv", Filter = "CSV|*.csv" }; if (dialog.ShowDialog() == true) Act(() => hub.ExportCsv(dialog.FileName)); }
+    private void ExportAudit(object s,RoutedEventArgs e){var dialog=new SaveFileDialog{FileName="计时判读完整历史.json",Filter="JSON|*.json"};if(dialog.ShowDialog()==true)Act(()=>hub.ExportAudit(dialog.FileName));}
+    private void BackupWorkspace(object s,RoutedEventArgs e)=>Act(()=>{string folder=hub.BackupWorkspace();MessageLabel.Text="数据库与凭据快照已保存："+folder+"；原片仍在原数据目录，请一并归档。";Process.Start(new ProcessStartInfo(folder){UseShellExecute=true});});
     private void OpenData(object s, RoutedEventArgs e) => Process.Start(new ProcessStartInfo(hub.DataDirectory) { UseShellExecute = true });
     private void ResultSelected(object s, SelectionChangedEventArgs e)
     {

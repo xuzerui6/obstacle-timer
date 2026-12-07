@@ -1,4 +1,14 @@
 import Foundation
+// The desktop owns adoption; phone replay only applies a frozen zero to actual PTS.
+let zero = NativeReplayZero(requestId: "z", framePtsUs: 8_333, version: 2, deviceUs: 43_200_008_333, startDeviceUs: 43_199_000_000, reason: "fixture")
+precondition(zero.frame(pts: 50_000, clientUs: 1_050_000, verified: true, invalidFrom: nil).deviceTimeUs == 43_200_050_000)
+precondition(zero.frame(pts: 50_000, clientUs: 1_050_000, verified: true, invalidFrom: nil).elapsedUs == 1_050_000)
+precondition(zero.frame(pts: 0, clientUs: 1_000_000, verified: true, invalidFrom: nil).elapsedUs == nil)
+precondition(zero.frame(pts: 50_000, clientUs: 1_050_000, verified: false, invalidFrom: nil).elapsedUs == nil)
+precondition(zero.frame(pts: 50_000, clientUs: 1_050_000, verified: true, invalidFrom: 1_020_000).elapsedUs == nil)
+let restoredZero = try JSONDecoder().decode(NativeReplayZero.self, from: JSONEncoder().encode(zero))
+precondition(restoredZero.version == 2 && restoredZero.requestId == "z")
+print("PASS readonly replay uses frozen zero and actual PTS; missing clocks, pre-zero frames and interruption never produce an elapsed time")
 func check(_ value: Bool, _ label: String) { precondition(value, label); print("PASS \(label)") }
 let session = "test-session"
 let samples = (0..<10).map { i in

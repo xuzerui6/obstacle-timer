@@ -23,11 +23,21 @@ public sealed class EmbeddedMonitor : UserControl, IDisposable
     {
         Content=layout;layout.Children.Add(status);
         Loaded+=async(_,_)=>{if(active)await OpenAsync();};
-        Unloaded+=(_,_)=>Suspend();
+        Unloaded+=async(_,_)=>await PauseAsync();
     }
     public void Configure(int port,string directory)
     {address=new Uri($"http://127.0.0.1:{port}/phone/desktop.html");profile=Path.Combine(directory,"monitor-webview");}
-    public async void SetActive(bool value){active=value;if(value)await OpenAsync();else Suspend();}
+    public async void SetActive(bool value){active=value;if(value){await OpenAsync();if(browser?.CoreWebView2!=null)try{await browser.ExecuteScriptAsync("window.obstacleMonitor?.resume()");}catch{}}else await PauseAsync();}
+    public async Task PauseAsync(){if(browser?.CoreWebView2!=null)try{await browser.ExecuteScriptAsync("window.obstacleMonitor?.pause()?.catch(()=>{})");}catch{}}
+    private string desiredMode="live";private string? desiredHeat;
+    public async Task ShowModeAsync(string mode,string? heat){desiredMode=mode;desiredHeat=heat;await OpenAsync();await ApplyModeAsync();}
+    private async Task ApplyModeAsync(){if(browser?.CoreWebView2==null)return;string mode=System.Text.Json.JsonSerializer.Serialize(desiredMode),heat=System.Text.Json.JsonSerializer.Serialize(desiredHeat);try{await browser.ExecuteScriptAsync($"window.obstacleMonitor?.setMode({mode}); if({heat})window.obstacleMonitor?.setHeat({heat})");}catch{}}
+    public async Task<bool> SaveDraftAsync(){
+        var current=browser;if(current?.CoreWebView2==null)return true;
+        try{await current.ExecuteScriptAsync("if(window.obstacleMonitor)window.obstacleMonitor.checkpoint();else window.__draftCheckpoint=1");
+            for(int i=0;i<100;i++){string value=await current.ExecuteScriptAsync("window.__draftCheckpoint");if(value=="1")return true;if(value=="-1")return false;await Task.Delay(100);}return false;
+        }catch{return false;}
+    }
     public bool AllowsNavigation(string value) => Uri.TryCreate(value,UriKind.Absolute,out var uri)&&address!=null&&
         uri.GetLeftPart(UriPartial.Authority)==address.GetLeftPart(UriPartial.Authority)&&
         uri.AbsolutePath is "/phone/desktop.html" or "/live";
@@ -58,9 +68,10 @@ public sealed class EmbeddedMonitor : UserControl, IDisposable
                 if(!local&&!e.Request.Uri.StartsWith("blob:"+origin+"/",StringComparison.Ordinal))
                     e.Response=environment.CreateWebResourceResponse(new MemoryStream(),403,"Local monitor only","");
             };
-            core.NavigationCompleted+=(_,e)=>{
+            core.NavigationCompleted+=async(_,e)=>{
                 if(ticket!=generation)return;
                 status.Visibility=e.IsSuccess?Visibility.Collapsed:Visibility.Visible;
+                if(e.IsSuccess)await ApplyModeAsync();
                 if(!e.IsSuccess)status.Text="监看暂时无法加载，请点上方“重连画面”。";
             };
             core.Navigate(address.AbsoluteUri);

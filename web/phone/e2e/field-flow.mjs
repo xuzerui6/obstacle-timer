@@ -15,7 +15,7 @@ function pass(name){checks.push(name);console.log('PASS '+name);}
 let browser,context,page,clockTimer,viewerContext,viewer;
 try{
  await until(()=>existsSync(join(data,'headless-pair.json')),'host');const pair=JSON.parse(readFileSync(join(data,'headless-pair.json'),'utf8'));
- browser=await chromium.launch({headless:true,args:['--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream=fps=30','--autoplay-policy=no-user-gesture-required']});
+ browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE,headless:true,args:['--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream=fps=30','--autoplay-policy=no-user-gesture-required']});
  context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:390,height:844},permissions:['camera']});
  if(process.env.INJECT_BAD_FRAME_CLOCK==='1')await context.addInitScript(()=>{
   const original=HTMLVideoElement.prototype.requestVideoFrameCallback;
