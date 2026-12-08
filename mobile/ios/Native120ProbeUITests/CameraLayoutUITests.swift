@@ -25,6 +25,10 @@ final class CameraLayoutUITests: XCTestCase {
         wait({ toggle.label.contains("退出全屏") }, "fullscreen exit remains available")
         wait({ preview.frame.height > portraitHeight + 50 }, "fullscreen expands actual rendered viewport")
         XCTAssertTrue(action.isHittable)
+        let deviceTime = app.staticTexts["fullscreenTimyTime"]
+        let elapsedTime = app.staticTexts["fullscreenElapsedTime"]
+        XCTAssertTrue(deviceTime.exists); XCTAssertTrue(elapsedTime.exists)
+        XCTAssertGreaterThanOrEqual(elapsedTime.frame.minY, deviceTime.frame.maxY, "device time and group elapsed must occupy separate lines")
         let reference = app.descendants(matching: .any).matching(identifier: "replayFinishLine").firstMatch
         let lineSlider = app.sliders["fullscreenFinishLinePosition"]
         XCTAssertTrue(lineSlider.waitForExistence(timeout: 5)); XCTAssertTrue(reference.exists)
@@ -35,6 +39,7 @@ final class CameraLayoutUITests: XCTestCase {
         XCUIDevice.shared.orientation = .landscapeLeft
         wait({ app.frame.width > app.frame.height && preview.frame.width > preview.frame.height }, "fullscreen rotates into landscape")
         XCTAssertTrue(toggle.isHittable); XCTAssertTrue(action.isHittable)
+        XCTAssertGreaterThanOrEqual(elapsedTime.frame.minY, deviceTime.frame.maxY, "landscape time labels remain separated")
         screenshot("landscape-fullscreen")
         toggle.tap()
         wait({ toggle.label == "全屏" }, "return to regular layout without leaving camera screen")

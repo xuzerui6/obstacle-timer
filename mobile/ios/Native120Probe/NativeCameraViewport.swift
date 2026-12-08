@@ -77,10 +77,12 @@ struct NativeCameraViewport: View {
                         .font(.callout.bold()).monospacedDigit()
                     if fullScreen {
                         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: model.layoutPreview)) { _ in
-                            Text("Timy3估算 \(Native120Model.deviceText(model.frameImage != nil && !model.recording ? model.alignedTime?.deviceTimeUs : model.link.liveTime()?.deviceTimeUs))")
-                                .font(.caption).monospacedDigit()
-                            Text("本组用时 \(Native120Model.elapsedText(model.frameImage != nil && !model.recording ? model.alignedTime?.elapsedUs : model.link.liveTime()?.elapsedUs))")
-                                .font(.caption).monospacedDigit()
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Timy3估算 \(Native120Model.deviceText(model.frameImage != nil && !model.recording ? model.alignedTime?.deviceTimeUs : model.link.liveTime()?.deviceTimeUs))")
+                                    .font(.caption).monospacedDigit().accessibilityIdentifier("fullscreenTimyTime")
+                                Text("本组用时 \(Native120Model.elapsedText(model.frameImage != nil && !model.recording ? model.alignedTime?.elapsedUs : model.link.liveTime()?.elapsedUs))")
+                                    .font(.caption).monospacedDigit().accessibilityIdentifier("fullscreenElapsedTime")
+                            }
                         }
                     }
                 }.padding(10).background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
