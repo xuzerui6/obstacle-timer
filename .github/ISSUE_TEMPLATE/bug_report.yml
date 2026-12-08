@@ -1,0 +1,25 @@
+name: 问题反馈
+description: 反馈连接、录像、判读或现场操作问题
+title: "[问题] "
+body:
+  - type: input
+    id: versions
+    attributes:
+      label: 软件与手机版本
+      placeholder: Windows 0.7.6，iPhone App 0.5.2，手机型号
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 怎样出现的
+      description: 从哪个页面开始，依次点了哪些按钮？
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: 实际结果与期望
+      description: 填写屏幕提示，可附截图。
+    validations:
+      required: true

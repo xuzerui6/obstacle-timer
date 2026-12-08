@@ -15,7 +15,7 @@ try {
   & $Dotnet run --project 'tests\ObstacleTimer.Tests\ObstacleTimer.Tests.csproj' -c Release
   if($LASTEXITCODE -ne 0) { throw 'Tests failed' }
  }
- $taskPublish = if($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path $taskRoot 'artifacts\windows-0.7.5' }
+ $taskPublish = if($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path $taskRoot 'artifacts\windows-0.7.6' }
  $taskRunning = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($taskPublish+'\',[StringComparison]::OrdinalIgnoreCase) }
  if($taskRunning) { throw 'The target release is running. Close it when the competition and recording are idle before updating.' }
  $taskSelfContained = if($FrameworkDependent) {'false'} else {'true'}
@@ -25,7 +25,7 @@ try {
  Copy-Item -Path 'src\ObstacleTimer.TimyBridge\bin\Release\net48\*' -Destination (Join-Path $taskPublish 'bridge') -Force
  $taskDummy = Get-ChildItem -LiteralPath $taskPublish -Recurse -Filter '*Dummy*'
  if($taskDummy) { throw 'Dummy SDK assembly must never be deployed' }
- Copy-Item -LiteralPath 'README.md','docs\操作指南.md' -Destination $taskPublish -Force
+ Copy-Item -LiteralPath 'README.md','CHANGELOG.md','docs\操作指南.md' -Destination $taskPublish -Force
  Copy-Item -LiteralPath 'docs' -Destination $taskPublish -Recurse -Force
  $taskInno = Join-Path $taskRoot '.tools\inno\ISCC.exe'
  if(Test-Path -LiteralPath $taskInno) { & $taskInno "/DAppSource=$taskPublish" 'scripts\installer.iss'; if($LASTEXITCODE -ne 0) { throw 'Installer compilation failed' } }

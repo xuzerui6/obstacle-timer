@@ -2,6 +2,7 @@ using System.IO;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -83,9 +84,75 @@ internal static class Program
             Check(Find<TextBlock>("LiveClockText").Text==frozen,"switching back to a closed group preserves its frozen display");
             h.Start=h.Start! with{ConnectionId="prior-usb-connection"};Refresh();
             Check(Find<TextBlock>("DeviceClockText").Text=="12:01:02.50","historical group selection cannot hide the currently connected device clock");
+            FieldPanelChecks(output);
             Console.WriteLine($"{checks} native Windows UI checks passed; simulation only.");return 0;
         }catch(Exception ex){Console.Error.WriteLine(ex);return 1;}
         finally{window.Close();hub.DisposeAsync().AsTask().GetAwaiter().GetResult();app.Shutdown();}
+    }
+    private static void FieldPanelChecks(string output)
+    {
+        var data=Path.Combine(Path.GetTempPath(),"ObstacleTimer-field-layout-"+Guid.NewGuid().ToString("N"));
+        var hub=new TimingHub(data,38001,true);hub.Engine.OnlinePhone="synthetic-layout-phone";hub.Engine.TimyOnline=true;
+        var athletes=Enumerable.Range(1,100).Select(i=>hub.AddAthlete(i.ToString(),$"测试选手{i:000}",i<=50?"甲队":"乙队")).ToArray();
+        var heat=hub.PrepareHeat(athletes.Select(a=>a.Id).ToArray(),"百人模拟组",new(10000,RoundingMode.Cut,true));hub.ArmHeat(heat.Id);
+        hub.Inject("0001 C0 12:00:00.00 00");
+        for(int i=1;i<=100;i++)hub.Inject($"{i:0000} C1 12:01:{i/2%60:00}.{i%2*50:00} 00");
+        var window=new MainWindow(hub){Left=-10000,Top=-10000,ShowInTaskbar=false};window.Show();Pump();
+        T Find<T>(string name)where T:FrameworkElement=>(T)window.FindName(name);
+        void Settle(){Pump();window.UpdateLayout();Pump();}
+        void Click(Button button){button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Settle();}
+        Button Toggle(string panel)=>((StackPanel)Find<GroupBox>(panel).Header).Children.OfType<Button>().Single();
+        void Capture(string name){var bmp=new RenderTargetBitmap((int)window.ActualWidth,(int)window.ActualHeight,96,96,PixelFormats.Pbgra32);bmp.Render(window);var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bmp));using var file=File.Create(Path.Combine(output,name+".png"));png.Save(file);}
+        var geometry=new List<object>();
+        var names=new[]{"AthleteGrid","MemberGrid","FinishGrid","GroupResults"};
+        var grids=names.Select(Find<DataGrid>).ToArray();
+        try
+        {
+            foreach(var size in new[]{(1280d,900d),(1120d,780d)})
+            {
+                window.Width=size.Item1;window.Height=size.Item2;Settle();
+                var visible=grids.Select(VisibleRows).ToArray();
+                Console.WriteLine($"LAYOUT {size}: rows={string.Join(',',visible)} gridHeights={string.Join(',',grids.Select(g=>g.ActualHeight))}");
+                geometry.Add(new{width=window.ActualWidth,height=window.ActualHeight,rows=visible});Capture($"field-{size.Item1}x{size.Item2}");
+                Check(visible.All(n=>n>=4),$"all four panels show at least four full rows at {size.Item1}x{size.Item2} with 100 entrants");
+            }
+            var search=Find<TextBox>("AthleteSearch");var roster=grids[0];
+            search.Text="甲队";Settle();Check(roster.Items.Count==50,"roster search filters by team without replacing the source");
+            Click(Find<Button>("SelectVisibleButton"));
+            Check(Find<TextBlock>("SelectedAthleteCount").Text=="已选 50 人"&&Descendants<CheckBox>(roster).Any(c=>c.IsChecked==true),"bulk check selects only matching athletes and updates rendered checkboxes");
+            search.Text="乙队";Settle();
+            Check(roster.Items.Count==50&&Find<TextBlock>("SelectedAthleteCount").Text=="已选 50 人"&&!Descendants<CheckBox>(roster).Any(c=>c.IsChecked==true),"search keeps hidden selections without checking other athletes");
+            Click(Descendants<Button>(Find<GroupBox>("AthletePanel")).Single(b=>b.Content?.ToString()=="清空勾选"));
+            Check(Find<TextBlock>("SelectedAthleteCount").Text=="已选 0 人","clear selection also clears filtered-out athletes");
+            search.Text="测试选手100";Settle();Check(roster.Items.Count==1,"roster search finds a name");
+            search.Text="99";Settle();Check(roster.Items.Count==1,"roster search finds a bib");Click(Find<Button>("SelectVisibleButton"));
+            var item=roster.Items[0];roster.SelectedItem=item;
+            for(int i=0;i<100;i++)typeof(MainWindow).GetMethod("Refresh",BindingFlags.NonPublic|BindingFlags.Instance)!.Invoke(window,null);
+            Settle();Check(search.Text=="99"&&roster.Items.Count==1&&ReferenceEquals(roster.SelectedItem,item)&&Find<TextBlock>("SelectedAthleteCount").Text=="已选 1 人","100 heartbeat refreshes preserve query, hidden checks and current selection");
+            search.Clear();Settle();
+            var panels=new[]{"AthletePanel","MemberPanel","FinishPanel","ResultsPanel"};
+            for(int i=0;i<panels.Length;i++)
+            {
+                grids[i].SelectedIndex=10;var selected=grids[i].SelectedItem;
+                Click(Toggle(panels[i]));
+                int expanded=VisibleRows(grids[i]);
+                Check(expanded>=10&&panels.Count(p=>Find<GroupBox>(p).IsVisible)==1,$"{panels[i]} expands to at least ten rows with one-click restore");
+                if(i==0)Capture("field-roster-expanded");
+                Click(Toggle(panels[i]));
+                Check(panels.All(p=>Find<GroupBox>(p).IsVisible)&&ReferenceEquals(grids[i].SelectedItem,selected),$"{panels[i]} restores four panels without losing its selection");
+            }
+            // New roster entries must not erase existing checks or the active filter.
+            search.Text="99";hub.AddAthlete("101","新增测试选手","乙队");
+            typeof(MainWindow).GetMethod("Refresh",BindingFlags.NonPublic|BindingFlags.Instance)!.Invoke(window,null);Settle();
+            Check(roster.Items.Count==1&&Find<TextBlock>("SelectedAthleteCount").Text=="已选 1 人","adding an athlete preserves checks and active search");
+            File.WriteAllText(Path.Combine(output,"field-layout-geometry.json"),System.Text.Json.JsonSerializer.Serialize(geometry,new System.Text.Json.JsonSerializerOptions{WriteIndented=true}));
+        }
+        finally{window.Close();hub.DisposeAsync().AsTask().GetAwaiter().GetResult();}
+    }
+    private static int VisibleRows(DataGrid grid)
+    {
+        var viewport=Descendants<ScrollContentPresenter>(grid).First();
+        return Descendants<DataGridRow>(grid).Count(row=>{var p=row.TransformToAncestor(viewport).Transform(new Point(0,0));return row.IsVisible&&p.Y>=-0.5&&p.Y+row.ActualHeight<=viewport.ActualHeight+0.5;});
     }
     private static IEnumerable<T> Descendants<T>(DependencyObject root)where T:DependencyObject{
         for(int i=0;i<VisualTreeHelper.GetChildrenCount(root);i++){var child=VisualTreeHelper.GetChild(root,i);if(child is T match)yield return match;foreach(var nested in Descendants<T>(child))yield return nested;}

@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.ComponentModel;
+using System.Windows.Data;
 using System.Globalization;
 using System.IO;
 using System.Text.Json;
@@ -24,6 +26,7 @@ public partial class MainWindow : Window
     private string? selectedHeat;
     private bool refreshing;
     private bool closingAfterDraft;
+    private GroupBox? enlargedPanel;
     private int simulatedNumber;
     private Heat? Current => heats.FirstOrDefault(h => h.Id == selectedHeat);
     private async void OpenLivePreview(object sender, RoutedEventArgs e)
@@ -36,8 +39,8 @@ public partial class MainWindow : Window
     private void MainTabChanged(object sender,SelectionChangedEventArgs e){if(!ReferenceEquals(e.OriginalSource,sender))return;
         bool replay=MonitorTab?.IsSelected==true;PhoneMonitor?.SetActive(replay);
         if(TimingSummary!=null)TimingSummary.Visibility=replay?Visibility.Collapsed:Visibility.Visible;
-        if(HeaderBrand!=null)HeaderBrand.Visibility=replay?Visibility.Collapsed:Visibility.Visible;
-        if(TitleHeading!=null){TitleHeading.FontSize=replay?20:27;TitleHeading.Text=replay?"障碍计时 · 录像回放":"集体出发 · 人工视频判读";}
+        if(HeaderBrand!=null)HeaderBrand.Visibility=Visibility.Collapsed;
+        if(TitleHeading!=null){TitleHeading.FontSize=20;TitleHeading.Text=replay?"障碍计时 · 录像回放":"集体出发 · 人工视频判读";}
     }
     public MainWindow(TimingHub hub, Func<long>? displayNow = null)
     {
@@ -57,6 +60,46 @@ public partial class MainWindow : Window
             closingAfterDraft=true;Close();};
         hub.Changed += OnChanged; Closed += (_, _) => { PhoneMonitor.Dispose();liveClockTimer.Stop(); hub.Changed -= OnChanged; }; Refresh();
         liveClockTimer.Start();
+    }
+    private void FilterAthletes(object sender, TextChangedEventArgs e) => ApplyAthleteFilter();
+    private void ApplyAthleteFilter()
+    {
+        if(AthleteGrid?.ItemsSource==null)return;
+        string query=AthleteSearch.Text.Trim();
+        CollectionViewSource.GetDefaultView(AthleteGrid.ItemsSource).Filter=item=>item is AthletePick pick &&
+            (query.Length==0 || pick.Athlete.Bib.Contains(query,StringComparison.OrdinalIgnoreCase) ||
+             pick.Athlete.Name.Contains(query,StringComparison.OrdinalIgnoreCase) || pick.Athlete.Team.Contains(query,StringComparison.OrdinalIgnoreCase));
+        UpdateAthleteSelectionCount();
+    }
+    private void SelectVisibleAthletes(object sender,RoutedEventArgs e)
+    {
+        foreach(var pick in AthleteGrid.Items.OfType<AthletePick>())pick.Selected=true;
+        UpdateAthleteSelectionCount();
+    }
+    private void ClearAthleteSelection(object sender,RoutedEventArgs e)
+    {
+        foreach(var pick in picks)pick.Selected=false;
+        UpdateAthleteSelectionCount();
+    }
+    private void AthletePickChanged(object sender,RoutedEventArgs e)=>UpdateAthleteSelectionCount();
+    private void UpdateAthleteSelectionCount()
+    {
+        if(SelectedAthleteCount!=null)SelectedAthleteCount.Text=$"已选 {picks.Count(p=>p.Selected)} 人";
+    }
+    private void ToggleFieldPanel(object sender,RoutedEventArgs e)
+    {
+        if(sender is not Button button || button.Tag is not string name || FindName(name) is not GroupBox target)return;
+        var panels=new[]{AthletePanel,MemberPanel,FinishPanel,ResultsPanel};
+        bool restore=ReferenceEquals(enlargedPanel,target);
+        // Reuse every grid and collection view: expanding never rebuilds selections or bindings.
+        if(enlargedPanel!=null){Grid.SetRow(enlargedPanel,enlargedPanel==FinishPanel||enlargedPanel==ResultsPanel?2:0);
+            Grid.SetColumn(enlargedPanel,enlargedPanel==MemberPanel||enlargedPanel==ResultsPanel?2:0);
+            Grid.SetRowSpan(enlargedPanel,1);Grid.SetColumnSpan(enlargedPanel,1);}
+        enlargedPanel=restore?null:target;
+        foreach(UIElement child in FieldPanels.Children)child.Visibility=enlargedPanel==null||ReferenceEquals(child,enlargedPanel)?Visibility.Visible:Visibility.Collapsed;
+        foreach(var panel in panels)if(panel.Header is StackPanel header)
+            foreach(var toggle in header.Children.OfType<Button>())toggle.Content=ReferenceEquals(panel,enlargedPanel)?"还原四块":"放大列表";
+        if(enlargedPanel!=null){Grid.SetRow(target,0);Grid.SetColumn(target,0);Grid.SetRowSpan(target,3);Grid.SetColumnSpan(target,3);}
     }
     private void UpdateLiveClock()
     {
@@ -87,7 +130,9 @@ public partial class MainWindow : Window
             if (athletes.Count != picks.Count)
             {
                 var marked = picks.Where(p => p.Selected).Select(p => p.Athlete.Id).ToHashSet();
-                picks = athletes.Select(a => new AthletePick(a) { Selected = marked.Contains(a.Id) }).ToList(); AthleteGrid.ItemsSource = picks;
+                picks = athletes.Select(a => new AthletePick(a) { Selected = marked.Contains(a.Id) }).ToList();
+                foreach(var pick in picks)pick.PropertyChanged+=(_,_)=>UpdateAthleteSelectionCount();
+                AthleteGrid.ItemsSource = picks; ApplyAthleteFilter();
             }
             selectedHeat ??= heats.LastOrDefault()?.Id; UpdateHeatList(HeatList);UpdateHeatList(VisionHeatList);
             bool online = snapshot.GetProperty("timyOnline").GetBoolean(), phone = snapshot.GetProperty("phoneOnline").ValueKind != JsonValueKind.Null;
@@ -265,7 +310,13 @@ public partial class MainWindow : Window
         using var qr = new PngByteQRCode(data); using var stream = new MemoryStream(qr.GetGraphic(8));
         var image = new BitmapImage(); image.BeginInit(); image.CacheOption = BitmapCacheOption.OnLoad; image.StreamSource = stream; image.EndInit(); image.Freeze(); PairQr.Source = image;
     }
-    private sealed class AthletePick(Athlete athlete) { public Athlete Athlete { get; } = athlete; public bool Selected { get; set; } }
+    private sealed class AthletePick(Athlete athlete) : INotifyPropertyChanged
+    {
+        public Athlete Athlete { get; } = athlete;
+        private bool selected;
+        public bool Selected { get=>selected; set{if(selected==value)return;selected=value;PropertyChanged?.Invoke(this,new(nameof(Selected)));} }
+        public event PropertyChangedEventHandler? PropertyChanged;
+    }
     private sealed record RoundingChoice(string Name,RoundingMode Mode);
     private sealed record PrecisionChoice(string Name, long Unit);
     private sealed record ResultRow(string Id, string Heat, string Rank, string Bib, string Name, string Status, string Time, int Revision, string Quality, string Reviews, long SortUs, string Video, string Backup, string Delta, string Source, string Manual) { public string Label => Bib+" · "+Name; }
