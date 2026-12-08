@@ -42,7 +42,6 @@ try{
    const h={v:1,streamId:'browser-encoder-fixture',sequence:++encoded,ptsUs:chunk.timestamp,clientUs:captures.get(chunk.timestamp),key:chunk.type==='key',width:320,height:180,fps:120,encodedClientUs:Math.round(performance.now()*1000),queuedClientUs:Math.round(performance.now()*1000),sentClientUs:Math.round(performance.now()*1000),frameClockVerified:true,clockSessionId:clock.sessionId,clockOffsetUs:clock.offset,clockSampledClientUs:Math.round(clock.sampled),clockRttUs:clock.rtt,clockJitterUs:0,encoderMode:'test-encoder'};
    if(rotationTest){const phase=Math.min(4,Math.floor(chunk.timestamp/1000000));h.rotationDegrees=[0,90,180,270,0][phase];h.finishLine=[.25,.35,.5,.65,.75][phase];}
    captures.delete(chunk.timestamp);
-   captures.delete(chunk.timestamp);
    if(h.key){h.codec=metadata.decoderConfig?.codec??'avc1.42E01F';h.description=btoa(String.fromCharCode(...description));}
    const json=new TextEncoder().encode(JSON.stringify(h)),packet=new Uint8Array(4+json.length+chunk.byteLength);new DataView(packet.buffer).setUint32(0,json.length);packet.set(json,4);chunk.copyTo(packet.subarray(4+json.length));socket.send(packet);
   }});
@@ -81,4 +80,8 @@ try{
  }
  await page.screenshot({path:join(output,'hfr-monitor.png'),fullPage:true});
  writeFileSync(join(output,'hfr-results.json'),JSON.stringify({checks,counts,seconds,producer:result,syntheticFixture:true,physicalPhoneValidated:false},null,2));
+}catch(error){
+ const page=browser?.contexts()[0]?.pages()[0];
+ if(page){const diagnostics=await page.evaluate(()=>({counts:{...document.querySelector('#hfr-preview')?.dataset},cadence:document.querySelector('#cadence')?.textContent,status:document.querySelector('#status')?.textContent})).catch(()=>({pageUnavailable:true}));writeFileSync(join(output,'hfr-failure.json'),JSON.stringify({error:String(error),...diagnostics},null,2));console.error('HFR failure diagnostics',JSON.stringify(diagnostics));await page.screenshot({path:join(output,'hfr-failure.png'),fullPage:true}).catch(()=>{});}
+ throw error;
 }finally{await browser?.close();host.stdin.write(JSON.stringify({id:'stop',type:'shutdown'})+'\n');host.kill();}

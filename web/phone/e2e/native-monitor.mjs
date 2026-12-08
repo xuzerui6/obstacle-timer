@@ -83,6 +83,12 @@ try{
   await page.locator('#original-rotation').selectOption('90');
   await until(()=>page.locator('#original').evaluate(e=>e.dataset.rotation==='90'),'old original manual direction override');
   assert.equal(await page.locator('#original-clock').innerText(),clockBeforeRotate);
+  await page.locator('#original-finish-line').scrollIntoViewIfNeeded();
+  const lineBox=await page.locator('#original-finish-line').boundingBox(),surfaceBox=await page.locator('#original-surface').boundingBox();
+  await page.mouse.move(lineBox.x+lineBox.width/2,lineBox.y+lineBox.height/2);await page.mouse.down();await page.mouse.move(surfaceBox.x+surfaceBox.width*.6,lineBox.y+lineBox.height/2,{steps:6});await page.mouse.up();
+  assert.equal(await page.locator('#original-finish-line').getAttribute('aria-valuenow'),'600');
+  await page.keyboard.press('ArrowLeft');assert.equal(await page.locator('#original-finish-line').getAttribute('aria-valuenow'),'590');
+  assert.equal(await page.locator('#original-clock').innerText(),clockBeforeRotate);
   await page.locator('#original-line-position').evaluate(e=>{e.value='700';e.dispatchEvent(new Event('input'));});
   assert.equal(await page.locator('#original-finish-line').getAttribute('aria-valuenow'),'700');
   assert.ok(await page.locator('#original').evaluate(e=>{const b=e.getBoundingClientRect(),s=document.querySelector('#video-stage').getBoundingClientRect();return b.width<=s.width+2&&b.height<=s.height+2;}));
@@ -108,7 +114,8 @@ try{
   assert.equal(savedReview.displayRotation,90);
   assert.equal(savedReview.finishLine,.7);
   const savedImage=readFileSync(join(data,'native-recordings/native-video-fixture/desktop-reviews',savedReview.requestId+'.jpg'));
-  assert.deepEqual(await page.evaluate(async bytes=>{const image=await createImageBitmap(new Blob([new Uint8Array(bytes)],{type:'image/jpeg'}));const size=[image.width,image.height];image.close();return size;},Array.from(savedImage)),[180,320]);
+  const screenshot=await page.evaluate(async bytes=>{const image=await createImageBitmap(new Blob([new Uint8Array(bytes)],{type:'image/jpeg'}));const c=document.createElement('canvas');c.width=image.width;c.height=image.height;const x=c.getContext('2d');x.drawImage(image,0,0);const pixel=a=>Array.from(x.getImageData(a,Math.round(c.height*.25),1,1).data).slice(0,3);const result={size:[image.width,image.height],line:pixel(Math.round(c.width*.7)),background:pixel(Math.round(c.width*.7)-20)};image.close();return result;},Array.from(savedImage));
+  assert.deepEqual(screenshot.size,[180,320]);assert.ok(screenshot.line[1]>150&&screenshot.line.reduce((sum,v,i)=>sum+Math.abs(v-screenshot.background[i]),0)>35);
   pass('saved JPEG uses the same corrected orientation and original PTS as the displayed judgment');
   assert.equal(savedReview.deviceUs,chosenZero.deviceUs+savedReview.framePtsUs-chosenZero.framePtsUs);
   assert.match(await page.locator('#video-zero-status').innerText(),/v2/);
