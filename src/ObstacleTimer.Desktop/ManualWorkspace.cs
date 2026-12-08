@@ -113,8 +113,8 @@ public sealed partial class TimingHub
         }
         app.MapGet("/api/native/recordings/{id}/review-state",(string id,HttpContext c)=>{
             var item=ReadNative(id,Device(c));
-            lock(gate)return Results.Json(new{nativeApiVersion=2,zero=store.NativeRows<NativeVideoZero>("nativeVideoZero",id).LastOrDefault(),
-                heatId=item.HeatId,results=item.HeatId==null?[]:Engine.Members(Engine.GetHeat(item.HeatId)).Select(ManualRunView).ToArray()},Wire.Json);
+            lock(gate){var heat=item.HeatId==null?null:Engine.GetHeat(item.HeatId);return Results.Json(new{nativeApiVersion=2,zero=store.NativeRows<NativeVideoZero>("nativeVideoZero",id).LastOrDefault(),
+                heatId=item.HeatId,start=heat?.Start,sessionId=heat?.SessionId??item.SessionId,results=heat==null?[]:Engine.Members(heat).Select(ManualRunView).ToArray()},Wire.Json);}
         });
     }
 }

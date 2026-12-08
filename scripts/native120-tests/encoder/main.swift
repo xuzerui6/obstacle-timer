@@ -34,7 +34,10 @@ for index in 0..<600 {
                 guard writer.startWriting() else { throw writer.error! }; writer.startSession(atSourceTime: pts)
             }
             guard input!.isReadyForMoreMediaData, input!.append(sample) else { throw failure("fixture passthrough append failed") }
-            let (packet, key) = try NativeVideoEncoder.packet(sample, streamID: "encoder-fixture", sequence: index+1, clientUs: 1_000_000+Int64(index)*8333, fps: 120)
+            let (packet, key) = try NativeVideoEncoder.packet(sample, streamID: "encoder-fixture", sequence: index+1, clientUs: 1_000_000+Int64(index)*8333, fps: 120, finishLine: 0.35)
+            let headerLength = [UInt8](packet.prefix(4)).reduce(0) { ($0 << 8) | Int($1) }
+            let header = try JSONSerialization.jsonObject(with: packet.subdata(in: 4..<(4+headerLength))) as! [String: Any]
+            precondition((header["finishLine"] as? NSNumber)?.doubleValue == 0.35)
             var length = UInt32(packet.count).bigEndian
             packets.append(withUnsafeBytes(of: &length) { Data($0) }); packets.append(packet); count += 1; if key { keyFrames += 1 }
         } catch { errors.append(error.localizedDescription) }

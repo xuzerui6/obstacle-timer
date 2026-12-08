@@ -27,7 +27,7 @@ private struct NativeCaptureCheckpoint: Codable {
         // An old capture owns its identity even if the computer switches groups.
         let update = NativeCaptureUpdate(captureId: folder.lastPathComponent, deviceId: previous?.update.deviceId ?? link.deviceID,
             sessionId: previous?.update.sessionId ?? session, heatId: previous.map { $0.update.heatId } ?? heatId,
-            state: state, revision: (previous?.update.revision ?? 0) + 1, note: note, appVersion: "0.5.1")
+            state: state, revision: (previous?.update.revision ?? 0) + 1, note: note, appVersion: "0.5.2")
         let checkpoint = NativeCaptureCheckpoint(update: update, acknowledged: false)
         queued[file] = checkpoint
         do { try JSONEncoder().encode(checkpoint).write(to: file, options: .atomic) }

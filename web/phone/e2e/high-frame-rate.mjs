@@ -40,7 +40,7 @@ try{
   const encoder=new VideoEncoder({error:e=>encoderError=String(e),output:(chunk,metadata)=>{
    if(metadata.decoderConfig?.description)description=Array.from(new Uint8Array(metadata.decoderConfig.description));
    const h={v:1,streamId:'browser-encoder-fixture',sequence:++encoded,ptsUs:chunk.timestamp,clientUs:captures.get(chunk.timestamp),key:chunk.type==='key',width:320,height:180,fps:120,encodedClientUs:Math.round(performance.now()*1000),queuedClientUs:Math.round(performance.now()*1000),sentClientUs:Math.round(performance.now()*1000),frameClockVerified:true,clockSessionId:clock.sessionId,clockOffsetUs:clock.offset,clockSampledClientUs:Math.round(clock.sampled),clockRttUs:clock.rtt,clockJitterUs:0,encoderMode:'test-encoder'};
-   if(rotationTest)h.rotationDegrees=[0,90,180,270,0][Math.min(4,Math.floor(chunk.timestamp/1000000))];
+   if(rotationTest){const phase=Math.min(4,Math.floor(chunk.timestamp/1000000));h.rotationDegrees=[0,90,180,270,0][phase];h.finishLine=[.25,.35,.5,.65,.75][phase];}
    captures.delete(chunk.timestamp);
    captures.delete(chunk.timestamp);
    if(h.key){h.codec=metadata.decoderConfig?.codec??'avc1.42E01F';h.description=btoa(String.fromCharCode(...description));}
@@ -53,7 +53,7 @@ try{
    if(rotationTest){for(const [color,x,y] of [['red',0,0],['lime',160,0],['blue',0,90],['yellow',160,90]]){ctx.fillStyle=color;ctx.fillRect(x,y,160,90);}}
    if(i>0&&i%300===0)await clockSample();const timestamp=Math.round(i*1000000/120);captures.set(timestamp,Math.round(performance.now()*1000));
    const frame=new VideoFrame(canvas,{timestamp});encoder.encode(frame,{keyFrame:i%120===0});frame.close();
-   if(rotationTest&&i%120===100){const monitor=document.querySelector('#hfr-preview');orientations.push({rotation:Number(monitor.dataset.rotation),width:monitor.width,height:monitor.height,topLeft:Array.from(monitor.getContext('2d').getImageData(Math.floor(monitor.width*.1),Math.floor(monitor.height*.1),1,1).data).slice(0,3)});}
+   if(rotationTest&&i%120===100){const monitor=document.querySelector('#hfr-preview');orientations.push({rotation:Number(monitor.dataset.rotation),width:monitor.width,height:monitor.height,line:Number(document.querySelector('#live-line-position').value)/1000,topLeft:Array.from(monitor.getContext('2d').getImageData(Math.floor(monitor.width*.1),Math.floor(monitor.height*.1),1,1).data).slice(0,3)});}
    const delay=begin+(i+1)*1000/120-performance.now();if(delay>0)await new Promise(r=>setTimeout(r,delay));
   }
   await encoder.flush();encoder.close();window.hfrProducer=socket;return {encoded,encoderError,remainingCaptureRecords:captures.size,durationMs:performance.now()-begin,orientations};
@@ -64,6 +64,7 @@ try{
  assert.equal(counts.received,frameCount);assert.equal(counts.decoded,frameCount);assert.ok(counts.shown>0&&counts.shown<=frameCount);
  pass(`${frameCount} real H264 frames at 120fps target pass authenticated relay and actual WebCodecs decoding exactly once`);
  if(rotationTest){assert.deepEqual(result.orientations.map(o=>o.rotation),[0,90,180,270,0]);assert.deepEqual(result.orientations.map(o=>[o.width,o.height]),[[320,180],[180,320],[320,180],[180,320],[320,180]]);const expected=[[255,0,0],[0,0,255],[255,255,0],[0,255,0],[255,0,0]];for(let i=0;i<5;i++)assert.ok(result.orientations[i].topLeft.every((v,c)=>Math.abs(v-expected[i][c])<40));pass('all four live directions rotate actual decoded corner pixels and swap aspect without dropping or changing encoded frames');}
+ if(rotationTest){assert.deepEqual(result.orientations.map(o=>o.line),[.25,.35,.5,.65,.75]);await page.locator('#live-line-position').evaluate(e=>{e.value='600';e.dispatchEvent(new Event('input'));});assert.equal(await page.locator('#live-finish-line').getAttribute('aria-valuenow'),'600');await page.locator('#live-line-follow').click();assert.equal(await page.locator('#live-line-position').inputValue(),'750');pass('finish line follows phone frame metadata across all directions, supports manual adjustment and resets to phone position');}
  assert.match(await page.locator('#cadence').innerText(),/实收.*解码.*屏幕呈现/);pass('receive, decode and screen cadence are separate; monitor never claims 120Hz display');
  await until(()=>page.locator('#live-latency').evaluate(e=>e.dataset.totalMs!==undefined&&e.dataset.totalMs!==''),'session-scoped frame latency estimate');
  const measured=await page.locator('#live-latency').evaluate(e=>({totalMs:Number(e.dataset.totalMs),localMs:Number(e.dataset.localMs)}));assert.ok(measured.totalMs>=0&&measured.totalMs<500&&measured.localMs>=0);pass('actual receive/decode/draw latency diagnostics use paired clocks, independent of fps');

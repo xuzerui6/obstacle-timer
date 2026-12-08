@@ -1,5 +1,14 @@
 import Foundation
 
+enum NativeReplayTimeline {
+    static func frame(zero: NativeReplayZero?, archive: NativeAlignmentArchive?, pts: Int64, clientUs: Int64, verified: Bool) -> NativeAlignedTime {
+        if let zero { return zero.frame(pts: pts, clientUs: clientUs, verified: verified, invalidFrom: archive?.invalidFromClientUs) }
+        if let archive { return archive.align(clientUs: clientUs, frameClockVerified: verified) }
+        return NativeAlignedTime(frameClientUs: clientUs, hostUs: nil, deviceTimeUs: nil, elapsedUs: nil, mapId: nil, deviceClockId: nil,
+            reasons: ["原片没有历史同步记录，无法显示该帧电计时间"])
+    }
+}
+
 struct NativeReplayZero: Codable {
     let requestId: String, framePtsUs: Int64, version: Int
     let deviceUs: Int64?, startDeviceUs: Int64?

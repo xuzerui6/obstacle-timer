@@ -46,14 +46,14 @@ final class NativeVideoEncoder {
     deinit { if let session { VTCompressionSessionInvalidate(session) } }
     // Version 1 wire format: UInt32 big-endian JSON header length, JSON, AVCC
     // access unit. A complete decoder configuration accompanies every key frame.
-    static func packet(_ sample: CMSampleBuffer, streamID: String, sequence: Int, clientUs: Int64, fps: Int, encoderMode: String = "unknown", frameClockVerified: Bool = false, rotationDegrees: Int = 0) throws -> (Data, Bool) {
+    static func packet(_ sample: CMSampleBuffer, streamID: String, sequence: Int, clientUs: Int64, fps: Int, encoderMode: String = "unknown", frameClockVerified: Bool = false, rotationDegrees: Int = 0, finishLine: Double = 0.5) throws -> (Data, Bool) {
         guard let format = CMSampleBufferGetFormatDescription(sample), let block = CMSampleBufferGetDataBuffer(sample),
               let pts = MediaFrameIndex.microseconds(CMSampleBufferGetPresentationTimeStamp(sample)) else { throw failure("编码帧无效") }
         let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[String: Any]]
         let key = attachments?.first?[kCMSampleAttachmentKey_NotSync as String] as? Bool != true
         let dimensions = CMVideoFormatDescriptionGetDimensions(format)
         var header: [String: Any] = ["v": 1, "streamId": streamID, "sequence": sequence, "ptsUs": pts, "clientUs": clientUs, "key": key,
-            "width": dimensions.width, "height": dimensions.height, "fps": fps, "encoderMode": encoderMode, "frameClockVerified": frameClockVerified, "rotationDegrees": rotationDegrees,
+            "width": dimensions.width, "height": dimensions.height, "fps": fps, "encoderMode": encoderMode, "frameClockVerified": frameClockVerified, "rotationDegrees": rotationDegrees, "finishLine": finishLine,
             "encodedClientUs": MediaFrameIndex.microseconds(CMClockGetTime(CMClockGetHostTimeClock())) ?? 0]
         if key {
             guard let rawExtensions = CMFormatDescriptionGetExtensions(format) else { throw failure("缺少视频格式扩展") }

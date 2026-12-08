@@ -118,11 +118,12 @@ public sealed partial class TimingHub
         });
         app.MapGet("/api/native-view/recordings/{id}/timing",(string id,HttpContext c)=>{
             if(!NativeViewer(c))return Results.StatusCode(403);
-            _=ReadNative(id);
+            var item=ReadNative(id);
             lock(gate)if(!store.HasEvidence("native-"+id,"frames",id))return Results.StatusCode(409);
             var clock=ReadNativeClock(id);bool hasAlignment;lock(gate)hasAlignment=store.HasEvidence("native-"+id,"alignment",id);
             c.Response.Headers.CacheControl="no-store";
-            return Results.Json(new{frames=clock.Index.Frames,alignment=hasAlignment?(JsonElement?)clock.Index.Alignment:null},Wire.Json);
+            JsonElement? alignment=null;lock(gate)if(hasAlignment)alignment=AlignmentWithStart(clock.Index.Alignment,item.HeatId is {} heat?Engine.GetHeat(heat).Start:null);
+            return Results.Json(new{frames=clock.Index.Frames,alignment},Wire.Json);
         });
     }
     private async Task UploadNativeFile(HttpContext c)

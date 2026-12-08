@@ -55,6 +55,7 @@ internal static class HighFrameRateTests
         check(verified.HostReceivedUs==456&&verified.HostSessionId==hub.Engine.SessionId&&stamped[^6..].SequenceEqual(original[^6..]),"host receipt diagnostics overwrite supplied times without changing compressed video bytes");
         var rotated=TimingHub.StampHfrReceipt(original,telemetry with{RotationDegrees=270},456,hub.Engine.SessionId);
         check(TimingHub.ValidateHfrPacket(rotated).RotationDegrees==270&&rotated[^6..].SequenceEqual(original[^6..]),"relay preserves phone orientation without rewriting encoded pixels or PTS");
+        check(TimingHub.ValidateHfrPacket(TimingHub.StampHfrReceipt(original,telemetry with{FinishLine=.3},456,hub.Engine.SessionId)).FinishLine==.3,"relay preserves the capture-bound normalized finish line");
         try{TimingHub.ValidateHfrPacket(TimingHub.StampHfrReceipt(original,telemetry with{RotationDegrees=45},456,hub.Engine.SessionId));check(false,"invalid rotation must fail");}catch(DomainException){check(true,"unsupported orientation cannot silently rotate live evidence");}
         var stale=TimingHub.ValidateHfrPacket(TimingHub.StampHfrReceipt(original,telemetry with{ClockSessionId="old"},456,hub.Engine.SessionId));
         check(stale.ClockOffsetUs==null,"old-session phone mapping is excluded from live latency estimates");

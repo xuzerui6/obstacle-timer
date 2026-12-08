@@ -12,7 +12,7 @@ import Combine
     let link = NativeTimyLink()
     lazy var uploader = NativeOriginalUploader(link: link)
     lazy var lifecycle = NativeCaptureLifecycle(link: link)
-    @Published var replayBasis = "电脑尚未设置片段基准；辅助回放时间留空"
+    @Published var replayBasis = "尚未固定片段0秒；回放先显示历史映射预览（估算）"
     private var replayZero: NativeReplayZero?
     private var clientBreaks: [Int] = []
     private var activeFolder: URL?
@@ -39,7 +39,10 @@ import Combine
     @Published var frameImage: UIImage?
     @Published var frameLabel = "录完后逐帧复核"
     @Published var alignedTime: NativeAlignedTime?
-    @Published var finishLine = 0.5
+    @Published var finishLine = {
+        let value = UserDefaults.standard.object(forKey: "native-finish-line") as? Double ?? 0.5
+        return value.isFinite && value >= 0 && value <= 1 ? value : 0.5
+    }()
     @Published var bib = ""
     private var record: CaptureRecord?
     private var alignment: NativeAlignmentArchive?
@@ -54,6 +57,9 @@ import Combine
     private var observations = Set<AnyCancellable>()
 
     init() {
+        $finishLine.sink { [weak self] value in
+            self?.capture.setFinishLine(value); UserDefaults.standard.set(value, forKey: "native-finish-line")
+        }.store(in: &observations)
         UIDevice.current.beginGeneratingDeviceOrientationNotifications()
         NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification).receive(on: DispatchQueue.main).sink { [weak self] _ in
             self?.capture.setDisplayOrientation(NativeCameraOrientation.current)
@@ -131,6 +137,7 @@ import Combine
         guard let us, us >= 0 else { return "—" }
         return String(format: "%02lld:%02lld:%02lld.%03lld", us / 3_600_000_000, us / 60_000_000 % 60, us / 1_000_000 % 60, us % 1_000_000 / 1000)
     }
+    static func elapsedText(_ us: Int64?) -> String { us.map { String(format: "%.3f 秒", Double($0)/1_000_000) } ?? "待核验" }
     func stop() {
         guard recording, !preparing else { return }
         preparing = true; status = "正在封装原片并读取实际帧时间戳…"
@@ -203,7 +210,7 @@ import Combine
     private func openReview(_ record: CaptureRecord, alignment: NativeAlignmentArchive?) {
         clientBreaks = Array(repeating: 0, count: record.clientTimes.count)
         if record.clientTimes.count > 1 { for i in 1..<record.clientTimes.count { clientBreaks[i] = clientBreaks[i-1] + (record.clientTimes[i] <= record.clientTimes[i-1] ? 1 : 0) } }
-        self.record = record; self.alignment = alignment; replayZero = nil; replayBasis = "电脑尚未设置片段基准；辅助回放时间留空"
+        self.record = record; self.alignment = alignment; replayZero = nil; replayBasis = "尚未固定片段0秒；回放先显示历史映射预览（估算）"
         generation += 1; requestedFrameIndex = nil; decodedFrameIndex = nil; seeker = NativeFrameSeek()
         let generator = AVAssetImageGenerator(asset: AVURLAsset(url: record.video)); generator.appliesPreferredTrackTransform = true
         generator.requestedTimeToleranceBefore = CMTime(value: 1, timescale: 1_000_000)
@@ -245,7 +252,8 @@ import Combine
         guard let record, index >= 0, index < record.pts.count else { return }
         var valid = record.verified
         if let zero = replayZero { var a = 0, b = record.pts.count; while a < b { let m = (a+b)/2; if record.pts[m] < zero.framePtsUs { a = m+1 } else { b = m } }; valid = valid && a < record.pts.count && record.pts[a] == zero.framePtsUs && index >= a && clientBreaks[index] == clientBreaks[a] }
-        alignedTime = replayZero?.frame(pts: record.pts[index], clientUs: record.clientTimes[index], verified: valid, invalidFrom: alignment?.invalidFromClientUs)
+        if replayZero == nil { valid = valid && clientBreaks[index] == 0 }
+        alignedTime = NativeReplayTimeline.frame(zero: replayZero, archive: alignment, pts: record.pts[index], clientUs: record.clientTimes[index], verified: valid)
     }
     private func refreshReplayBasis() async {
         guard !replayRefreshBusy, let record, link.nativeApiVersion >= 2 else { return }
@@ -254,10 +262,14 @@ import Combine
         do {
             let response = try await link.request("/api/native/recordings/\(id)/review-state")
             guard self.record?.folder.lastPathComponent == id else { return }
+            if alignment?.start == nil, let object = response["start"], !(object is NSNull),
+               response["sessionId"] as? String == alignment?.sessionId {
+                alignment?.start = try JSONDecoder().decode(NativeRaceStart.self, from: JSONSerialization.data(withJSONObject: object))
+            }
             if let object = response["zero"], !(object is NSNull) {
                 let zero = try JSONDecoder().decode(NativeReplayZero.self, from: JSONSerialization.data(withJSONObject: object))
                 replayZero = zero; replayBasis = "电脑基准v\(zero.version) · T₀ \(Self.deviceText(zero.deviceUs)) · 只读辅助回放"
-            } else { replayZero = nil; replayBasis = "电脑尚未设置片段基准；辅助回放时间留空" }
+            } else { replayZero = nil; replayBasis = "尚未固定片段0秒；回放先显示历史映射预览（估算）" }
             if let index = decodedFrameIndex { updateReplayTime(index) }
         } catch { replayBasis = "电脑基准暂未同步；本机原片保留，已保存基准可继续辅助回放" }
     }
@@ -330,7 +342,7 @@ struct Native120Screen: View {
     }
     private var details: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("120fps · 电脑统一判读 0.5.1").font(.title2.bold())
+            Text("120fps · 电脑统一判读 0.5.2").font(.title2.bold())
             Text("不使用Safari采集，不插帧，不自动降级。录完后按实际原片PTS检查帧率。").foregroundStyle(.secondary)
             Text(model.link.status).font(.callout)
             Text(model.link.transportLabel).font(.headline)
@@ -353,6 +365,12 @@ struct Native120Screen: View {
             }
             Text("当前组：\(model.link.currentHeat?.name ?? "未关联") · 起跑 \(Native120Model.deviceText(model.link.currentHeat?.start?.deviceTimeUs))").font(.callout)
             Text(model.status).accessibilityIdentifier("captureStatus")
+            HStack {
+                Text("终点线 \(Int(model.finishLine*100))%")
+                Slider(value: $model.finishLine, in: 0...1).accessibilityIdentifier("finishLinePosition")
+                Button("居中") { model.finishLine = 0.5 }
+            }
+            Text("拖动画面上的绿线或调整滑块，录像和回放均可使用。").font(.caption).foregroundStyle(.secondary)
             if !model.modes.isEmpty {
                 Picker("120fps模式", selection: $model.modeID) {
                     ForEach(model.modes) { mode in Text(mode.label).tag(mode.id) }
@@ -379,7 +397,6 @@ struct Native120Screen: View {
                     Button("上一帧") { model.selectFrame(Int(model.selectedFrame) - 1) }
                     Button("下一帧") { model.selectFrame(Int(model.selectedFrame) + 1) }
                 }.buttonStyle(.bordered)
-                Text("终点参考线").font(.caption); Slider(value: $model.finishLine, in: 0...1)
                 Text("该帧Timy3时间（估算）：\(Native120Model.deviceText(model.alignedTime?.deviceTimeUs))").monospacedDigit()
                 Text("本组用时（估算）：\(model.alignedTime?.elapsedUs.map { String(format: "%.3f秒", Double($0)/1_000_000) } ?? "—")").font(.headline).monospacedDigit()
                 Text(model.alignedTime?.reasons.joined(separator: "；") ?? "此录像没有可核验的时间映射；旧原片不补造时钟").font(.caption).foregroundStyle(.orange)
@@ -401,6 +418,9 @@ private struct NativeCameraControls: View {
     var body: some View {
         VStack(spacing: 6) {
             if showStatus { Text(model.status).font(.caption).lineLimit(2).accessibilityIdentifier("fullscreenCaptureStatus") }
+            if showStatus {
+                HStack { Text("终点线"); Slider(value: $model.finishLine, in: 0...1).accessibilityIdentifier("fullscreenFinishLinePosition"); Button("居中") { model.finishLine = 0.5 } }
+            }
             Button {
                 if model.recording { model.stop() } else { model.start() }
             } label: {

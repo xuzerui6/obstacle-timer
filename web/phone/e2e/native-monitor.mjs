@@ -45,7 +45,7 @@ try{
   async function upload(kind,bytes){const hash=createHash('sha256').update(bytes).digest('hex'),split=Math.floor(bytes.length/2);for(const [offset,part]of [[0,bytes.subarray(0,split)],[split,bytes.subarray(split)]])await api(`/api/native/recordings/native-video-fixture/${kind}?offset=${offset}&length=${bytes.length}&sha256=${hash}`,{method:'POST',body:part});}
   const file=createFile(false);let track;file.onReady=info=>track=info.videoTracks[0];const buffer=video.buffer.slice(video.byteOffset,video.byteOffset+video.byteLength);buffer.fileStart=0;file.appendBuffer(buffer);file.flush();
   const pts=file.getTrackSamplesInfo(track.id).map(s=>Math.round(s.cts*1e6/s.timescale));
-  await upload('frames',Buffer.from(JSON.stringify({cameraMappingVerified:true,framePtsUs:pts,frameClientUs:pts.map(p=>1000000+p),frameRotationDegrees:pts.map(p=>p<200000?0:p<500000?90:p<800000?180:270)})));
+  await upload('frames',Buffer.from(JSON.stringify({cameraMappingVerified:true,framePtsUs:pts,frameClientUs:pts.map(p=>1000000+p),frameRotationDegrees:pts.map(p=>p<200000?0:p<500000?90:p<800000?180:270),frameFinishLinePositions:pts.map(()=>.4)})));
   await upload('alignment',Buffer.from(JSON.stringify({version:2,sessionId:pair.sessionId,maps:[{sessionId:pair.sessionId,sampledClientUs:1000000,offsetUs:100000,rttUs:1000,jitterUs:0,samples:[1,2,3,4,5]}],anchors:[{sessionId:pair.sessionId,hostUs:1100000,deviceTimeUs:43200000000,deviceId:'d',connectionId:'c',source:'simulation'}],start:{deviceTimeUs:43199000000,hostUs:100000,deviceId:'d',connectionId:'c',source:'simulation'}})));
   await upload('video',video);
   await page.getByRole('button',{name:'回放原片'}).waitFor();pass('completed original appears only after checksum acknowledgement and independent time-evidence receipt');
@@ -57,6 +57,10 @@ try{
   await page.getByRole('button',{name:'重新读取帧索引'}).click();
   await until(()=>page.locator('#set-video-zero').isEnabled(),'paused first frame can set zero after delayed timing recovery');
   assert.equal(await page.locator('#manual-save').isDisabled(),true);
+  await until(()=>page.locator('#original-clock').innerText().then(t=>t.includes('12:00:00.')&&!t.includes('待核验')),'archived time displays before selecting zero');
+  assert.match(await page.locator('#replay-time-hud').innerText(),/本组用时：1\./);
+  assert.equal(await page.locator('#original-line-position').inputValue(),'400');
+  pass('before zero, both archived Timy3 and common-start elapsed appear in the replay HUD while saving still requires zero');
   await page.locator('#set-video-zero').click();
   await until(()=>page.locator('#manual-save').isEnabled(),'saving historical zero enables manual review');
   const initialZero=(await api('/api/native-view/recordings/native-video-fixture/zeros'))[0];
@@ -79,6 +83,8 @@ try{
   await page.locator('#original-rotation').selectOption('90');
   await until(()=>page.locator('#original').evaluate(e=>e.dataset.rotation==='90'),'old original manual direction override');
   assert.equal(await page.locator('#original-clock').innerText(),clockBeforeRotate);
+  await page.locator('#original-line-position').evaluate(e=>{e.value='700';e.dispatchEvent(new Event('input'));});
+  assert.equal(await page.locator('#original-finish-line').getAttribute('aria-valuenow'),'700');
   assert.ok(await page.locator('#original').evaluate(e=>{const b=e.getBoundingClientRect(),s=document.querySelector('#video-stage').getBoundingClientRect();return b.width<=s.width+2&&b.height<=s.height+2;}));
   pass('replay follows per-frame direction; manual correction fits the entire rotated picture and leaves clock unchanged');
   await until(()=>page.locator('#manual-runner option').count().then(n=>n===1),'manual heat roster');
@@ -100,6 +106,7 @@ try{
   const reviews=await api('/api/native-view/recordings/native-video-fixture/reviews');assert.equal(reviews.reviews.length,1);assert.equal(reviews.members[0].bib,'17');
   const savedReview=reviews.reviews[0];assert.equal(savedReview.zeroId,chosenZero.requestId);assert.equal(savedReview.zeroVersion,2);
   assert.equal(savedReview.displayRotation,90);
+  assert.equal(savedReview.finishLine,.7);
   const savedImage=readFileSync(join(data,'native-recordings/native-video-fixture/desktop-reviews',savedReview.requestId+'.jpg'));
   assert.deepEqual(await page.evaluate(async bytes=>{const image=await createImageBitmap(new Blob([new Uint8Array(bytes)],{type:'image/jpeg'}));const size=[image.width,image.height];image.close();return size;},Array.from(savedImage)),[180,320]);
   pass('saved JPEG uses the same corrected orientation and original PTS as the displayed judgment');
@@ -121,7 +128,7 @@ try{
   await page.reload();
   await until(()=>page.locator('#manual-note').inputValue().then(t=>t==='draft retained across tabs and reload'),'reload restores note draft');
   await until(()=>page.locator('#original').evaluate((e,t)=>!e.seeking&&Math.abs(e.currentTime-t)<.05,draftSeconds),'reload restores actual playback position');
-  assert.equal(await page.locator('#manual-runner').inputValue(),savedReview.runId);assert.equal(await page.locator('#original-rotation').inputValue(),'90');
+  assert.equal(await page.locator('#manual-runner').inputValue(),savedReview.runId);assert.equal(await page.locator('#original-rotation').inputValue(),'90');assert.equal(await page.locator('#original-line-position').inputValue(),'700');
   pass('tab pause releases live demand while preserving draft; reload restores selected original, runner, note and exact position');
   await page.locator('#adopt-review').click();
   await until(()=>page.locator('#adoption-status').innerText().then(t=>t.includes('确认未完成')),'unsigned synthetic timing cannot be adopted');

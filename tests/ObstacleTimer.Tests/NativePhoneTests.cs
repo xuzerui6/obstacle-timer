@@ -100,6 +100,10 @@ internal static class NativePhoneTests
                 rotated.EnsureSuccessStatusCode();var row=JsonDocument.Parse(await rotated.Content.ReadAsStringAsync()).RootElement;
                 check(row.GetProperty("displayRotation").GetInt32()==90&&row.GetProperty("framePtsUs").GetInt64()==16667&&row.GetProperty("deviceUs").GetInt64()==43200016667L&&run.State==RunState.Dnf,"rotated evidence preserves exact original PTS, frozen device time and terminal athlete state");
             }
+            using(var lined=await client.PostAsync("/api/native-view/recordings/native-recording/reviews",Json(zeroReview with{RequestId="line-evidence",ExpectedVersion=4,DisplayRotation=90,FinishLine=.7}))){
+                lined.EnsureSuccessStatusCode();var row=JsonDocument.Parse(await lined.Content.ReadAsStringAsync()).RootElement;
+                check(row.GetProperty("finishLine").GetDouble()==.7&&row.GetProperty("deviceUs").GetInt64()==43200016667L,"finish-line evidence is versioned without changing the chosen frame or frozen device time");
+            }
         }
         await using(var hub=new TimingHub(folder,port,true)){
             await hub.StartAsync();using var client=new HttpClient{BaseAddress=new Uri($"http://127.0.0.1:{port}")};

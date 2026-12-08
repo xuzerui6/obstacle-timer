@@ -49,11 +49,17 @@ struct NativeCameraViewport: View {
                     let width = image.size.width * scale, height = image.size.height * scale
                     ZStack(alignment: .leading) {
                         Image(uiImage: image).resizable().frame(width: width, height: height)
-                        Rectangle().fill(.green).frame(width: 2, height: height).offset(x: width * model.finishLine)
-                    }.frame(width: geometry.size.width, height: geometry.size.height)
+                        Rectangle().fill(Color.green.opacity(0.01)).frame(width: 24, height: height)
+                            .overlay { Rectangle().fill(.green).frame(width: 2) }
+                            .offset(x: width * model.finishLine - 12)
+                            .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("replayImage")).onChanged { value in
+                                model.finishLine = min(1, max(0, value.location.x / width))
+                            })
+                            .accessibilityLabel("终点参考线").accessibilityIdentifier("replayFinishLine")
+                    }.coordinateSpace(name: "replayImage").frame(width: geometry.size.width, height: geometry.size.height)
                 }
             } else {
-                Native120Preview(session: model.capture.session)
+                Native120Preview(session: model.capture.session, finishLine: $model.finishLine)
                 if !model.recording && !model.preparing {
                     VStack(spacing: 12) {
                         Image(systemName: "camera").font(.largeTitle)
@@ -72,6 +78,8 @@ struct NativeCameraViewport: View {
                     if fullScreen {
                         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: model.layoutPreview)) { _ in
                             Text("Timy3估算 \(Native120Model.deviceText(model.frameImage != nil && !model.recording ? model.alignedTime?.deviceTimeUs : model.link.liveTime()?.deviceTimeUs))")
+                                .font(.caption).monospacedDigit()
+                            Text("本组用时 \(Native120Model.elapsedText(model.frameImage != nil && !model.recording ? model.alignedTime?.elapsedUs : model.link.liveTime()?.elapsedUs))")
                                 .font(.caption).monospacedDigit()
                         }
                     }
@@ -92,8 +100,13 @@ private final class Native120PreviewView: UIView {
     var preview: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
     private var observer: NSObjectProtocol?
     private var orientationObserver: NSObjectProtocol?
+    private let line = UIView()
+    var linePosition = 0.5 { didSet { setNeedsLayout() } }
+    var lineChanged: ((Double) -> Void)?
     override init(frame: CGRect) {
         super.init(frame: frame)
+        line.backgroundColor = .systemGreen; line.isUserInteractionEnabled = false; addSubview(line)
+        addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(moveLine(_:))))
         orientationObserver = NotificationCenter.default.addObserver(forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.setNeedsLayout() }
         observer = NotificationCenter.default.addObserver(forName: AVCaptureSession.didStartRunningNotification, object: nil, queue: .main) { [weak self] note in
             guard let self, let session = note.object as? AVCaptureSession, session === self.preview.session else { return }
@@ -103,22 +116,32 @@ private final class Native120PreviewView: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     deinit { if let observer { NotificationCenter.default.removeObserver(observer) }; if let orientationObserver { NotificationCenter.default.removeObserver(orientationObserver) } }
     override func didMoveToWindow() { super.didMoveToWindow(); setNeedsLayout() }
+    @objc private func moveLine(_ gesture: UIPanGestureRecognizer) {
+        let rect = preview.layerRectConverted(fromMetadataOutputRect: CGRect(x: 0, y: 0, width: 1, height: 1))
+        guard rect.width.isFinite, rect.minX.isFinite, rect.width > 0 else { return }
+        let value = min(1, max(0, (gesture.location(in: self).x - rect.minX) / rect.width))
+        linePosition = Double(value); lineChanged?(Double(value))
+    }
     override func layoutSubviews() {
         super.layoutSubviews()
-        guard let connection = preview.connection, connection.isVideoOrientationSupported,
-              window?.windowScene != nil else { return }
-        let direction = NativeCameraOrientation.current
-        if connection.videoOrientation != direction { connection.videoOrientation = direction }
+        if let connection = preview.connection, connection.isVideoOrientationSupported, window?.windowScene != nil {
+            let direction = NativeCameraOrientation.current
+            if connection.videoOrientation != direction { connection.videoOrientation = direction }
+        }
+        var rect = preview.layerRectConverted(fromMetadataOutputRect: CGRect(x: 0, y: 0, width: 1, height: 1))
+        if !rect.minX.isFinite || !rect.minY.isFinite || !rect.width.isFinite || !rect.height.isFinite || rect.width <= 0 || rect.height <= 0 { rect = bounds }
+        line.frame = CGRect(x: rect.minX + rect.width * linePosition - 1, y: rect.minY, width: 2, height: rect.height)
     }
 }
 private struct Native120Preview: UIViewRepresentable {
     let session: AVCaptureSession
+    @Binding var finishLine: Double
     func makeUIView(context: Context) -> Native120PreviewView {
         let view = Native120PreviewView(); view.preview.session = session
-        view.preview.videoGravity = .resizeAspect
+        view.preview.videoGravity = .resizeAspect; view.linePosition = finishLine; view.lineChanged = { finishLine = $0 }
         return view
     }
-    func updateUIView(_ view: Native120PreviewView, context: Context) { view.setNeedsLayout() }
+    func updateUIView(_ view: Native120PreviewView, context: Context) { view.linePosition = finishLine; view.lineChanged = { finishLine = $0 }; view.setNeedsLayout() }
 }
 
 #if DEBUG

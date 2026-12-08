@@ -21,7 +21,7 @@ public sealed partial class TimingHub
     private WebSocket? hfrProducer;
     public sealed record HfrHeader(int V,string StreamId,long Sequence,long PtsUs,long ClientUs,bool Key,int Width,int Height,int Fps,string? Codec,string? Description,
         long? EncodedClientUs=null,long? QueuedClientUs=null,long? SentClientUs=null,string? ClockSessionId=null,double? ClockOffsetUs=null,double? ClockRttUs=null,double? ClockJitterUs=null,long? ClockSampledClientUs=null,
-        long? HostReceivedUs=null,string? HostSessionId=null,string? EncoderMode=null,bool FrameClockVerified=false,int RotationDegrees=0);
+        long? HostReceivedUs=null,string? HostSessionId=null,string? EncoderMode=null,bool FrameClockVerified=false,int RotationDegrees=0,double? FinishLine=null);
     public static byte[] StampHfrReceipt(byte[] packet,HfrHeader h,long hostUs,string session)
     {
         // Legacy frames stay byte-identical. Only diagnostic headers change;
@@ -42,6 +42,7 @@ public sealed partial class TimingHub
         if(h.V!=1||!SafeId(h.StreamId)||h.Sequence<=0||h.PtsUs<0||h.ClientUs<=0||h.Width is <1 or >4096||h.Height is <1 or >4096||h.Fps is <1 or >240)
             throw new DomainException("高帧率帧身份或时钟无效");
         if(h.RotationDegrees is not (0 or 90 or 180 or 270))throw new DomainException("高帧率画面方向无效");
+        if(h.FinishLine is double line&&(!double.IsFinite(line)||line<0||line>1))throw new DomainException("终点参考线位置无效");
         if(h.Key){
             if(h.Codec==null||!System.Text.RegularExpressions.Regex.IsMatch(h.Codec,"^avc1\\.[0-9A-Fa-f]{6}$"))throw new DomainException("缺少H264编码配置");
             byte[] avcc;try{avcc=Convert.FromBase64String(h.Description??"");}catch(FormatException){throw new DomainException("H264配置无效");}
