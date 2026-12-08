@@ -1,5 +1,9 @@
 # Protocol v4 — camera-primary torso events, independent optical backup
 
+## Windows0.7.3 optional notes
+
+Judge operations accept empty notes, including corrections, revoke/restore, binding changes, source selection and group closure/reopen. The engine appends an operation description when no note is supplied. Immutable operation hashes continue to cover the original submitted command, not the generated history description. An explicit event-review action still records confirmation independently from an unreviewed event. Proof, ownership, one-to-one binding, state and version checks are unchanged. Native recording association accepts an empty note and retains its immutable ownership/link checks. Desktop HTML is served with `Cache-Control: no-store`; embedded navigation adds the installed release version without clearing IndexedDB or originals.
+
 ## Windows0.7.2 / iPhone0.5.2 display extensions
 
 Native H264 headers optionally carry `finishLine` (finite normalized 0..1 in the upright displayed picture). `frames.json` optionally carries `frameFinishLinePositions`, aligned with original PTS and rotation arrays. Missing values default to0.5. The overlay is not burned into MP4. Manual review submissions/rows optionally carry `finishLine`; screenshot and value append together without changing time or adopted results. Requests without the field retain their legacy hash representation.
