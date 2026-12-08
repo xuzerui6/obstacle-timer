@@ -224,7 +224,6 @@ public partial class MainWindow : Window
     private void CancelGroup(object s, RoutedEventArgs e) => Act(() =>
     {
         var h = RequireHeat(); if (h.Start != null) throw new DomainException("已发令，请逐人记录 DNF 等状态");
-        if (string.IsNullOrWhiteSpace(StatusNote.Text)) throw new DomainException("请填写取消原因");
         foreach (var r in runs.Where(r => r.HeatId == h.Id && !r.IsTerminal)) hub.SetStatus(r.Id, RunState.Cancelled, StatusNote.Text);
         var fresh = JsonSerializer.SerializeToElement(hub.Snapshot(), Wire.Json).GetProperty("heats").Deserialize<List<Heat>>(Wire.Json)!.First(x => x.Id == h.Id);
         hub.DeclareRecordingLost(h.Id, fresh.Version, StatusNote.Text);

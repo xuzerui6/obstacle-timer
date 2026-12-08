@@ -26,8 +26,8 @@ internal static class VisionTests
         e.OnImpulse(TimyParser.Parse("0002 C1M 12:00:01.97 00","timy","usb",frame+5000000)!);
         e.AssignFinish(h.Id,h.Finishes[0].Id,r.Id,h.Version,"核对备份");
         check(r.BackupElapsedUs==1970000&&r.ElapsedUs==null,"photocell assignment preserves backup independently and cannot create official video score");
-        reject(()=>e.SelectOfficialSource(h.Id,r.Id,h.Version,"photocell-backup",""),"using backup requires a judge reason");
-        e.SelectOfficialSource(h.Id,r.Id,h.Version,"photocell-backup","视频未通过配置门槛，裁判确认备份");
+        e.SelectOfficialSource(h.Id,r.Id,h.Version,"photocell-backup","");
+        check(r.Revisions.Last().Note.Contains("裁判启用"),"explicit backup approval needs no note and records the operation automatically");
         check(r.ElapsedUs==1970000&&r.OfficialSource=="photocell-backup"&&r.Revision==1,"explicit judge approval activates photocell backup with history");
         reject(()=>e.SelectOfficialSource(h.Id,r.Id,h.Version,"camera","切回"),"unvalidated video cannot be selected as official source");
         e.SetVisionEvidence(v.Id,true);check(r.ElapsedUs==1970000,"later video evidence never silently switches an explicit backup");

@@ -50,7 +50,7 @@ public sealed partial class TimingHub
             if(!NativeViewer(c))return Results.StatusCode(403);
             if(c.Request.ContentLength is not (>0 and <=16384))return Results.StatusCode(413);
             var link=await JsonSerializer.DeserializeAsync<NativeRecordingLink>(c.Request.Body,Wire.Json,c.RequestAborted)??throw new DomainException("缺少组次关联");
-            if(link.RecordingId!=id||!SafeId(link.RequestId)||string.IsNullOrWhiteSpace(link.Note)||link.Note.Length>2000)throw new DomainException("请选择组次并填写补关联原因");
+            if(link.RecordingId!=id||!SafeId(link.RequestId)||link.Note==null||link.Note.Length>2000)throw new DomainException("原片关联请求无效");
             lock(gate){var item=ReadNative(id);var existing=store.NativeLink<NativeRecordingLink>(id);
                 if(existing!=null){if(existing!=link)throw new DomainException("原片已经补关联，禁止覆盖历史");return Results.Json(existing,Wire.Json);}
                 if(item.HeatId!=null||store.NativeRows<NativeManualReview>("nativeManualReview",id).Count>0)throw new DomainException("原片已有归属或判读，不能直接改组");

@@ -218,7 +218,7 @@ public sealed partial class RaceEngine
     }
     public void SelectOfficialSource(string heatId,string runId,int version,string source,string note)
     {
-        var h=EditableHeat(heatId,version);var r=Get(runId);RequireNote(note);
+        var h=EditableHeat(heatId,version);var r=Get(runId);note=OperationNote(note,source=="photocell-backup"?"裁判启用光电门备份":"裁判采用已核验视频");
         if(h.State==HeatState.Closed||r.HeatId!=h.Id||h.FinishAuthority!="camera-primary"||r.State is RunState.Dns or RunState.Dnf or RunState.Dsq or RunState.Cancelled)throw new DomainException("选手或计时来源不符");
         if(source=="photocell-backup")
         {
@@ -240,7 +240,7 @@ public sealed partial class RaceEngine
     }
     public void UnassignVision(string heatId,string eventId,int version,string note,bool ignore=false)
     {
-        var h=EditableHeat(heatId,version);var v=GetVision(eventId);RequireNote(note);
+        var h=EditableHeat(heatId,version);var v=GetVision(eventId);note=OperationNote(note,ignore?"裁判忽略视频候选":"裁判撤销视频绑定");
         if(v.Submission.HeatId!=h.Id||h.State==HeatState.Closed)throw new DomainException("请先打开本组");
         if(v.RunId==null&&v.Ignored==ignore)return;
         if(v.RunId!=null)

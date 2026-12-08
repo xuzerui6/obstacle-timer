@@ -164,6 +164,7 @@ await ManualTimingTests.Run(Check);
 await LivePreviewTests.Run(Check);
 await NativePhoneTests.Run(Check);
 ManualResultTests.Run(Check,Reject);
+OptionalNotesTests.Run(Check);
 await NativeWorkflowTests.Run(Check);
 await HighFrameRateTests.Run(Check);
 Console.WriteLine($"\n{passed} checks passed. Test data: {directory}");

@@ -180,7 +180,9 @@ public sealed partial class TimingHub : IAsyncDisposable
         {
             var files = new PhysicalFileProvider(webRoot);
             server.UseDefaultFiles(new DefaultFilesOptions { FileProvider = files, RequestPath = "/phone" });
-            server.UseStaticFiles(new StaticFileOptions { FileProvider = files, RequestPath = "/phone" });
+            server.UseStaticFiles(new StaticFileOptions { FileProvider = files, RequestPath = "/phone",OnPrepareResponse=ctx=>{
+                if(ctx.File.Name.EndsWith(".html",StringComparison.OrdinalIgnoreCase))ctx.Context.Response.Headers.CacheControl="no-store";
+            } });
         }
         server.Use(async (ctx, next) =>
         {

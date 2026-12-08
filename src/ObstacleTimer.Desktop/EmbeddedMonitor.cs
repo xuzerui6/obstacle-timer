@@ -26,7 +26,7 @@ public sealed class EmbeddedMonitor : UserControl, IDisposable
         Unloaded+=async(_,_)=>await PauseAsync();
     }
     public void Configure(int port,string directory)
-    {address=new Uri($"http://127.0.0.1:{port}/phone/desktop.html");profile=Path.Combine(directory,"monitor-webview");}
+    {address=new Uri($"http://127.0.0.1:{port}/phone/desktop.html?v={ObstacleTimer.Core.Wire.AppVersion}");profile=Path.Combine(directory,"monitor-webview");}
     public async void SetActive(bool value){active=value;if(value){await OpenAsync();if(browser?.CoreWebView2!=null)try{await browser.ExecuteScriptAsync("window.obstacleMonitor?.resume()");}catch{}}else await PauseAsync();}
     public async Task PauseAsync(){if(browser?.CoreWebView2!=null)try{await browser.ExecuteScriptAsync("window.obstacleMonitor?.pause()?.catch(()=>{})");}catch{}}
     private string desiredMode="live";private string? desiredHeat;

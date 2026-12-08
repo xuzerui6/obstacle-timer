@@ -10,6 +10,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Wpf;
+using Microsoft.Web.WebView2.Core;
 using ObstacleTimer.Core;
 using ObstacleTimer.Desktop;
 
@@ -26,9 +27,11 @@ internal static class Program
         var view=(EmbeddedMonitor)window.FindName("PhoneMonitor");
         try{
             Check(!view.BrowserCreated,"monitor does not create a browser process until selected");
+            Check(view.MonitorAddress?.Query.Contains("v="+Wire.AppVersion)==true,"monitor entry URL changes with the installed version without clearing stored drafts");
             Check(view.AllowsNavigation($"http://127.0.0.1:{port}/phone/desktop.html")&&!view.AllowsNavigation("https://example.com/")&&!view.AllowsNavigation($"http://127.0.0.1:{port+1}/phone/desktop.html"),"embedded monitor navigation stays on its local server");
             Wait(hub.StartAsync().ContinueWith(t=>{t.GetAwaiter().GetResult();return true;}));
             using var http=new HttpClient{BaseAddress=new Uri($"http://127.0.0.1:{port}")};
+            using(var html=Wait(http.GetAsync("/phone/desktop.html")))Check(html.Headers.CacheControl?.NoStore==true,"monitor HTML cannot be reused from an obsolete installed release");
             using var pair=Wait(http.PostAsync("/api/pair",new StringContent(JsonSerializer.Serialize(new{secret=hub.PairSecret,deviceId="monitor-phone"}),Encoding.UTF8,"application/json")));
             string token=JsonDocument.Parse(Wait(pair.Content.ReadAsStringAsync())).RootElement.GetProperty("token").GetString()!;http.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",token);
             using var phone=new ClientWebSocket();phone.Options.SetRequestHeader("Authorization","Bearer "+token);
@@ -38,6 +41,14 @@ internal static class Program
             Check(((TabItem)window.FindName("MonitorTab")).IsSelected,"main live-preview button selects the in-software tab");
             Until(()=>view.BrowserCreated&&((Grid)view.Content).Children.OfType<WebView2>().First().CoreWebView2!=null,"WebView2 initialization");
             var browser=((Grid)view.Content).Children.OfType<WebView2>().First();
+            void CheckLinePixel(string id,string label){
+                Wait(browser.ExecuteScriptAsync($"document.querySelector('#{id}').scrollIntoView({{block:'center',behavior:'instant'}})"));Pump();
+                var geometry=JsonDocument.Parse(Wait(browser.ExecuteScriptAsync($"(()=>{{const r=document.querySelector('#{id}').getBoundingClientRect();return {{x:r.x+r.width/2,y:r.y+r.height*.6,w:innerWidth,h:innerHeight}};}})()"))).RootElement;
+                using var imageBytes=new MemoryStream();Wait(browser.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,imageBytes).ContinueWith(t=>{t.GetAwaiter().GetResult();return true;}));
+                imageBytes.Position=0;var source=BitmapFrame.Create(imageBytes,BitmapCreateOptions.None,BitmapCacheOption.OnLoad);var image=new FormatConvertedBitmap(source,PixelFormats.Bgra32,null,0);
+                int x=(int)Math.Round(geometry.GetProperty("x").GetDouble()*image.PixelWidth/geometry.GetProperty("w").GetInt32()),y=(int)Math.Round(geometry.GetProperty("y").GetDouble()*image.PixelHeight/geometry.GetProperty("h").GetInt32());
+                bool green=false;for(int dx=-2;dx<=2;dx++){byte[] pixel=new byte[4];image.CopyPixels(new Int32Rect(Math.Clamp(x+dx,0,image.PixelWidth-1),Math.Clamp(y,0,image.PixelHeight-1),1,1),pixel,4,0);green|=pixel[1]>180&&pixel[2]<100&&pixel[0]<180;}Check(green,label);
+            }
             Until(()=>Wait(browser.ExecuteScriptAsync("document.querySelector('h1')?.textContent"))=="\"手机实时画面\"","embedded viewer page");
             Until(()=>JsonDocument.Parse(Wait(http.GetStringAsync("/api/native/session"))).RootElement.GetProperty("previewWanted").GetBoolean(),"embedded viewer WebSocket watch");
             Check(true,"actual embedded WebView2 loads the viewer and requests the paired phone preview");
@@ -46,6 +57,10 @@ internal static class Program
             using var sent=Wait(http.PostAsync($"/api/native/preview?sessionId={hub.Engine.SessionId}&clientUs=123456",new ByteArrayContent(image.ToArray())));sent.EnsureSuccessStatusCode();
             Until(()=>Wait(browser.ExecuteScriptAsync("document.querySelector('#native-preview').naturalWidth"))=="64","native image displayed inside software");
             Check(true,"real native image renders inside the software without launching an external browser");
+            Until(()=>Wait(browser.ExecuteScriptAsync("document.querySelector('#live-finish-line').getBoundingClientRect().height>10"))=="true","live reference line geometry");
+            CheckLinePixel("live-finish-line","green finish line is actually painted over live video inside WPF WebView2");
+            Wait(browser.ExecuteScriptAsync("document.querySelector('#live-line-position').value='650';document.querySelector('#live-line-position').dispatchEvent(new Event('input'))"));
+            CheckLinePixel("live-finish-line","moving the live slider moves visible reference-line pixels inside software");
             Wait(browser.ExecuteScriptAsync("""
                 window.hfrFixture=[];window.hfrFixtureDone=false;window.hfrFixtureError='';
                 (async()=>{
@@ -70,6 +85,24 @@ internal static class Program
             Until(()=>Wait(browser.ExecuteScriptAsync("document.querySelector('#hfr-preview').dataset.decoded"))=="\"40\"","HFR decoded in embedded software");
             Check(Wait(browser.ExecuteScriptAsync("document.querySelector('#hfr-preview').dataset.received"))=="\"40\"","all 40 actual H264 frames received and decoded inside WPF WebView2");
             producer.Abort();
+            Wait(browser.ExecuteScriptAsync("""
+                window.replayVideoFixture=null;
+                (async()=>{const c=document.createElement('canvas');c.width=320;c.height=180;const x=c.getContext('2d'),stream=c.captureStream(30),r=new MediaRecorder(stream,{mimeType:'video/mp4'}),chunks=[];r.ondataavailable=e=>chunks.push(e.data);const done=new Promise(resolve=>r.onstop=resolve);const timer=setInterval(()=>{x.fillStyle='#555555';x.fillRect(0,0,320,180);},30);r.start();await new Promise(resolve=>setTimeout(resolve,1100));r.stop();await done;clearInterval(timer);stream.getTracks().forEach(t=>t.stop());const b=new Uint8Array(await new Blob(chunks).arrayBuffer());window.replayVideoFixture=btoa(String.fromCharCode(...b));})();
+                """));
+            Until(()=>Wait(browser.ExecuteScriptAsync("typeof window.replayVideoFixture==='string'"))=="true","embedded MP4 replay fixture");
+            byte[] original=Convert.FromBase64String(JsonSerializer.Deserialize<string>(Wait(browser.ExecuteScriptAsync("window.replayVideoFixture")))!);
+            using(var registered=Wait(http.PostAsync("/api/native/recordings",new StringContent(JsonSerializer.Serialize(new{recordingId="embedded-replay",deviceId="monitor-phone",sessionId=hub.Engine.SessionId,heatId=(string?)null,createdUtc=DateTimeOffset.UtcNow.ToString("O")},Wire.Json),Encoding.UTF8,"application/json"))))registered.EnsureSuccessStatusCode();
+            foreach(var part in new[]{(kind:"video",bytes:original),(kind:"frames",bytes:Encoding.UTF8.GetBytes("{\"cameraMappingVerified\":false,\"framePtsUs\":[0],\"frameClientUs\":[1]}"))}){
+                string sha=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(part.bytes)).ToLowerInvariant();
+                using var sentPart=Wait(http.PostAsync($"/api/native/recordings/embedded-replay/{part.kind}?offset=0&length={part.bytes.Length}&sha256={sha}",new ByteArrayContent(part.bytes)));sentPart.EnsureSuccessStatusCode();
+            }
+            Wait(browser.ExecuteScriptAsync("window.obstacleMonitor.setMode('review')"));
+            Until(()=>Wait(browser.ExecuteScriptAsync("!!document.querySelector('#recordings button')"))=="true","synced original listed in embedded software");
+            Wait(browser.ExecuteScriptAsync("document.querySelector('#recordings button').click()"));
+            Until(()=>Wait(browser.ExecuteScriptAsync("document.querySelector('#original').readyState>=2&&document.querySelector('#original-finish-line').getBoundingClientRect().height>10"))=="true","embedded replay frame and reference line");
+            CheckLinePixel("original-finish-line","green finish line is painted over the original replay inside WPF WebView2");
+            Wait(browser.ExecuteScriptAsync("document.querySelector('#original-line-position').value='700';document.querySelector('#original-line-position').dispatchEvent(new Event('input'))"));
+            CheckLinePixel("original-finish-line","replay reference line visibly moves after adjustment inside software");
             Wait(browser.ExecuteScriptAsync("window.preservedDraftMarker='same-webview';window.obstacleMonitor.setMode('review')"));
             view.SetActive(false);
             Until(()=>!JsonDocument.Parse(Wait(http.GetStringAsync("/api/native/session"))).RootElement.GetProperty("previewWanted").GetBoolean(),"paused monitor releases preview demand");
@@ -81,7 +114,7 @@ internal static class Program
             using(var screenshot=File.Create(Path.Combine(output,"embedded-monitor.png")))Wait(browser.CoreWebView2.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png,screenshot).ContinueWith(t=>{t.GetAwaiter().GetResult();return true;}));
             view.Suspend();Check(!view.BrowserCreated,"leaving monitor disposes its view and releases monitoring connection");
             Check(hub.Engine.Runs.Count==0&&hub.Engine.DeviceImpulses.Count==0,"opening and closing monitor does not change race results or device events");
-            Console.WriteLine("13 embedded monitor checks passed; local synthetic JPEG and actual H264 fixture only");return 0;
+            Console.WriteLine("19 embedded monitor checks passed; synthetic JPEG/MP4 and actual H264 fixture only");return 0;
         }catch(Exception ex){Console.Error.WriteLine(ex);return 1;}
         finally{view.Dispose();window.Close();Wait(hub.DisposeAsync().AsTask().ContinueWith(t=>{t.GetAwaiter().GetResult();return true;}));app.Shutdown();}
     }

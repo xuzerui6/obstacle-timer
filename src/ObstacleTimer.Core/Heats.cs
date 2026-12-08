@@ -221,13 +221,13 @@ public sealed partial class RaceEngine
     public void ReviewEvent(string heatId, string eventId, int version, bool midnight, string note)
     {
         var h = EditableHeat(heatId, version); var f = FindFinish(h, eventId);
-        RequireNote(note);
+        note=OperationNote(note,"裁判核验终点事件");
         if (f.RunId != null || f.Ignored) throw new DomainException("请先撤销匹配或恢复该事件");
         if (h.Start == null || f.Impulse.DeviceId != h.Start.DeviceId) throw new DomainException("不同设备的时刻不能相减");
         f.ReviewNote = note; f.MidnightConfirmed = midnight; h.Version++; Audit(h, "eventReviewed", note);
     }
     private static FinishEvent FindFinish(Heat h, string id) => h.Finishes.SingleOrDefault(f => f.Id == id) ?? throw new DomainException("终点事件不存在");
-    private static void RequireNote(string note) { if (string.IsNullOrWhiteSpace(note)) throw new DomainException("请填写操作原因"); }
+    private static string OperationNote(string? note,string operation) => string.IsNullOrWhiteSpace(note)?operation:note;
     private static long DeviceElapsed(Heat h, FinishEvent f)
     {
         if (h.Start == null || h.Start.DeviceId != f.Impulse.DeviceId || h.Start.Source != f.Impulse.Source)
@@ -268,7 +268,7 @@ public sealed partial class RaceEngine
     }
     public void UnassignFinish(string heatId, string eventId, int version, string note)
     {
-        var h = EditableHeat(heatId, version); var f = FindFinish(h, eventId); RequireNote(note);
+        var h = EditableHeat(heatId, version); var f = FindFinish(h, eventId); note=OperationNote(note,"裁判撤销终点匹配");
         if (h.State == HeatState.Closed) throw new DomainException("请先重新打开组次再撤销");
         if (f.RunId == null) throw new DomainException("事件尚未匹配");
         var r = Get(f.RunId);
@@ -282,7 +282,7 @@ public sealed partial class RaceEngine
     }
     public void SwapFinishes(string heatId, string firstRunId, string secondRunId, int version, string note)
     {
-        var h = EditableHeat(heatId, version); RequireNote(note);
+        var h = EditableHeat(heatId, version); note=OperationNote(note,"裁判交换终点匹配");
         if(h.State==HeatState.Closed)throw new DomainException("请先重新打开组次再交换");
         var a = Get(firstRunId); var b = Get(secondRunId);
         if (a.Id == b.Id || a.HeatId != h.Id || b.HeatId != h.Id || a.FinishEventId == null || b.FinishEventId == null)
@@ -298,14 +298,14 @@ public sealed partial class RaceEngine
     }
     public void IgnoreFinish(string heatId, string eventId, int version, bool ignore, string note)
     {
-        var h = EditableHeat(heatId, version); var f = FindFinish(h, eventId); RequireNote(note);
+        var h = EditableHeat(heatId, version); var f = FindFinish(h, eventId); note=OperationNote(note,ignore?"裁判标记误按事件":"裁判恢复终点事件");
         if (f.RunId != null) throw new DomainException("先撤销匹配，才能处理误按事件");
         if (h.State == HeatState.Closed && !ignore) throw new DomainException("请先重新打开组次再恢复误按事件");
         f.Ignored = ignore; h.Version++; Audit(h, ignore ? "ignored" : "restored", note);
     }
     private void SetHeatRunStatus(RaceRun run, RunState state, string note)
     {
-        RequireNote(note); var h = GetHeat(run.HeatId!);
+        note=OperationNote(note,$"裁判设置选手状态：{state}"); var h = GetHeat(run.HeatId!);
         if(run.State==state&&run.FinishEventId==null&&run.VisionEventId==null)return;
         if (h.State == HeatState.Closed && run.State == RunState.Confirmed && state == RunState.Dsq) { }
         else if (h.State == HeatState.Closed) throw new DomainException("请先重新打开组次再改选手状态");
@@ -321,7 +321,7 @@ public sealed partial class RaceEngine
     }
     public void RestoreRunner(string heatId, string runId, int version, string note)
     {
-        var h = EditableHeat(heatId, version); RequireNote(note); var r = Get(runId);
+        var h = EditableHeat(heatId, version); note=OperationNote(note,"裁判恢复选手"); var r = Get(runId);
         if (r.HeatId != h.Id || h.State == HeatState.Closed || r.State == RunState.Confirmed || r.FinishEventId != null) throw new DomainException("请先打开组次并撤销匹配");
         ClearBinding(r, note); h.Version++; Audit(h, "runnerRestored", note);
     }
@@ -330,12 +330,12 @@ public sealed partial class RaceEngine
         var h = EditableHeat(id, version);
         if (Members(h).Any(r => !r.IsTerminal) || h.Finishes.Any(f => !f.Ignored && f.RunId == null) || h.VisionEvents.Any(v => v.RunId == null && !v.Ignored))
             throw new DomainException("请先处理所有选手与待匹配终点（未完成者可标为 DNF）");
-        if (!h.RecordingStopped) throw new DomainException("本组未录像或录像尚未结束；请在手机结束录像，或填写原因并记录录像缺失");
+        if (!h.RecordingStopped) throw new DomainException("本组未录像或录像尚未结束；请在手机结束录像，或确认录像缺失");
         h.State = HeatState.Closed; h.AcceptingFinishes = false; h.ClosedWithPending=false; h.Version++; Audit(h, "closed", "组次结束");
     }
     public void CloseHeatForReview(string id,int version,string note)
     {
-        var h=EditableHeat(id,version);RequireNote(note);
+        var h=EditableHeat(id,version);note=OperationNote(note,"裁判结束组次并保留待复核");
         if(h.State==HeatState.Closed)throw new DomainException("本组已经结束");
         var unresolved=Members(h).Where(r=>!r.IsTerminal).ToArray();
         foreach(var r in unresolved){
@@ -351,7 +351,7 @@ public sealed partial class RaceEngine
     }
     public void DeclareRecordingLost(string id, int version, string note)
     {
-        var h = EditableHeat(id, version); RequireNote(note);
+        var h = EditableHeat(id, version); note=OperationNote(note,"裁判确认录像缺失");
         h.StopRecordingRequested=true;
         h.RecordingLive = false; h.RecordingStopped = true; h.EvidenceIncomplete = true; h.RecordingNote = note;
         if (h.RequireRecordingBeforeStart && (h.State is HeatState.Ready or HeatState.Armed)) h.State = HeatState.Preparing;
@@ -359,7 +359,7 @@ public sealed partial class RaceEngine
     }
     public void ReopenHeat(string id, int version, string note)
     {
-        var h = EditableHeat(id, version); RequireNote(note);
+        var h = EditableHeat(id, version); note=OperationNote(note,"裁判重新打开组次");
         if (h.State != HeatState.Closed || ActiveHeat != null) throw new DomainException("请先结束其他组次");
         h.State = HeatState.Pending; h.AcceptingFinishes = false; h.Version++; Audit(h, "reopened", note);
     }

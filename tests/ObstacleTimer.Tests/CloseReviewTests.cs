@@ -8,9 +8,9 @@ internal static class CloseReviewTests
   for(int i=0;i<9;i++)e.OnImpulse(TimyParser.Parse($"{i+1:0000} C1M 12:00:{i+1:00}.00 00","timy","usb",now+i+1)!);
   var r=e.Members(h).Single();e.SetStatus(r.Id,RunState.Dnf,"裁判记录DNF");
   reject(()=>e.CloseHeat(h.Id,h.Version),"strict close reproduces DNF plus 9 unmatched events blocker");
-  reject(()=>e.CloseHeatForReview(h.Id,h.Version,""),"close with pending requires a recorded reason");
   reject(()=>e.CloseHeatForReview(h.Id,h.Version-1,"过期"),"stale close cannot discard intervening judge changes");
-  string[] original=h.Finishes.Select(f=>f.Impulse.Raw).ToArray();e.CloseHeatForReview(h.Id,h.Version,"裁判明确结束并保留未处理记录");
+  string[] original=h.Finishes.Select(f=>f.Impulse.Raw).ToArray();e.CloseHeatForReview(h.Id,h.Version,"");
+  check(h.ClosureNote.Contains("裁判结束组次"),"empty closure note uses an automatic operation description without blocking closure");
   check(h.State==HeatState.Closed&&h.ClosedWithPending&&e.ActiveHeat==null,"DNF group can close with unprocessed records and free the next group");
   check(h.StopRecordingRequested&&!h.RecordingSaveConfirmed&&!h.EvidenceIncomplete,"pending stop acknowledgment is not falsely labelled as a known incomplete original");
   check(h.Finishes.Count==9&&h.Finishes.All(f=>!f.Ignored&&f.RunId==null)&&h.Finishes.Select(f=>f.Impulse.Raw).SequenceEqual(original),"all 9 unmatched raw impulses survive without being relabelled as mistakes");
