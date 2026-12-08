@@ -31,14 +31,14 @@ try{
  for(const [kind,value] of [['video',video],['frames',Buffer.from(JSON.stringify({cameraMappingVerified:true,framePtsUs:pts,frameClientUs:pts.map(p=>1e6+p)}))],['alignment',Buffer.from('{}')]]){
   const sha=createHash('sha256').update(value).digest('hex');for(let offset=0;offset<value.length;offset+=1048576)await api(`/api/native/recordings/long-original/${kind}?offset=${offset}&length=${value.length}&sha256=${sha}`,{method:'POST',body:value.subarray(offset,offset+1048576)});
  }
- await page.getByRole('button',{name:'回放原片'}).click();await until(()=>page.locator('#original').evaluate(e=>e.readyState>=2),'MP4 ready');
- await until(()=>page.locator('#set-video-zero').isEnabled(),'72k index ready');await page.locator('#set-video-zero').click();await until(()=>page.locator('#video-zero-status').innerText().then(t=>t.includes('v1')),'pending zero saved');
+ await page.getByRole('button',{name:'回放录像'}).click();await until(()=>page.locator('#original').evaluate(e=>e.readyState>=2),'MP4 ready');
+ await until(()=>page.locator('#set-video-zero').isEnabled(),'72k index ready');await page.locator('#set-video-zero').click();await until(()=>page.locator('#video-zero-status').innerText().then(t=>t.includes('第1次')),'pending zero saved');
  const durations=[];
  for(let i=0;i<30;i++){
   const target=((i*227)%599)+.125,begin=performance.now();
   await page.locator('#original-position').evaluate((e,value)=>{e.value=String(value);e.dispatchEvent(new Event('input'));},target);
   await until(()=>page.locator('#original').evaluate((e,t)=>!e.seeking&&Math.abs(e.currentTime-t)<.02,target),'random position');
-  await until(()=>page.locator('#original-clock-quality').innerText().then(t=>!t.includes('正在定位')),'position clock');durations.push(performance.now()-begin);
+  await until(()=>page.locator('#original-clock-quality').textContent().then(t=>!t.includes('正在定位')),'position clock');durations.push(performance.now()-begin);
  }
  const sorted=[...durations].sort((a,b)=>a-b),report={samples:72000,durationSeconds:600,fps:120,originalBytes:video.length,seeks:durations.length,p50Ms:sorted[15],p95Ms:sorted[28],maxMs:sorted.at(-1),syntheticFixture:true,physicalPhoneValidated:false};
  assert.ok(report.p95Ms<2000,'P95 random seek must stay below 2 seconds on this test host');

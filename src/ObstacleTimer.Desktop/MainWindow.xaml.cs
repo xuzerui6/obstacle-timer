@@ -41,7 +41,7 @@ public partial class MainWindow : Window
         MinWidth=Math.Min(MinWidth,SystemParameters.WorkArea.Width);MinHeight=Math.Min(MinHeight,SystemParameters.WorkArea.Height);
         Width=Math.Min(Width,SystemParameters.WorkArea.Width);Height=Math.Min(Height,SystemParameters.WorkArea.Height);
         PrecisionList.ItemsSource = new[] { new PrecisionChoice("0.01 秒", 10_000), new PrecisionChoice("0.001 秒", 1000), new PrecisionChoice("0.0001 秒", 100), new PrecisionChoice("0.1 秒", 100_000), new PrecisionChoice("1 秒", 1_000_000) };
-        PrecisionList.SelectedIndex = 0; RoundingList.ItemsSource = Enum.GetValues<RoundingMode>(); RoundingList.SelectedIndex = 0;
+        PrecisionList.SelectedIndex = 0; RoundingList.ItemsSource = new[]{new RoundingChoice("直接截取（CUT）",RoundingMode.Cut),new RoundingChoice("向上取整（UP）",RoundingMode.Up),new RoundingChoice("四舍五入（ROUND）",RoundingMode.Round)}; RoundingList.SelectedIndex = 0;
         AddressList.ItemsSource = TimingHub.Addresses().Append("127.0.0.1").ToArray(); AddressList.SelectedIndex = 0;
         SimulationControls.Visibility = hub.Simulation ? Visibility.Visible : Visibility.Collapsed;
         liveClockTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(20) };
@@ -91,13 +91,13 @@ public partial class MainWindow : Window
             var h = Current;
             UpdateLiveClock();
             HeatLabel.Text = h == null ? "勾选多人，准备共同起跑" : $"{h.Name} · {h.RunIds.Count} 人 · {HeatNameOf(h.State)}";
-            RunStatus.Text = h == null ? "先连接手机；核对 Timy3 精度及舍入后创建组次" :
-                $"起跑：{(h.Start == null ? "等待 START" : TimeOfDay(h.Start.DeviceTimeUs) + " [设备号" + h.Start.DeviceNumber + "]")} · 待匹配 {h.Finishes.Count(f => !f.Ignored && f.RunId == null)} · {h.Profile.UnitUs / 1_000_000m} 秒 / {h.Profile.Rounding.ToString().ToUpperInvariant()}" +
+            RunStatus.Text = h == null ? "先连接手机；核对 Timy3 的小数位和取整方式后创建组次" :
+                $"起跑：{(h.Start == null ? "等待 START" : TimeOfDay(h.Start.DeviceTimeUs) + " [设备号" + h.Start.DeviceNumber + "]")} · 待匹配 {h.Finishes.Count(f => !f.Ignored && f.RunId == null)} · {h.Profile.UnitUs / 1_000_000m} 秒 / {RoundingName(h.Profile.Rounding)}" +
                 (h.ClosedWithPending ? " · 已结束，未处理记录保留待复核" : "") + (h.EvidenceIncomplete ? " · 录像证据不完整" : "") + (h.Warning.Length > 0 ? "\n" + h.Warning : "");
             if (h != null) RunStatus.Text += " · 相机：" + (h.StopRecordingRequested&&!h.RecordingSaveConfirmed ? "已请求停止，等待手机保存确认" : h.RecordingStopped ? "已结束/缺失已记录" : h.RecordingLive ? "录像中" : h.RecordingId.Length == 0 ? "未开启（可先发令）" : "离线/状态未知");
             ArmButton.IsEnabled = h != null && (h.State is HeatState.Preparing or HeatState.Ready) && online && (!h.RequireRecordingBeforeStart || h.RecordingLive && phone);
             ArmButton.Content = h?.RequireRecordingBeforeStart == true ? "旧组：录像就绪 → 待发令" : "进入待发令（无需先录像）";
-            QualityLabel.Text = hub.Simulation ? "模拟模式 · 模拟数据不进入排名" : "电脑手动判读 → 明确确认后排名 · 人工视频精度未验收 · 光电门独立备份";
+            QualityLabel.Text = hub.Simulation ? "模拟模式 · 模拟数据不进入排名" : "选择撞线画面并确认成绩后计入排名 · 视频计时精度待检验 · 光电门可作备份";
             var members = h == null ? [] : runs.Where(r => r.HeatId == h.Id).ToArray();
             var selectedMembers = MemberGrid.SelectedItems.Cast<ResultRow>().Select(r => r.Id).ToHashSet();
             var memberRows = Rows(members); var memberChanged=UpdateRows(MemberGrid,memberRows);
@@ -201,15 +201,16 @@ public partial class MainWindow : Window
         if(dialog.ShowDialog()==true)File.WriteAllText(dialog.FileName,JsonSerializer.Serialize(draft,new JsonSerializerOptions(Wire.Json){WriteIndented=true}));
     });
     private static string TimeOfDay(long us) => TimeSpan.FromTicks(us * 10).ToString(@"hh\:mm\:ss\.ffff", CultureInfo.InvariantCulture);
+    private static string RoundingName(RoundingMode mode)=>mode switch{RoundingMode.Cut=>"直接截取",RoundingMode.Up=>"向上取整",_=>"四舍五入"};
     private static string HeatNameOf(HeatState s) => s switch { HeatState.Preparing => "组次已建", HeatState.Ready => "已有录像", HeatState.Armed => "待发令", HeatState.Running => "正在比赛", HeatState.Pending => "待核查", _ => "已结束" };
-    private static string StateName(RunState s) => s switch { RunState.Preparing or RunState.Ready => "待起跑", RunState.Running => "在赛", RunState.Confirmed => "已完成", RunState.Dns => "DNS", RunState.Dnf => "DNF", RunState.Dsq => "DSQ", RunState.Pending => "待处理", RunState.Cancelled => "已取消", _ => s.ToString() };
+    private static string StateName(RunState s) => s switch { RunState.Preparing or RunState.Ready => "待起跑", RunState.Running => "在赛", RunState.Confirmed => "已完成", RunState.Dns => "未出发", RunState.Dnf => "未完成", RunState.Dsq => "取消资格", RunState.Pending => "待处理", RunState.Cancelled => "已取消", _ => s.ToString() };
     private Heat RequireHeat() => Current ?? throw new DomainException("请选择组次");
     private string RequireMember() => (MemberGrid.SelectedItem as ResultRow)?.Id ?? throw new DomainException("请在本组人员中选择选手");
     private string RequireFinish() => (FinishGrid.SelectedItem as FinishRow)?.Id ?? throw new DomainException("请选择终点事件");
     private void Act(Action action) { try { action(); MessageLabel.Text = "已保存"; Refresh(); } catch (Exception ex) { MessageLabel.Text = ex.Message; } }
     private void AddAthlete(object s, RoutedEventArgs e) => Act(() => { hub.AddAthlete(BibInput.Text, NameInput.Text, TeamInput.Text); NameInput.Clear(); if (int.TryParse(BibInput.Text, out int bib)) BibInput.Text = (bib + 1).ToString(); });
     private void PrepareGroup(object s, RoutedEventArgs e) => Act(() => { selectedHeat = hub.PrepareHeat(picks.Where(p => p.Selected).Select(p => p.Athlete.Id).ToArray(), HeatName.Text,
-        new TimingProfile(((PrecisionChoice)PrecisionList.SelectedItem).Unit, (RoundingMode)RoundingList.SelectedItem, ProfileConfirmed.IsChecked == true)).Id; });
+        new TimingProfile(((PrecisionChoice)PrecisionList.SelectedItem).Unit, ((RoundingChoice)RoundingList.SelectedItem).Mode, ProfileConfirmed.IsChecked == true)).Id; });
     private void HeatSelected(object s, SelectionChangedEventArgs e) { if (!refreshing && HeatList.SelectedItem is Heat h) { selectedHeat = h.Id; Refresh(); } }
     private void VisionHeatSelected(object s,SelectionChangedEventArgs e){if(!refreshing&&VisionHeatList.SelectedItem is Heat h){selectedHeat=h.Id;Refresh();}}
     private void ArmGroup(object s, RoutedEventArgs e) => Act(() => hub.ArmHeat(RequireHeat().Id));
@@ -223,7 +224,7 @@ public partial class MainWindow : Window
     });
     private void CancelGroup(object s, RoutedEventArgs e) => Act(() =>
     {
-        var h = RequireHeat(); if (h.Start != null) throw new DomainException("已发令，请逐人记录 DNF 等状态");
+        var h = RequireHeat(); if (h.Start != null) throw new DomainException("已经起跑，请逐人选择“未完成”等状态");
         foreach (var r in runs.Where(r => r.HeatId == h.Id && !r.IsTerminal)) hub.SetStatus(r.Id, RunState.Cancelled, StatusNote.Text);
         var fresh = JsonSerializer.SerializeToElement(hub.Snapshot(), Wire.Json).GetProperty("heats").Deserialize<List<Heat>>(Wire.Json)!.First(x => x.Id == h.Id);
         hub.DeclareRecordingLost(h.Id, fresh.Version, StatusNote.Text);
@@ -244,12 +245,12 @@ public partial class MainWindow : Window
     private void SimulateFinish(object s, RoutedEventArgs e) => Act(() => hub.Inject($"{++simulatedNumber:0000} C1 {DateTime.Now:HH:mm:ss.ffff} 00"));
     private void Export(object s, RoutedEventArgs e) { var dialog = new SaveFileDialog { FileName = "Timy3多人计时.csv", Filter = "CSV|*.csv" }; if (dialog.ShowDialog() == true) Act(() => hub.ExportCsv(dialog.FileName)); }
     private void ExportAudit(object s,RoutedEventArgs e){var dialog=new SaveFileDialog{FileName="计时判读完整历史.json",Filter="JSON|*.json"};if(dialog.ShowDialog()==true)Act(()=>hub.ExportAudit(dialog.FileName));}
-    private void BackupWorkspace(object s,RoutedEventArgs e){try{string folder=hub.BackupWorkspace();MessageLabel.Text="数据库与凭据快照已保存："+folder+"；原片仍在原数据目录，请一并归档。";Process.Start(new ProcessStartInfo(folder){UseShellExecute=true});}catch(Exception ex){MessageLabel.Text=ex.Message;}}
+    private void BackupWorkspace(object s,RoutedEventArgs e){try{string folder=hub.BackupWorkspace();MessageLabel.Text="比赛数据备份已保存："+folder+"；录像仍在原文件夹，请一起备份。";Process.Start(new ProcessStartInfo(folder){UseShellExecute=true});}catch(Exception ex){MessageLabel.Text=ex.Message;}}
     private void OpenData(object s, RoutedEventArgs e) => Process.Start(new ProcessStartInfo(hub.DataDirectory) { UseShellExecute = true });
     private void ResultSelected(object s, SelectionChangedEventArgs e)
     {
         var r = runs.FirstOrDefault(r => r.Id == (ResultsGrid.SelectedItem as ResultRow)?.Id);
-        RevisionDetails.Text = r == null ? "" : string.Join("\n", r.Revisions.Select(v => $"成绩 v{v.Revision} · {v.CreatedAt.LocalDateTime:g} · {v.ElapsedUs?.ToString() ?? "—"} μs · {v.Note} · 来源 {v.TimingMethod}"+(v.ManualVideo is {} proof?$" · 原片 {proof.RecordingId} · 判读 {proof.ReviewId} · 基准v{proof.ZeroVersion}":""))) + $"\n独立录像判读版本：{r.Reviews.Count+hub.NativeReviewCount(r.Id)}；原始起终点、绑定与修改均保留。";
+        RevisionDetails.Text = r == null ? "" : string.Join("\n", r.Revisions.Select(v => $"成绩 v{v.Revision} · {v.CreatedAt.LocalDateTime:g} · {v.ElapsedUs?.ToString() ?? "—"} μs · {v.Note} · 来源 {v.TimingMethod}"+(v.ManualVideo is {} proof?$" · 原片 {proof.RecordingId} · 判读 {proof.ReviewId} · 基准v{proof.ZeroVersion}":""))) + $"\n已保存的录像判读：{r.Reviews.Count+hub.NativeReviewCount(r.Id)}；原始起终点、绑定与修改均保留。";
     }
     private void AddressChanged(object s, SelectionChangedEventArgs e)
     {
@@ -260,6 +261,7 @@ public partial class MainWindow : Window
         var image = new BitmapImage(); image.BeginInit(); image.CacheOption = BitmapCacheOption.OnLoad; image.StreamSource = stream; image.EndInit(); image.Freeze(); PairQr.Source = image;
     }
     private sealed class AthletePick(Athlete athlete) { public Athlete Athlete { get; } = athlete; public bool Selected { get; set; } }
+    private sealed record RoundingChoice(string Name,RoundingMode Mode);
     private sealed record PrecisionChoice(string Name, long Unit);
     private sealed record ResultRow(string Id, string Heat, string Rank, string Bib, string Name, string Status, string Time, int Revision, string Quality, string Reviews, long SortUs, string Video, string Backup, string Delta, string Source, string Manual) { public string Label => Bib+" · "+Name; }
     private sealed record VisionRow(string Id,string Track,string Bib,string Time,string Status,int Revision);

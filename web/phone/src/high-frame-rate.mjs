@@ -48,11 +48,11 @@ export function startHighFrameRate({canvas,status,cadence,onActive,latency,rotat
  function paint(){if(closed)return;painter.paint();raf=requestAnimationFrame(paint);}
  function connect(){
   if(closed)return;
-  if(!globalThis.VideoDecoder){setStatus('当前监看组件不支持高帧率解码，请更新WebView2；不自动降为5fps');return;}
+  if(!globalThis.VideoDecoder){setStatus('当前电脑的播放组件需要更新，暂时不能显示手机画面');return;}
   decoder?.close();painter.clear();lastTiming=undefined;
   decoder=new HfrDecoder({output:(f,meta)=>{decoded++;painter.offer(f,{...meta,decodedUs:performance.now()*1000});lastFrameAt=performance.now();setActive(true);},error:e=>{setStatus(`高帧率解码失败：${e.message}；等待关键帧`);}});
   const current=new WebSocket(`${location.protocol==='https:'?'wss:':'ws:'}//${location.host}/api/native-view/hfr/ws`);ws=current;current.binaryType='arraybuffer';
-  current.onmessage=e=>{if(ws!==current)return;try{const h=decoder.push(e.data,performance.now()*1000);onMetadata?.(h);received++;setStatus(`原生H264实时流 · 手机目标 ${h.fps}fps · ${h.width}×${h.height} · 监看不参与计时`);}catch(error){setStatus(`视频流待恢复：${error.message}`);current.close();}};
+  current.onmessage=e=>{if(ws!==current)return;try{const h=decoder.push(e.data,performance.now()*1000);onMetadata?.(h);received++;setStatus(`手机画面已连接 · 目标每秒${h.fps}帧`);}catch(error){setStatus(`视频流待恢复：${error.message}`);current.close();}};
   current.onclose=()=>{if(ws!==current||closed)return;painter.clear();setActive(false);setStatus('高帧率视频流断开，正在重连；手机原片继续保存');retry=setTimeout(connect,500);};
  }
  const clockTimer=setInterval(()=>void sampleClock(),1000);void sampleClock();

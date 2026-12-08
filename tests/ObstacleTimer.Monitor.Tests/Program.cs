@@ -103,6 +103,12 @@ internal static class Program
             CheckLinePixel("original-finish-line","green finish line is painted over the original replay inside WPF WebView2");
             Wait(browser.ExecuteScriptAsync("document.querySelector('#original-line-position').value='700';document.querySelector('#original-line-position').dispatchEvent(new Event('input'))"));
             CheckLinePixel("original-finish-line","replay reference line visibly moves after adjustment inside software");
+            Wait(browser.ExecuteScriptAsync("document.querySelector('#original-fullscreen').click()"));
+            Until(()=>Wait(browser.ExecuteScriptAsync("document.querySelector('#replay-player').classList.contains('is-fullscreen')"))=="true","embedded fullscreen player");
+            Check(Wait(browser.ExecuteScriptAsync("document.querySelector('#original-fullscreen').textContent"))=="\"退出全屏\"","software fullscreen always offers a visible exit button");
+            Check(Wait(browser.ExecuteScriptAsync("['original-position','previous-frame','next-frame','original-clock','manual-runner','manual-save'].every(id=>{const e=document.querySelector('#'+id),r=e.getBoundingClientRect();return e.closest('#replay-player')&&r.width>0&&r.height>0;})"))=="true","software fullscreen retains timeline, frame controls, timing and save controls");
+            Wait(browser.ExecuteScriptAsync("document.querySelector('#original-fullscreen').click()"));
+            Until(()=>Wait(browser.ExecuteScriptAsync("!document.querySelector('#replay-player').classList.contains('is-fullscreen')"))=="true","embedded fullscreen exits without replacing replay");
             Wait(browser.ExecuteScriptAsync("window.preservedDraftMarker='same-webview';window.obstacleMonitor.setMode('review')"));
             view.SetActive(false);
             Until(()=>!JsonDocument.Parse(Wait(http.GetStringAsync("/api/native/session"))).RootElement.GetProperty("previewWanted").GetBoolean(),"paused monitor releases preview demand");
@@ -114,7 +120,7 @@ internal static class Program
             using(var screenshot=File.Create(Path.Combine(output,"embedded-monitor.png")))Wait(browser.CoreWebView2.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png,screenshot).ContinueWith(t=>{t.GetAwaiter().GetResult();return true;}));
             view.Suspend();Check(!view.BrowserCreated,"leaving monitor disposes its view and releases monitoring connection");
             Check(hub.Engine.Runs.Count==0&&hub.Engine.DeviceImpulses.Count==0,"opening and closing monitor does not change race results or device events");
-            Console.WriteLine("19 embedded monitor checks passed; synthetic JPEG/MP4 and actual H264 fixture only");return 0;
+            Console.WriteLine("21 embedded monitor checks passed; synthetic JPEG/MP4 and actual H264 fixture only");return 0;
         }catch(Exception ex){Console.Error.WriteLine(ex);return 1;}
         finally{view.Dispose();window.Close();Wait(hub.DisposeAsync().AsTask().ContinueWith(t=>{t.GetAwaiter().GetResult();return true;}));app.Shutdown();}
     }
