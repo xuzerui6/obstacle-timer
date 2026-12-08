@@ -1,5 +1,11 @@
 # Protocol v4 — camera-primary torso events, independent optical backup
 
+## Windows0.7.2 / iPhone0.5.2 display extensions
+
+Native H264 headers optionally carry `finishLine` (finite normalized 0..1 in the upright displayed picture). `frames.json` optionally carries `frameFinishLinePositions`, aligned with original PTS and rotation arrays. Missing values default to0.5. The overlay is not burned into MP4. Manual review submissions/rows optionally carry `finishLine`; screenshot and value append together without changing time or adopted results. Requests without the field retain their legacy hash representation.
+
+Before an explicit zero, replay may display archived per-frame device time and elapsed when a valid matching START exists; it cannot adopt or save a fixed-zero result. Existing invalid/pending zeros never fall back to this preview. The authenticated read-only phone review-state response includes historical same-session START for an original associated later. Missing frame/clock/START evidence remains explicitly missing. Opening/seeking clears the previous picture's time HUD until the corresponding frame is displayed.
+
 ## Windows 0.7.0 native API v2 (global transport remains v4)
 
 `GET /api/native/session` advertises nativeApiVersion=2 and feature names. Old clients retain upload compatibility. `POST /api/native/capture-state` sends immutable captureId/deviceId/sessionId/heatId, increasing revision and starting/recording/stopping/saved/failed. Same revision with changed content is409, older versions are acknowledged without changing current state; terminal captures cannot reopen. Stop requests contain both heatId and captureId, acknowledged by saved/failed state, independent from original-transfer receipts.

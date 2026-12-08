@@ -111,7 +111,7 @@ async function openOriginal(row:any){
  if(frameCallback!=null)original.cancelVideoFrameCallback(frameCallback);
  const next=(_:number,frame:VideoFrameCallbackMetadata)=>{if(version!==originalVersion)return;displayedSeconds=frame.mediaTime;showOriginalTime(frame.mediaTime);updateManualButton();frameCallback=original.requestVideoFrameCallback(next);};
  if(original.requestVideoFrameCallback)frameCallback=original.requestVideoFrameCallback(next);
- original.src=row.url;original.hidden=false;review.hidden=false;originalClock.textContent='正在读取该原片的时间记录…';
+ original.src=row.url;original.hidden=false;review.hidden=false;originalClock.textContent='正在读取该原片的时间记录…';document.querySelector('#replay-time-hud')!.textContent=originalClock.textContent;
  await Promise.all([loadManual(recordingId),loadZeros(recordingId,version),loadTiming(recordingId,version)]);
  if(version!==originalVersion)return;draftRestoring=false;draftRestore=undefined;scheduleDraft();original.scrollIntoView({behavior:'smooth',block:'center'});
 }
@@ -172,7 +172,7 @@ function connect(){
 document.querySelector('#reconnect')!.addEventListener('click',()=>{setMonitorMode('live');connect();});video.addEventListener('click',()=>void video.play());
 original.addEventListener('loadedmetadata',()=>{layoutOriginal(original.currentTime);restoreZeroPosition();position.max=String(Number.isFinite(original.duration)?original.duration:1);updateManualButton();});original.addEventListener('loadeddata',updateManualButton);original.addEventListener('error',()=>{manualStatus.textContent='原片无法解码，请重开录像并检查同步是否完整';updateManualButton();});
 original.addEventListener('play',updateManualButton);original.addEventListener('pause',updateManualButton);
-original.addEventListener('seeking',()=>{displayedSeconds=undefined;updateManualButton();originalClock.textContent='正在定位画面与Timy3时间…';});
+original.addEventListener('seeking',()=>{displayedSeconds=undefined;updateManualButton();originalClock.textContent='正在定位画面与Timy3时间…';document.querySelector('#replay-time-hud')!.textContent=originalClock.textContent;});
 original.addEventListener('seeked',()=>{scheduleDraft();if(!original.requestVideoFrameCallback){displayedSeconds=original.currentTime;showOriginalTime(original.currentTime);}updateManualButton();});
 original.addEventListener('timeupdate',()=>{if(!original.seeking&&!original.requestVideoFrameCallback)showOriginalTime(original.currentTime);});
 position.addEventListener('input',()=>{original.pause();original.currentTime=Number(position.value)+(videoZero?.framePtsUs??0)/1e6;originalClock.textContent='正在定位画面与Timy3时间…';});

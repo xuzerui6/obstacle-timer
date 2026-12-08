@@ -73,7 +73,8 @@ try{
   await until(()=>page.locator('#video-zero-status').innerText().then(t=>t.includes('v2')),'second zero version');
   const chosenZero=(await api('/api/native-view/recordings/native-video-fixture/zeros'))[1];
   assert.ok(chosenZero.framePtsUs>300000);assert.ok(Number(await page.locator('#original-position').inputValue())<.001);
-  await page.locator('#original-position').evaluate(e=>{e.value='.3';e.dispatchEvent(new Event('input'));});
+  const seekingHud=await page.locator('#original-position').evaluate(e=>new Promise(resolve=>{document.querySelector('#original').addEventListener('seeking',()=>resolve(document.querySelector('#replay-time-hud').textContent),{once:true});e.value='.3';e.dispatchEvent(new Event('input'));}));
+  assert.equal(seekingHud,'正在定位画面与Timy3时间…');
   await until(()=>page.locator('#original').evaluate(e=>!e.seeking&&e.currentTime>.7),'scrub input seeks while dragging');
   await until(()=>page.locator('#original-clock').innerText().then(t=>t.includes('12:00:00.')&&!t.includes('正在定位')),'scrub updates device clock');pass('dragging the video timeline displays the recorded Timy3 timestamp and shared-start elapsed');
   assert.match(await page.locator('#video-relative-time').innerText(),/片段时间：0\./);
