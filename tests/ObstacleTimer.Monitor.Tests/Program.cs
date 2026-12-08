@@ -23,7 +23,7 @@ internal static class Program
     [STAThread]static int Main()
     {
         var app=new Application();string folder=Path.Combine(Path.GetTempPath(),"Obstacle-monitor-"+Wire.Id());int port=41000+Random.Shared.Next(10000);
-        var hub=new TimingHub(folder,port,true);var window=new MainWindow(hub){Left=-10000,Top=-10000,ShowInTaskbar=false};
+        var hub=new TimingHub(folder,port,true);var window=new MainWindow(hub){Left=-10000,Top=-10000,ShowInTaskbar=false,ShowActivated=false};
         var view=(EmbeddedMonitor)window.FindName("PhoneMonitor");
         try{
             Check(!view.BrowserCreated,"monitor does not create a browser process until selected");
@@ -87,7 +87,7 @@ internal static class Program
             producer.Abort();
             Wait(browser.ExecuteScriptAsync("""
                 window.replayVideoFixture=null;
-                (async()=>{const c=document.createElement('canvas');c.width=320;c.height=180;const x=c.getContext('2d'),stream=c.captureStream(30),r=new MediaRecorder(stream,{mimeType:'video/mp4'}),chunks=[];r.ondataavailable=e=>chunks.push(e.data);const done=new Promise(resolve=>r.onstop=resolve);const timer=setInterval(()=>{x.fillStyle='#555555';x.fillRect(0,0,320,180);},30);r.start();await new Promise(resolve=>setTimeout(resolve,1100));r.stop();await done;clearInterval(timer);stream.getTracks().forEach(t=>t.stop());const b=new Uint8Array(await new Blob(chunks).arrayBuffer());window.replayVideoFixture=btoa(String.fromCharCode(...b));})();
+                (async()=>{const c=document.createElement('canvas');c.width=180;c.height=320;const x=c.getContext('2d'),stream=c.captureStream(30),r=new MediaRecorder(stream,{mimeType:'video/mp4'}),chunks=[];r.ondataavailable=e=>chunks.push(e.data);const done=new Promise(resolve=>r.onstop=resolve);const timer=setInterval(()=>{x.fillStyle='#555555';x.fillRect(0,0,c.width,c.height);},30);r.start();await new Promise(resolve=>setTimeout(resolve,1100));r.stop();await done;clearInterval(timer);stream.getTracks().forEach(t=>t.stop());const b=new Uint8Array(await new Blob(chunks).arrayBuffer());window.replayVideoFixture=btoa(String.fromCharCode(...b));})();
                 """));
             Until(()=>Wait(browser.ExecuteScriptAsync("typeof window.replayVideoFixture==='string'"))=="true","embedded MP4 replay fixture");
             byte[] original=Convert.FromBase64String(JsonSerializer.Deserialize<string>(Wait(browser.ExecuteScriptAsync("window.replayVideoFixture")))!);
@@ -103,12 +103,31 @@ internal static class Program
             CheckLinePixel("original-finish-line","green finish line is painted over the original replay inside WPF WebView2");
             Wait(browser.ExecuteScriptAsync("document.querySelector('#original-line-position').value='700';document.querySelector('#original-line-position').dispatchEvent(new Event('input'))"));
             CheckLinePixel("original-finish-line","replay reference line visibly moves after adjustment inside software");
+            var nativeRoot=(Grid)window.Content;var previousMonitorParent=view.Parent;var previousStyle=window.WindowStyle;
+            var chromeBefore=nativeRoot.Children.Cast<UIElement>().ToDictionary(e=>e,e=>e.Visibility);
+            double originalMonitorHeight=view.ActualHeight;double originalImageHeight=JsonDocument.Parse(Wait(browser.ExecuteScriptAsync("document.querySelector('#original-surface').getBoundingClientRect().height"))).RootElement.GetDouble();
+            Wait(browser.ExecuteScriptAsync("window.nativeFullscreenMarker='same-recording';chrome.webview.postMessage({type:'replayFullscreen',open:'true'});chrome.webview.postMessage({type:'unrecognized',open:true})"));
+            Pump();Check(!view.PresentationFullscreen,"invalid web messages cannot change native fullscreen state");
             Wait(browser.ExecuteScriptAsync("document.querySelector('#original-fullscreen').click()"));
             Until(()=>Wait(browser.ExecuteScriptAsync("document.querySelector('#replay-player').classList.contains('is-fullscreen')"))=="true","embedded fullscreen player");
+            Until(()=>view.PresentationFullscreen&&window.WindowStyle==WindowStyle.None&&view.ActualHeight>originalMonitorHeight+100,"native window enters real fullscreen");
+            Check(ReferenceEquals(view.Parent,nativeRoot)&&nativeRoot.Children.Cast<UIElement>().Where(e=>!ReferenceEquals(e,view)).All(e=>e.Visibility==Visibility.Collapsed),"real software fullscreen hides header, timing banner, tabs and outer controls");
+            Check(view.ActualWidth>=window.ActualWidth-2&&view.ActualHeight>=window.ActualHeight-2,"video workspace occupies the whole native window rather than its former tab");
+            Check(window.ActualHeight>=SystemParameters.PrimaryScreenHeight-2,"borderless fullscreen fills screen height including the former taskbar area");
+            Check(Wait(browser.ExecuteScriptAsync("document.querySelector('#video-stage').clientHeight/innerHeight>=.70"))=="true","actual fullscreen video uses at least seventy percent of available screen height");
+            double fullscreenImageHeight=JsonDocument.Parse(Wait(browser.ExecuteScriptAsync("document.querySelector('#original-surface').getBoundingClientRect().height"))).RootElement.GetDouble();
+            Check(fullscreenImageHeight>originalImageHeight*1.5,"portrait video itself becomes at least fifty percent taller, not just its surrounding black area");
             Check(Wait(browser.ExecuteScriptAsync("document.querySelector('#original-fullscreen').textContent"))=="\"退出全屏\"","software fullscreen always offers a visible exit button");
             Check(Wait(browser.ExecuteScriptAsync("['original-position','previous-frame','next-frame','original-clock','manual-runner','manual-save'].every(id=>{const e=document.querySelector('#'+id),r=e.getBoundingClientRect();return e.closest('#replay-player')&&r.width>0&&r.height>0;})"))=="true","software fullscreen retains timeline, frame controls, timing and save controls");
+            CheckLinePixel("original-finish-line","finish line remains painted in the real native fullscreen window");
+            string fullscreenOutput=Environment.GetEnvironmentVariable("E2E_OUTPUT")??Path.Combine(Environment.CurrentDirectory,"artifacts");Directory.CreateDirectory(fullscreenOutput);
+            using(var fullscreenImage=File.Create(Path.Combine(fullscreenOutput,"embedded-fullscreen.png")))Wait(browser.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,fullscreenImage).ContinueWith(t=>{t.GetAwaiter().GetResult();return true;}));
+            File.WriteAllText(Path.Combine(fullscreenOutput,"native-fullscreen-geometry.json"),JsonSerializer.Serialize(new{screenHeight=SystemParameters.PrimaryScreenHeight,windowHeight=window.ActualHeight,windowWidth=window.ActualWidth,viewHeight=view.ActualHeight,viewWidth=view.ActualWidth,previousViewHeight=originalMonitorHeight,previousImageHeight=originalImageHeight,fullscreenImageHeight,allOuterChromeHidden=chromeBefore.Keys.All(e=>e.Visibility==Visibility.Collapsed),sameVideoDocument=true}));
             Wait(browser.ExecuteScriptAsync("document.querySelector('#original-fullscreen').click()"));
             Until(()=>Wait(browser.ExecuteScriptAsync("!document.querySelector('#replay-player').classList.contains('is-fullscreen')"))=="true","embedded fullscreen exits without replacing replay");
+            Until(()=>!view.PresentationFullscreen,"native fullscreen exit");
+            Check(window.WindowStyle==previousStyle&&ReferenceEquals(view.Parent,previousMonitorParent)&&chromeBefore.All(e=>e.Key.Visibility==e.Value),"exiting restores original window chrome, tab, parent and layout visibility");
+            Check(Wait(browser.ExecuteScriptAsync("window.nativeFullscreenMarker"))=="\"same-recording\"","native fullscreen never reloads the video document or loses judgment memory");
             Wait(browser.ExecuteScriptAsync("window.preservedDraftMarker='same-webview';window.obstacleMonitor.setMode('review')"));
             view.SetActive(false);
             Until(()=>!JsonDocument.Parse(Wait(http.GetStringAsync("/api/native/session"))).RootElement.GetProperty("previewWanted").GetBoolean(),"paused monitor releases preview demand");
@@ -120,7 +139,7 @@ internal static class Program
             using(var screenshot=File.Create(Path.Combine(output,"embedded-monitor.png")))Wait(browser.CoreWebView2.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png,screenshot).ContinueWith(t=>{t.GetAwaiter().GetResult();return true;}));
             view.Suspend();Check(!view.BrowserCreated,"leaving monitor disposes its view and releases monitoring connection");
             Check(hub.Engine.Runs.Count==0&&hub.Engine.DeviceImpulses.Count==0,"opening and closing monitor does not change race results or device events");
-            Console.WriteLine("21 embedded monitor checks passed; synthetic JPEG/MP4 and actual H264 fixture only");return 0;
+            Console.WriteLine("30 embedded monitor checks passed; synthetic JPEG/MP4 and actual H264 fixture only");return 0;
         }catch(Exception ex){Console.Error.WriteLine(ex);return 1;}
         finally{view.Dispose();window.Close();Wait(hub.DisposeAsync().AsTask().ContinueWith(t=>{t.GetAwaiter().GetResult();return true;}));app.Shutdown();}
     }

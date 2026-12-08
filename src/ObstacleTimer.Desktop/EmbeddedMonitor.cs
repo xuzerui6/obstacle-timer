@@ -1,6 +1,8 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 
@@ -17,13 +19,23 @@ public sealed class EmbeddedMonitor : UserControl, IDisposable
     private string profile="";
     private int generation;
     private bool active;
+    private Grid? presentationRoot,previousParent;
+    private Window? presentationWindow;
+    private List<(UIElement Element,Visibility Visibility)>? hiddenChrome;
+    private Thickness rootMargin,monitorMargin;
+    private int previousIndex,previousRow,previousColumn,previousRowSpan,previousColumnSpan;
+    private WindowStyle previousWindowStyle;
+    private ResizeMode previousResizeMode;
+    private WindowState previousWindowState;
+    private Rect previousWindowBounds;
+    public bool PresentationFullscreen { get; private set; }
     public Uri? MonitorAddress=>address;
     public bool BrowserCreated=>browser!=null;
     public EmbeddedMonitor()
     {
         Content=layout;layout.Children.Add(status);
         Loaded+=async(_,_)=>{if(active)await OpenAsync();};
-        Unloaded+=async(_,_)=>await PauseAsync();
+        Unloaded+=async(_,_)=>{if(!PresentationFullscreen)await PauseAsync();};
     }
     public void Configure(int port,string directory)
     {address=new Uri($"http://127.0.0.1:{port}/phone/desktop.html?v={ObstacleTimer.Core.Wire.AppVersion}");profile=Path.Combine(directory,"monitor-webview");}
@@ -53,7 +65,15 @@ public sealed class EmbeddedMonitor : UserControl, IDisposable
             await current.EnsureCoreWebView2Async(environment);
             if(ticket!=generation)return;
             var core=current.CoreWebView2;
-            core.Settings.AreHostObjectsAllowed=false;core.Settings.IsWebMessageEnabled=false;
+            core.Settings.AreHostObjectsAllowed=false;core.Settings.IsWebMessageEnabled=true;
+            core.WebMessageReceived+=(_,e)=>{
+                if(ticket!=generation||!Uri.TryCreate(e.Source,UriKind.Absolute,out var source)||
+                    source.GetLeftPart(UriPartial.Authority)!=address.GetLeftPart(UriPartial.Authority)||source.AbsolutePath!="/phone/desktop.html")return;
+                try{using var message=JsonDocument.Parse(e.WebMessageAsJson);var value=message.RootElement;
+                    if(value.ValueKind==JsonValueKind.Object&&value.TryGetProperty("type",out var type)&&type.ValueKind==JsonValueKind.String&&type.GetString()=="replayFullscreen"&&value.TryGetProperty("open",out var open)&&open.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                        SetPresentationFullscreen(open.GetBoolean());
+                }catch(JsonException){}
+            };
             core.Settings.IsPasswordAutosaveEnabled=false;core.Settings.IsGeneralAutofillEnabled=false;
             core.Settings.AreDevToolsEnabled=false;
             core.NavigationStarting+=(_,e)=>{if(!AllowsNavigation(e.Uri))e.Cancel=true;};
@@ -81,6 +101,30 @@ public sealed class EmbeddedMonitor : UserControl, IDisposable
         }
     }
     public async Task ReloadAsync(){Suspend();await OpenAsync();}
-    public void Suspend(){generation++;var old=browser;browser=null;if(old!=null){layout.Children.Remove(old);old.Dispose();}}
+    private void SetPresentationFullscreen(bool open){
+        if(open==PresentationFullscreen)return;
+        if(open){
+            if(Parent is not Grid parent||Window.GetWindow(this) is not {} window||window.Content is not Grid root)return;
+            PresentationFullscreen=true;presentationWindow=window;presentationRoot=root;previousParent=parent;
+            previousIndex=parent.Children.IndexOf(this);previousRow=Grid.GetRow(this);previousColumn=Grid.GetColumn(this);previousRowSpan=Grid.GetRowSpan(this);previousColumnSpan=Grid.GetColumnSpan(this);
+            rootMargin=root.Margin;monitorMargin=Margin;previousWindowStyle=window.WindowStyle;previousResizeMode=window.ResizeMode;previousWindowState=window.WindowState;previousWindowBounds=window.RestoreBounds;
+            hiddenChrome=root.Children.Cast<UIElement>().Select(e=>(e,e.Visibility)).ToList();
+            parent.Children.Remove(this);foreach(var item in hiddenChrome)item.Element.Visibility=Visibility.Collapsed;
+            root.Margin=new Thickness(0);Margin=new Thickness(0);Grid.SetRow(this,0);Grid.SetColumn(this,0);Grid.SetRowSpan(this,Math.Max(1,root.RowDefinitions.Count));Grid.SetColumnSpan(this,Math.Max(1,root.ColumnDefinitions.Count));root.Children.Add(this);
+            window.WindowState=WindowState.Normal;window.WindowStyle=WindowStyle.None;window.ResizeMode=ResizeMode.NoResize;window.WindowState=WindowState.Maximized;window.PreviewKeyDown+=PresentationKeyDown;
+        }else{
+            var window=presentationWindow;presentationRoot?.Children.Remove(this);
+            if(hiddenChrome!=null)foreach(var item in hiddenChrome)item.Element.Visibility=item.Visibility;
+            if(presentationRoot!=null)presentationRoot.Margin=rootMargin;
+            Margin=monitorMargin;Grid.SetRow(this,previousRow);Grid.SetColumn(this,previousColumn);Grid.SetRowSpan(this,previousRowSpan);Grid.SetColumnSpan(this,previousColumnSpan);
+            if(previousParent!=null)previousParent.Children.Insert(Math.Min(previousIndex,previousParent.Children.Count),this);
+            if(window!=null){window.PreviewKeyDown-=PresentationKeyDown;if(window.IsVisible){window.WindowState=WindowState.Normal;window.WindowStyle=previousWindowStyle;window.ResizeMode=previousResizeMode;
+                if(!previousWindowBounds.IsEmpty){window.Left=previousWindowBounds.Left;window.Top=previousWindowBounds.Top;window.Width=previousWindowBounds.Width;window.Height=previousWindowBounds.Height;}window.WindowState=previousWindowState;}}
+            PresentationFullscreen=false;presentationWindow=null;presentationRoot=null;previousParent=null;hiddenChrome=null;
+        }
+    }
+    private async void PresentationKeyDown(object sender,KeyEventArgs e){if(e.Key!=Key.Escape||!PresentationFullscreen)return;e.Handled=true;
+        try{if(browser?.CoreWebView2!=null)await browser.ExecuteScriptAsync("window.obstacleMonitor?.exitFullscreen()");}catch{}finally{SetPresentationFullscreen(false);}}
+    public void Suspend(){SetPresentationFullscreen(false);generation++;var old=browser;browser=null;if(old!=null){layout.Children.Remove(old);old.Dispose();}}
     public void Dispose()=>Suspend();
 }

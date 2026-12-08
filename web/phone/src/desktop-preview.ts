@@ -192,7 +192,13 @@ function setMonitorMode(mode:string){monitorMode=mode==='review'?'review':'live'
 document.querySelector('#show-live')!.addEventListener('click',()=>setMonitorMode('live'));document.querySelector('#show-review')!.addEventListener('click',()=>setMonitorMode('review'));
 (window as any).obstacleMonitor={setMode:setMonitorMode,pause:()=>{hostActive=false;closeLive();original.pause();return flushDraft();},resume:()=>{hostActive=true;if(monitorMode==='live'){openHfr();connect();}},saveDraft:flushDraft,checkpoint:()=>{(window as any).__draftCheckpoint=0;void flushDraft().then(()=>(window as any).__draftCheckpoint=1,()=>(window as any).__draftCheckpoint=-1);},setHeat:async(id:string)=>{await loadHeatFilter();const select=document.querySelector<HTMLSelectElement>('#heat-filter')!;select.value=id;libraryHeat=id;archiveSignature='';await refreshRecordings();}};
 document.querySelector('#zero-frame')!.addEventListener('click',()=>{original.pause();original.currentTime=(videoZero?.framePtsUs??0)/1e6;});
-setupReplayFullscreen(document.querySelector('#replay-player'),document.querySelector('#original-fullscreen'),()=>requestAnimationFrame(()=>layoutOriginal(displayedSeconds??original.currentTime)));
+const replayFullscreen=setupReplayFullscreen(document.querySelector('#replay-player'),document.querySelector('#original-fullscreen'),()=>requestAnimationFrame(()=>layoutOriginal(displayedSeconds??original.currentTime)));
+(window as any).obstacleMonitor.exitFullscreen=replayFullscreen.close;
+document.querySelector('#player-settings-toggle')!.addEventListener('click',()=>{
+ const open=document.querySelector('#replay-player')!.classList.toggle('show-view-options');
+ const button=document.querySelector('#player-settings-toggle')!;button.textContent=open?'收起设置':'画面设置';button.setAttribute('aria-expanded',String(open));
+ requestAnimationFrame(()=>layoutOriginal(displayedSeconds??original.currentTime));
+});
 document.querySelector<HTMLSelectElement>('#original-zoom')!.addEventListener('change',e=>{originalZoom=Number((e.target as HTMLSelectElement).value);layoutOriginal(displayedSeconds??original.currentTime);scheduleDraft();});
 document.addEventListener('keydown',e=>{if(monitorMode!=='review'||!recordingId||e.altKey||e.ctrlKey||e.metaKey||(e.target as HTMLElement)?.closest('input,textarea,select,button,[role="slider"],[contenteditable]'))return;const key=e.key;if(key==='ArrowLeft'||key==='ArrowRight'||key==='Home'||key===' '){e.preventDefault();if(key===' ')original.paused?void original.play():original.pause();else document.querySelector<HTMLButtonElement>('#'+(key==='Home'?'zero-frame':key==='ArrowLeft'?'previous-frame':'next-frame'))!.click();}});
 let heatSignature='';async function loadHeatFilter(){try{const rows=await responseJson(await fetch('/api/native-view/heats',{signal:AbortSignal.timeout(5000)}));const signature=JSON.stringify(rows.map((r:any)=>[r.id,r.name]));if(signature===heatSignature)return;heatSignature=signature;const select=document.querySelector<HTMLSelectElement>('#heat-filter')!,selected=select.value;select.replaceChildren(new Option('全部组次',''));for(const row of rows){const option=document.createElement('option');option.value=row.id;option.textContent=row.name;select.append(option);}select.value=selected;}catch{document.querySelector('#recording-status')!.textContent='组次筛选暂不可用，录像仍可回放';}}
@@ -231,6 +237,7 @@ function layoutOriginal(seconds:number){
  const pts=timing?.frames?.framePtsUs?.length?selectedNativePts(timing.frames.framePtsUs,seconds):Math.round(seconds*1e6);
  appliedRotation=displayRotation(frameRotation(timing?.frames,pts),originalRotation);
  const size=rotatedSize(w,h,appliedRotation),stage=document.querySelector<HTMLElement>('#video-stage')!,surface=document.querySelector<HTMLElement>('#original-surface')!;
+ stage.style.overflow=originalZoom>1?'auto':'hidden';
  const scale=Math.min(stage.clientWidth/size.width,stage.clientHeight/size.height)*originalZoom;
  surface.style.width=`${size.width*scale}px`;surface.style.height=`${size.height*scale}px`;
  original.style.width=`${w*scale}px`;original.style.height=`${h*scale}px`;original.style.transform=`translate(-50%,-50%) rotate(${appliedRotation}deg)`;original.dataset.rotation=String(appliedRotation);

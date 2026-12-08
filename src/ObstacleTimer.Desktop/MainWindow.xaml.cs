@@ -29,11 +29,16 @@ public partial class MainWindow : Window
     private async void OpenLivePreview(object sender, RoutedEventArgs e)
     {
         MonitorTab.IsSelected=true;
-        string mode=sender is Button button&&button.Content?.ToString()?.Contains("原片")==true?"review":"live";
+        string mode=sender is Button button&&(button.Content?.ToString()?.Contains("录像")==true||button.Content?.ToString()?.Contains("原片")==true)?"review":"live";
         await PhoneMonitor.ShowModeAsync(mode,mode=="review"?selectedHeat:null);
     }
     private async void ReloadMonitor(object sender,RoutedEventArgs e)=>await PhoneMonitor.ReloadAsync();
-    private void MainTabChanged(object sender,SelectionChangedEventArgs e){if(ReferenceEquals(e.OriginalSource,sender))PhoneMonitor?.SetActive(MonitorTab?.IsSelected==true);}
+    private void MainTabChanged(object sender,SelectionChangedEventArgs e){if(!ReferenceEquals(e.OriginalSource,sender))return;
+        bool replay=MonitorTab?.IsSelected==true;PhoneMonitor?.SetActive(replay);
+        if(TimingSummary!=null)TimingSummary.Visibility=replay?Visibility.Collapsed:Visibility.Visible;
+        if(HeaderBrand!=null)HeaderBrand.Visibility=replay?Visibility.Collapsed:Visibility.Visible;
+        if(TitleHeading!=null){TitleHeading.FontSize=replay?20:27;TitleHeading.Text=replay?"障碍计时 · 录像回放":"集体出发 · 人工视频判读";}
+    }
     public MainWindow(TimingHub hub, Func<long>? displayNow = null)
     {
         this.hub = hub; this.displayNow = displayNow ?? Wire.NowUs; InitializeComponent();Title="障碍竞速 · "+Wire.AppVersion;

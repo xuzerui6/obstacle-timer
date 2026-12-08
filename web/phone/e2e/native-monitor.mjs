@@ -95,8 +95,10 @@ try{
   await page.mouse.move(timelineBox.x+timelineBox.width*.8,timelineBox.y+timelineBox.height/2);await page.mouse.down();await page.mouse.move(timelineBox.x+timelineBox.width*.3,timelineBox.y+timelineBox.height/2,{steps:6});await page.mouse.up();
   await until(()=>page.locator('#original-clock').innerText().then(t=>t.includes('12:00:00.')&&!t.includes('正在定位')),'fullscreen timeline updates Timy3 and elapsed');
   assert.match(await page.locator('#original-clock').innerText(),/本组用时：\d/);
-  const fullClock=await page.locator('#original-clock').innerText();await page.locator('#original-zoom').selectOption('2');
+  assert.ok(await page.locator('#video-stage').evaluate(e=>e.clientHeight/innerHeight>=.7),'fullscreen reserves at least 70% height for video');
+  const fullClock=await page.locator('#original-clock').innerText();await page.locator('#player-settings-toggle').click();await page.locator('#original-zoom').selectOption('2');
   assert.equal(await page.locator('#original-clock').innerText(),fullClock);await page.locator('#original-zoom').selectOption('1');
+  await page.locator('#player-settings-toggle').click();
   await page.screenshot({path:join(output,'replay-fullscreen.png')});
   await page.locator('#original-fullscreen').click();
   await until(()=>page.evaluate(()=>!document.fullscreenElement),'visible button exits fullscreen');
