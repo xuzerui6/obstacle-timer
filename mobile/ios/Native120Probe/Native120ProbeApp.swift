@@ -190,8 +190,9 @@ private enum NativeCapturePhase: Equatable {
         if self.acquisitionFPS != acquisitionFPS { self.acquisitionFPS = acquisitionFPS }
         if self.writtenFPS != writtenFPS { self.writtenFPS = writtenFPS }
         let minimum = Double(selectedMode?.fps ?? 120) * CaptureCadence.minimumRateRatio
-        let warnings = [(acquisitionFPS, "采集"), (writtenFPS, "入片")].compactMap { rate, label in
-            rate.map { $0 < minimum } == true ? label : nil
+        let warnings: [String] = [(acquisitionFPS, "采集"), (writtenFPS, "入片")].compactMap { rate, label -> String? in
+            guard let rate, rate < minimum else { return nil }
+            return label
         }
         let warning = warnings.isEmpty ? nil : warnings.joined(separator: "及") + "帧率持续偏低，原片继续保存"
         if cadenceWarning != warning { cadenceWarning = warning }
