@@ -2,7 +2,7 @@ param([string]$Python='python')
 $ErrorActionPreference='Stop'
 $taskRoot=Split-Path $PSScriptRoot -Parent
 $taskDeps=Join-Path $taskRoot '.tools\usb-pair-build'
-$taskSdk=Join-Path $taskRoot '.tools\ios-usb-min'
+$taskSdk=$taskDeps
 $taskOutput=Join-Path $taskRoot 'artifacts\usb-helper'
 $taskWork=Join-Path $taskRoot '.tools\usb-pair-work'
 $taskSource=Join-Path $taskRoot 'usb\auto_pair.py'
@@ -17,13 +17,11 @@ if((Test-Path -LiteralPath $taskManifest) -and (Test-Path -LiteralPath $taskExe)
  if($taskOld.sourceSha256 -eq $taskHash -and $taskOld.requirementsSha256 -eq $taskRequirementsHash -and $taskOld.builderSha256 -eq $taskBuilderHash -and $taskOld.sha256 -eq (Get-FileHash -LiteralPath $taskExe).Hash){Write-Host 'Verified cached USB connection helper';return}
 }
 New-Item -ItemType Directory -Path $taskDeps,$taskOutput,$taskWork -Force|Out-Null
-if(!(Test-Path -LiteralPath (Join-Path $taskSdk 'pymobiledevice3\__init__.py'))){
- & $Python -m pip install --target $taskDeps -r $taskRequirements
+$taskDependencyStamp=Join-Path $taskDeps 'requirements.sha256'
+if(!(Test-Path -LiteralPath $taskDependencyStamp) -or (Get-Content -LiteralPath $taskDependencyStamp -Raw).Trim() -ne $taskRequirementsHash){
+ & $Python -m pip install --upgrade --target $taskDeps -r $taskRequirements
  if($LASTEXITCODE -ne 0){throw 'USB helper dependencies could not be installed'}
- $taskSdk=$taskDeps
-}elseif(!(Test-Path -LiteralPath (Join-Path $taskDeps 'PyInstaller\__init__.py'))){
- & $Python -m pip install --target $taskDeps 'pyinstaller==6.22.3'
- if($LASTEXITCODE -ne 0){throw 'USB helper build tool could not be installed'}
+ $taskRequirementsHash|Set-Content -LiteralPath $taskDependencyStamp -Encoding ASCII
 }
 $taskOldPath=$env:PYTHONPATH
 try{
