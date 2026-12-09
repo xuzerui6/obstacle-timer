@@ -1,8 +1,8 @@
 export function manualBlockReason({recordingId,runner,seconds,seeking,paused,ready,width,height,pts,saving}){
  if(saving)return '正在保存撞线画面，请稍候…';
  if(!recordingId)return '请先打开要复核的录像';
- if(!runner)return '此录像没有可选号码：请核对录像所属组次，或选择已关联比赛的录像';
  if(!Array.isArray(pts)||!pts.length)return '录像的逐帧时间还没读到，请点“重新读取录像时间”';
+ if(!runner)return '此录像没有可选号码：请核对录像所属组次，或选择已关联比赛的录像';
  if(!ready||!width||!height)return '录像画面还没准备好，请稍候';
  if(!paused)return '请先暂停录像，再保存当前撞线帧';
  if(seeking||!Number.isFinite(seconds))return '正在定位所选帧，请等待画面更新';

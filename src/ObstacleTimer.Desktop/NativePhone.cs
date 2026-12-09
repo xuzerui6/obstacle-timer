@@ -129,7 +129,7 @@ public sealed partial class TimingHub
             var clock=ReadNativeClock(id);bool hasAlignment;lock(gate)hasAlignment=store.HasEvidence("native-"+id,"alignment",id);
             c.Response.Headers.CacheControl="no-store";
             JsonElement? alignment=null;lock(gate)if(hasAlignment)alignment=AlignmentWithStart(clock.Index.Alignment,item.HeatId is {} heat?Engine.GetHeat(heat).Start:null);
-            return Results.Json(new{frames=clock.Index.Frames,alignment},Wire.Json);
+            return Results.Json(new{frames=clock.Index.Frames,alignment,evidenceHash=clock.EvidenceHash},Wire.Json);
         });
     }
     private async Task UploadNativeFile(HttpContext c)

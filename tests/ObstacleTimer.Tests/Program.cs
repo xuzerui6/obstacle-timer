@@ -22,6 +22,30 @@ Check(TimyParser.Parse("i 0023 c0 15:44:15,7847 00", "d", "c", now) == null, "ed
 Check(TimyParser.Parse("07:50:43.2", "d", "c", now) == null, "rolling display is not a timing impulse");
 Check(TimyParser.Parse("0001 c0 25:00:00.0000 00", "d", "c", now) == null, "invalid time rejected");
 Check(Impulse("0001 C0 00:00:00.0001 00").DeviceTimeUs == 100, "midnight parsed without wall-clock subtraction");
+var reviewStart = Impulse("0001 C0 12:00:00.0000 00");
+var reviewFinish = Impulse("0001 C1 12:00:02.0000 00");
+var reviewHeat = new Heat { SessionId = "review-session", Start = reviewStart, FinishAuthority = "camera-primary" };
+var reviewRun = new RaceRun { HeatId = reviewHeat.Id, SessionId = reviewHeat.SessionId, Start = reviewStart,
+    FinishEventId = reviewFinish.EventId, BackupElapsedUs = 2_000_000 };
+var reviewFinishEvent = new FinishEvent { Impulse = reviewFinish, RunId = reviewRun.Id };
+reviewHeat.Finishes.Add(reviewFinishEvent);
+var reviewEngine = new RaceEngine("review-session");
+Check(reviewEngine.ReviewPhotocellDeviceUs(reviewHeat, reviewRun) == reviewFinish.DeviceTimeUs,
+    "review navigation exposes the bound raw photocell time");
+reviewFinishEvent.RunId = "other-run";
+Check(reviewEngine.ReviewPhotocellDeviceUs(reviewHeat, reviewRun) == null,
+    "review navigation refuses contradictory runner ownership");
+reviewFinishEvent.RunId = reviewRun.Id;
+reviewFinishEvent.Impulse = reviewFinish with { ConnectionId = "reconnected" };
+Check(reviewEngine.ReviewPhotocellDeviceUs(reviewHeat, reviewRun) == null,
+    "review navigation refuses a photocell from another device connection");
+reviewFinishEvent.Impulse = reviewFinish with { Manual = true };
+Check(reviewEngine.ReviewPhotocellDeviceUs(reviewHeat, reviewRun) == null,
+    "review navigation refuses manual triggers");
+reviewFinishEvent.Impulse = reviewFinish;
+reviewRun.SessionId = "old-session";
+Check(reviewEngine.ReviewPhotocellDeviceUs(reviewHeat, reviewRun) == null,
+    "review navigation refuses a run from another heat session");
 var samples = Enumerable.Range(0, 20).Select(i => new SyncSample(1_000_000 + i * 1000, 1_005_100 + i * 1000, 1_005_200 + i * 1000, 1_000_300 + i * 1000));
 var estimate = SyncEstimator.Estimate("s", samples);
 Check(estimate.OffsetUs == 5000 && estimate.RttUs == 200, "four timestamp offset and RTT");

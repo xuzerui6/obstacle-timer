@@ -11,3 +11,56 @@
 
 #player-settings-toggle{display:none}#replay-player.is-fullscreen .frame-tools{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px;padding:6px 10px}#replay-player.is-fullscreen .timeline-label{grid-column:1/-1;margin:0}#replay-player.is-fullscreen .button-row{min-width:0;gap:6px}#replay-player.is-fullscreen .player-time-row{grid-column:2;gap:0}#replay-player.is-fullscreen .player-time-row p{margin:0}#replay-player.is-fullscreen #original-clock{font-size:16px}#replay-player.is-fullscreen #video-relative-time,#replay-player.is-fullscreen #replay-time-hud,#replay-player.is-fullscreen .frame-setting,#replay-player.is-fullscreen .line-controls,#replay-player.is-fullscreen #reload-timing,#replay-player.is-fullscreen #manual-note{display:none}#replay-player.is-fullscreen #player-settings-toggle{display:inline-block}#replay-player.is-fullscreen.show-view-options .frame-setting,#replay-player.is-fullscreen.show-view-options .line-controls{display:flex}#replay-player.is-fullscreen.show-view-options .line-controls{grid-column:1/-1}#replay-player.is-fullscreen.show-view-options #reload-timing,#replay-player.is-fullscreen.show-view-options #manual-note{display:inline-block}#replay-player.is-fullscreen .quick-judge{padding:7px 10px}#replay-player.is-fullscreen .quick-judge button,#replay-player.is-fullscreen .quick-judge select{padding:7px 9px}#replay-player.is-fullscreen .player-topbar{padding:6px 10px}#replay-player.is-fullscreen .player-topbar span{display:none}@media(max-width:1100px){#replay-player.is-fullscreen .frame-tools{grid-template-columns:1fr}#replay-player.is-fullscreen .player-time-row{grid-column:1}#replay-player.is-fullscreen .frame-tools .button-row{flex-wrap:wrap}}
 #replay-player.is-fullscreen .player-topbar{padding:4px 8px}#replay-player.is-fullscreen .player-topbar button,#replay-player.is-fullscreen .frame-tools button,#replay-player.is-fullscreen .quick-judge button,#replay-player.is-fullscreen .quick-judge select{padding:5px 8px;font-size:14px}#replay-player.is-fullscreen .frame-tools{gap:4px;padding:4px 8px}#replay-player.is-fullscreen .quick-judge{padding:5px 8px}#replay-player.is-fullscreen .player-messages p{margin:2px 0;line-height:1.4}
+
+.replay-picture{display:grid;grid-template-columns:minmax(0,1fr) clamp(135px,20%,200px);grid-template-rows:minmax(0,1fr);min-height:0}
+.judging-roster{min-height:0;min-width:0;display:flex;flex-direction:column;gap:6px;padding:8px;background:#172b39;border-left:1px solid #324452;font-size:13px}
+#judging-roster{min-height:0;overflow:auto;display:grid;gap:4px;align-content:start}
+#judging-roster button{width:100%;text-align:left;padding:5px 7px;overflow-wrap:anywhere;border-left:3px solid #ffce86}
+#judging-roster button[data-state="待采用"]{border-left-color:#86c7ff}
+#judging-roster button[data-state="已采用"]{border-left-color:#99cf7f}
+#judging-roster small{color:inherit;font-size:12px}
+#bib-search{width:110px;padding:5px 7px}
+#manual-status,#adoption-status{color:#ddf3ec}
+#runner-status{color:#ffcd8a}
+#replay-player.is-fullscreen .replay-picture{flex:1;min-height:100px}
+#replay-player.is-fullscreen .replay-picture #video-stage{height:100%;min-height:0}
+@media(max-width:550px){.replay-picture{grid-template-columns:minmax(0,1fr) 115px}.judging-roster{padding:5px}}
+.player-topbar #closing-check{margin-left:auto}
+.player-topbar #original-fullscreen{margin-left:0}
+#closing-dialog{width:min(580px,calc(100% - 32px));max-height:80dvh;overflow:auto;padding:16px;background:#172b39;border:1px solid #446074;border-radius:10px;color:#edf4f7}
+#closing-dialog::backdrop{background:#05090cbf}
+#closing-content h3{font-size:15px;margin-bottom:4px}
+#closing-content ul{margin-top:4px;padding-left:22px;overflow-wrap:anywhere}
+#closing-content section{margin-top:12px}
+.line-controls{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.line-controls label{margin:0}
+#line-preset-name{width:100px}
+#line-presets,#line-preset-name{padding:5px 7px}
+#replay-player.is-fullscreen .frame-tools{grid-template-columns:minmax(0,1fr)}
+#replay-player.is-fullscreen .player-time-row{grid-column:1}
+.judging-roster{contain:size}
+
+/* Fullscreen chrome must stay compact so the video keeps >=70% of screen
+   height (Monitor test): empty status lines take no space, the frame
+   tools keep the two-column layout, and the judge row stays on one line. */
+.player-messages p:empty{display:none}
+#replay-player.is-fullscreen .frame-tools{grid-template-columns:minmax(0,1fr) auto}
+#replay-player.is-fullscreen .player-time-row{grid-column:2}
+#replay-player.is-fullscreen .quick-judge{flex-wrap:nowrap;overflow-x:auto}
+#replay-player.is-fullscreen #bib-search{width:96px;flex:none}
+#replay-player.is-fullscreen .button-row{flex-wrap:nowrap;overflow-x:auto}
+#replay-player.is-fullscreen .player-messages p{margin:0;font-size:13px;line-height:1.3}
+@media (max-height:820px){#replay-player.is-fullscreen .frame-tools{padding:2px 8px;gap:2px}#replay-player.is-fullscreen .quick-judge{padding:3px 8px}#replay-player.is-fullscreen .player-topbar{padding:2px 8px}}
+@media (max-height:820px){
+#replay-player.is-fullscreen .frame-tools{display:flex;align-items:center;gap:6px;padding:2px 8px}
+#replay-player.is-fullscreen .timeline-label{flex:1 1 120px;min-width:80px;display:flex;align-items:center;gap:4px}
+#replay-player.is-fullscreen .timeline-label input{flex:1;min-width:60px}
+#replay-player.is-fullscreen .button-row{flex-wrap:nowrap;overflow-x:auto}
+#replay-player.is-fullscreen .player-time-row{flex:none}
+#replay-player.is-fullscreen .player-messages p{font-size:12px;line-height:1.25}
+}
+@media (max-height:820px){
+#replay-player.is-fullscreen .frame-tools button,#replay-player.is-fullscreen .quick-judge button,#replay-player.is-fullscreen .quick-judge select,#replay-player.is-fullscreen .player-topbar button{padding:3px 6px;font-size:13px}
+#replay-player.is-fullscreen .quick-judge{padding:3px 8px}
+#replay-player.is-fullscreen #original-clock{font-size:14px}
+}

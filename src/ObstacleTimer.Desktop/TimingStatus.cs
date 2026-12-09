@@ -94,26 +94,29 @@ public sealed partial class TimingHub
             if (sync?.RttUs is double rtt) syncLabel += $" · RTT {rtt / 1000d:0.#} ms";
             if (sync?.JitterUs is double jitter) syncLabel += $" · 抖动 {jitter / 1000d:0.#} ms";
 
-            var todo = new List<ReviewTodo>();
-            if (viewed != null)
-            {
-                foreach (var runner in Engine.Members(viewed))
-                {
-                    if (runner.State is RunState.Dns or RunState.Dnf or RunState.Dsq or RunState.Cancelled) continue;
-                    var (latest, adopted) = ManualReviewProgress(runner);
-                    string? state = latest != null && latest != adopted?.ReviewId ? "待采用"
-                        : latest == null && !runner.IsTerminal ? "待判" : null;
-                    if (state != null) todo.Add(new(runner.Id, runner.Athlete.Bib, runner.Athlete.Name, state));
-                }
-            }
-
             var capturing = active == null ? null : CaptureFor(active, null, captures, now);
             var replay = viewed == active && recording == null ? capturing : CaptureFor(viewed, recording, captures, now);
             return new(Engine.TimyOnline, !tokens.IsEmpty, Engine.OnlinePhone != null, Engine.SessionId, syncLabel, queue?.Length,
                 active?.Id, active?.Name, active?.State, capturing, viewed?.Id, viewed?.Name, replay,
                 active == null ? "尚无当前组" : Engine.ArmHeatBlock(active),
-                selected == null ? "请选择组次" : Engine.ArmHeatBlock(selected), todo.AsReadOnly());
+                selected == null ? "请选择组次" : Engine.ArmHeatBlock(selected), ReviewListFor(viewed));
         }
+    }
+
+    // Read under the hub gate so the status bar and recording workspace share the same definition.
+    private IReadOnlyList<ReviewTodo> ReviewListFor(Heat? heat)
+    {
+        var todo = new List<ReviewTodo>();
+        if (heat == null) return todo.AsReadOnly();
+        foreach (var runner in Engine.Members(heat))
+        {
+            if (runner.State is RunState.Dns or RunState.Dnf or RunState.Dsq or RunState.Cancelled) continue;
+            var (latest, adopted) = ManualReviewProgress(runner);
+            string? state = latest != null && latest != adopted?.ReviewId ? "待采用"
+                : latest == null && !runner.IsTerminal ? "待判" : null;
+            if (state != null) todo.Add(new(runner.Id, runner.Athlete.Bib, runner.Athlete.Name, state));
+        }
+        return todo.AsReadOnly();
     }
 
     private CaptureStatus? CaptureFor(Heat? heat, NativeRecording? recording, NativeCaptureState[] captures, long now)

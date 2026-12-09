@@ -65,6 +65,21 @@ public sealed partial class RaceEngine
         r.Revisions.Add(revision);r.Start=h.Start;r.State=RunState.Pending;r.OfficialSource="pending";r.SourceReviewRequired=true;
         h.Version++;Audit(h,"manualRunnerRestored",note);return revision;
     }
+    public long? ReviewPhotocellDeviceUs(Heat heat, RaceRun run)
+    {
+        if (run.HeatId != heat.Id || run.SessionId != heat.SessionId || run.FinishEventId is not { } finishId ||
+            run.State is RunState.Dns or RunState.Dnf or RunState.Dsq or RunState.Cancelled ||
+            heat.Start is not { } start || run.Start?.EventId != start.EventId) return null;
+        var finish = heat.Finishes.Find(item => item.Id == finishId);
+        if (finish == null || finish.Ignored || finish.RunId != run.Id || finish.Issue.Length != 0 ||
+            finish.Impulse is not { Channel: "C1", Manual: false } impulse ||
+            impulse.DeviceId != start.DeviceId || impulse.ConnectionId != start.ConnectionId ||
+            impulse.Source != start.Source || impulse.DeviceTimeUs <= start.DeviceTimeUs) return null;
+        var elapsed = impulse.DeviceTimeUs - start.DeviceTimeUs;
+        return elapsed < 86_400_000_000L &&
+            (heat.FinishAuthority != "camera-primary" || run.BackupElapsedUs == elapsed) ? impulse.DeviceTimeUs : null;
+    }
+
     public ResultRevision AdoptManualBackup(ManualResultCommand command)
     {
         if(ReplayManualResult(command,"backup") is {} replay)return replay;

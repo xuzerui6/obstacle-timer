@@ -76,6 +76,11 @@ internal static class NativePhoneTests
             string heatId=manifest.HeatId!;
             var before=hub.ReadFieldStatus(heatId);
             check(before.PendingReview==1&&before.PendingAdoption==0,"unjudged runner counts once in the desktop list");
+            var closingBefore=await State(client,"/api/native-view/recordings/native-recording/closing-check");
+            check(closingBefore.GetProperty("heatId").GetString()==heatId&&
+                closingBefore.GetProperty("reviewList")[0].GetProperty("state").GetString()=="待判"&&
+                closingBefore.GetProperty("evidenceGaps").GetArrayLength()>0,
+                "read-only closing check includes the current heat's unjudged runner and missing evidence");
             hub.Changed += () => throw new InvalidOperationException("synthetic notification failure");
             var request=new TimingHub.NativeReviewSubmission("manual-fixture",run.Id,8333,0,"manual finish",Convert.ToBase64String([255,216,1,2,255,217]));
             using(var saved=await client.PostAsync("/api/native-view/recordings/native-recording/reviews",Json(request))){saved.EnsureSuccessStatusCode();var row=JsonDocument.Parse(await saved.Content.ReadAsStringAsync()).RootElement;check(row.GetProperty("deviceUs").GetInt64()==43200008333L&&row.GetProperty("elapsedUs").ValueKind==JsonValueKind.Null,"manual review uses exact archived frame clock and never invents a missing start");}
@@ -85,6 +90,13 @@ internal static class NativePhoneTests
             var after=hub.ReadFieldStatus(heatId);
             check(after.PendingReview==0&&after.PendingAdoption==1&&after.ReviewList.Single().RunId==run.Id,
                 "desktop pending counts and runner list switch together after the committed review");
+            int heatVersion=hub.Engine.GetHeat(heatId).Version;
+            var closingSaved=await State(client,"/api/native-view/recordings/native-recording/closing-check");
+            var reviewWorkspace=await State(client,"/api/native-view/recordings/native-recording/reviews");
+            check(closingSaved.GetProperty("reviewList")[0].GetProperty("state").GetString()=="待采用"&&
+                reviewWorkspace.GetProperty("reviewList").GetRawText()==closingSaved.GetProperty("reviewList").GetRawText()&&
+                closingSaved.GetProperty("unmatchedFinishes").GetArrayLength()==0&&hub.Engine.GetHeat(heatId).Version==heatVersion,
+                "the workspace and read-only closing check reuse the status roster without changing heat versions");
             run.State=RunState.Dnf;
             check(hub.ReadFieldStatus(heatId).ReviewList.Count==0,"terminal runners are excluded from the pending counts");
             using(var conflict=await client.PostAsync("/api/native-view/recordings/native-recording/reviews",Json(request with{FramePtsUs=16667})))check(conflict.StatusCode==HttpStatusCode.Conflict,"immutable manual request cannot silently change frames");
