@@ -116,9 +116,14 @@ private struct NativeUploadJob: Codable {
         let fixed = ["frames.json":"frames", "cadence-report.json":"cadence", "capture-session.json":"session", "recording.mp4":"video"]
         let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
         var addedFiles = false
+        // Match the alignment evidence by file name, not URL equality:
+        // directory listings and appendingPathComponent can produce URLs
+        // that differ in standardization, which silently skipped the
+        // alignment upload (iOS CI run #24: uploadCompleteCount=2).
+        let alignmentName = alignment?.1.lastPathComponent
         for file in files {
             let kind: String
-            if file == alignment?.1 { kind = "alignment" }
+            if file.lastPathComponent == alignmentName { kind = "alignment" }
             else if let value = fixed[file.lastPathComponent] { kind = value }
             else if file.lastPathComponent.hasPrefix("manual-review-") && ["json","jpg"].contains(file.pathExtension) {
                 let id = String(file.deletingPathExtension().lastPathComponent.dropFirst("manual-review-".count))
@@ -135,6 +140,22 @@ private struct NativeUploadJob: Codable {
             }.value
             if measured.0 > 0 {
                 job.files.append(NativeUploadFile(kind: kind, name: file.lastPathComponent, length: measured.0, sha256: measured.1))
+                addedFiles = true
+            }
+        }
+        // Alignment evidence must never be left out of the upload set: if the
+        // directory scan somehow missed it, register it explicitly.
+        if let alignmentFile = alignment?.1, !job.files.contains(where: { $0.kind == "alignment" }) {
+            let measured = try await Task.detached(priority: .utility) { () -> (Int64, String) in
+                let input = try FileHandle(forReadingFrom: alignmentFile); defer { try? input.close() }
+                var hash = SHA256(), length: Int64 = 0
+                while let bytes = try input.read(upToCount: 1_048_576), !bytes.isEmpty {
+                    hash.update(data: bytes); length += Int64(bytes.count)
+                }
+                return (length, hash.finalize().map { String(format: "%02x", $0) }.joined())
+            }.value
+            if measured.0 > 0 {
+                job.files.append(NativeUploadFile(kind: "alignment", name: alignmentFile.lastPathComponent, length: measured.0, sha256: measured.1))
                 addedFiles = true
             }
         }
