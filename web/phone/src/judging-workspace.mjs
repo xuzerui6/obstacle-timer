@@ -31,9 +31,11 @@ export function judgingRoster({members,reviewList,results}) {
 }
 
 export function matchingAdoptionReceipt(operation,receipt,recordingId) {
- const command=operation.command;
+ const {command,proof}=operation;
  return operation.action==='adopt'&&receipt?.requestId===command.requestId&&
   receipt.manualVideo?.reviewId===command.reviewId&&receipt.manualVideo?.recordingId===recordingId&&
+  (!proof||receipt.manualVideo.framePtsUs===proof.framePtsUs&&receipt.manualVideo.zeroId===proof.zeroId&&
+   receipt.manualVideo.zeroVersion===proof.zeroVersion)&&
   receipt.revision===command.expectedRevision+1;
 }
 
