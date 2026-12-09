@@ -20,6 +20,7 @@ final class FixtureTrust: NSObject, URLSessionDelegate {
     @MainActor static func wait(_ message: String, _ predicate: () -> Bool, detail: () -> String = { "" }) async throws {
         let deadline = monoUs() + 45_000_000
         while !predicate(), monoUs() < deadline { try await Task.sleep(nanoseconds: 50_000_000) }
+        if !predicate() { print("::error::wait failed: \(message) \(detail())") }
         precondition(predicate(), message + " " + detail()); print("PASS \(message)")
     }
     @MainActor static func main() async throws {
@@ -53,7 +54,7 @@ final class FixtureTrust: NSObject, URLSessionDelegate {
         let interruptedUpdate = interruptedCheckpoint["update"] as! [String: Any]
         precondition(interruptedUpdate["state"] as? String == "failed" && interruptedUpdate["heatId"] as? String == "fixture-heat")
         print("PASS process recovery marks abandoned capture as incomplete and preserves its old group instead of claiming saved")
-        try await wait("recording waits for qualified tracking support", { link.readiness == .ready })
+        try await wait("recording waits for qualified tracking support", { link.readiness == .ready }, detail: { "readiness=\(link.readiness) map=\(String(describing: link.latestMap))" })
         try link.beginRecording(folder: recording)
         let frameClientUs = monoUs()
         try await Task.sleep(nanoseconds: 700_000_000)

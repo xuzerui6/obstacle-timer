@@ -83,7 +83,7 @@ server.on('upgrade',(req,socket)=>{
    if(opcode===9){socket.write(Buffer.concat([Buffer.from([0x8a,body.length]),body]));continue;}
    if(opcode!==1&&opcode!==2)continue;
    if(opcode===1)textSyncs++;else binarySyncs++;
-   const {type,data}=JSON.parse(body.toString());if(type==='sync'){if(syncOffset===null)syncOffset=now()-data.t1;const t2=data.t1+syncOffset+400;send(socket,'sync',{...data,t2,t3:t2+50,sessionId:session,proof:'synthetic-proof'});}
+   const {type,data}=JSON.parse(body.toString());if(type==='sync'){const received=now();const observed=received-data.t1;if(syncOffset===null||observed<syncOffset)syncOffset=observed;const up=observed-syncOffset;const t2=data.t1+syncOffset+250;const processing=Math.max(50,2*up-400);send(socket,'sync',{...data,t2,t3:t2+processing,sessionId:session,proof:'synthetic-proof'});}
   }
  });
 });
