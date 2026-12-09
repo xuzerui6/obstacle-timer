@@ -46,10 +46,12 @@ public sealed partial class TimingHub
         MapNativeVideoZero(app);
         MapManualWorkspace(app);
         app.MapGet("/api/native-view/recordings/{id}/reviews",(string id,HttpContext c)=>{
-            if(!NativeViewer(c))return Results.StatusCode(403);var item=ReadNative(id);
-            lock(gate){var heat=Engine.Heats.FirstOrDefault(h=>h.Id==item.HeatId);
-                return Results.Json(new{members=heat==null?[]:Engine.Members(heat).Select(r=>new{runId=r.Id,bib=r.Athlete.Bib,name=r.Athlete.Name,status=r.State.ToString()}).ToArray(),
-                    reviews=store.NativeRows<NativeManualReview>("nativeManualReview",id).ToArray(),heatId=heat?.Id,heatVersion=heat?.Version,results=heat==null?[]:Engine.Members(heat).Select(ManualRunView).ToArray()},Wire.Json);}
+            if(!NativeViewer(c))return Results.StatusCode(403);
+            lock(gate){var item=ReadNative(id);var heat=Engine.Heats.FirstOrDefault(h=>h.Id==item.HeatId);
+                return Results.Json(new{recordingId=id,members=heat==null?[]:Engine.Members(heat).Select(r=>new{runId=r.Id,bib=r.Athlete.Bib,name=r.Athlete.Name,status=r.State.ToString()}).ToArray(),
+                    reviews=store.NativeRows<NativeManualReview>("nativeManualReview",id).ToArray(),heatId=heat?.Id,heatVersion=heat?.Version,reviewList=ReviewListFor(heat),
+                    startEventId=heat?.Start?.EventId,zeroId=store.NativeRows<NativeVideoZero>("nativeVideoZero",id).LastOrDefault()?.RequestId,
+                    results=heat==null?[]:Engine.Members(heat).Select(r=>ManualRunView(r,heat,item)).ToArray()},Wire.Json);}
         });
         app.MapPost("/api/native-view/recordings/{id}/reviews",async(string id,HttpContext c)=>{
             if(!NativeViewer(c))return Results.StatusCode(403);var item=ReadNative(id);

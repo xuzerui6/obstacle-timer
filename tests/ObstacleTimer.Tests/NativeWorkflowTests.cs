@@ -51,6 +51,7 @@ internal static class NativeWorkflowTests
             var capture=new TimingHub.NativeCaptureState(recording,"native-phone",heat.SessionId,heat.Id,"recording",2,"","0.5.0");
             await Post<JsonElement>(http,"/api/native/capture-state",capture);
             check(heat.RecordingLive,"native lifecycle updates recording flags without requiring browser recording IDs");
+            hub.Inject("0001 C1 12:00:11.0000 00");
             hub.CloseHeatForReview(heat.Id,heat.Version,"group finished, review later");
             var session=await http.GetStringAsync("/api/native/session");check(session.Contains(recording)&&session.Contains("stopRequests"),"closed group retains a capture-scoped stop request");
             await Post<JsonElement>(http,"/api/native/capture-state",capture with{State="saved",Revision=4});
@@ -64,6 +65,11 @@ internal static class NativeWorkflowTests
             await Post<ResultRevision>(http,endpoint+"adopt",adopt);
             heat=hub.Engine.GetHeat(heatId);run=hub.Engine.Get(runId);
             check(run.Revision==adopt.ExpectedRevision+1&&run.ElapsedUs==review.ElapsedUs&&run.OfficialSource=="manual-video"&&heat.State==HeatState.Closed,"explicit native adoption validates proof and atomically confirms a closed-group result exactly once");
+            var closing=JsonSerializer.Deserialize<JsonElement>(await http.GetStringAsync($"/api/native-view/recordings/{recording}/closing-check"),Wire.Json);
+            check(closing.GetProperty("unmatchedFinishes").GetArrayLength()==1&&
+                closing.GetProperty("reviewList").GetArrayLength()==0&&
+                !closing.GetProperty("evidenceGaps").EnumerateArray().Any(item=>item.GetString()!.Contains("截图")),
+                "closing check includes unassigned photocell events and accepts intact adopted screenshots");
             await Post<TimingHub.NativeVideoZero>(http,$"/api/native-view/recordings/{recording}/zeros",new TimingHub.NativeZeroSubmission("new-zero",8333,1));
             check(run.Revision==adopt.ExpectedRevision+1&&run.Revisions.Last().ManualVideo!.ZeroId==zero.RequestId,"new zero never rewrites an adopted result's frozen evidence");
             using(var changed=await http.PostAsync(endpoint+"adopt",Json(adopt with{Note="changed"})))check(changed.StatusCode==HttpStatusCode.Conflict,"immutable adoption rejects changed request contents after successful response");
@@ -89,6 +95,10 @@ internal static class NativeWorkflowTests
             string original=Path.Combine(folder,"native-recordings",recording,"video.mp4");File.WriteAllBytes(original,[7,8,9,4,5,6]);
             using(var corrupted=await http.PostAsync(endpoint+"adopt",Json(command with{RequestId="tampered-original",ExpectedHeatVersion=heat.Version,ExpectedRevision=run.Revision})))
                 check(corrupted.StatusCode==HttpStatusCode.Conflict,"changed original cannot be newly adopted even when upload receipt and frame metadata still exist");
+            File.Delete(Path.Combine(folder,"native-recordings",recording,"desktop-reviews",review.RequestId+".jpg"));
+            var missingImage=JsonSerializer.Deserialize<JsonElement>(await http.GetStringAsync($"/api/native-view/recordings/{recording}/closing-check"),Wire.Json);
+            check(missingImage.GetProperty("evidenceGaps").EnumerateArray().Any(item=>item.GetString()!.Contains("截图缺失"))&&
+                run.State==RunState.Confirmed,"closing check reports a lost adopted screenshot without changing official results");
             ws.Abort();
         }
         await using(var restarted=new TimingHub(folder,TestPorts.Pair(),true)){

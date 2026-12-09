@@ -8,14 +8,18 @@ namespace ObstacleTimer.Desktop;
 
 public sealed partial class TimingHub
 {
-    private object ManualRunView(RaceRun r)
+    private object ManualRunView(RaceRun r) => ManualRunView(r, null, null);
+
+    private object ManualRunView(RaceRun r, Heat? heat, NativeRecording? recording)
     {
         var (latest, adopted) = ManualReviewProgress(r);
         return new { runId = r.Id, bib = r.Athlete.Bib, name = r.Athlete.Name, state = r.State,
             revision = r.Revision, source = r.OfficialSource, elapsedUs = r.ElapsedUs,
             display = r.ElapsedUs is long us ? r.Profile?.Format(us) : null,
             backupElapsedUs = r.BackupElapsedUs, rank = RaceEngine.RankOf(r, Engine.Runs.Where(x => x.HeatId == r.HeatId)),
-            quality = r.Quality, adopted, latestReview = latest };
+            quality = r.Quality, adopted, latestReview = latest,
+            photocellDeviceUs = heat != null && recording?.SessionId == heat.SessionId
+                ? Engine.ReviewPhotocellDeviceUs(heat, r) : null };
     }
 
     private (string? Latest, ManualVideoProof? Adopted) ManualReviewProgress(RaceRun run) =>
@@ -95,6 +99,7 @@ public sealed partial class TimingHub
 
     private void MapManualWorkspace(WebApplication app)
     {
+        MapReviewClosingCheck(app);
         app.MapGet("/api/native-view/heats",(HttpContext c)=>{
             if(!NativeViewer(c))return Results.StatusCode(403);
             lock(gate)return Results.Json(Engine.Heats.Select(h=>new{h.Id,h.Name,h.State,h.Version,hasStart=h.Start!=null}).ToArray(),Wire.Json);
