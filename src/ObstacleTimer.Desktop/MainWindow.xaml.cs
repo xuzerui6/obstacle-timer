@@ -196,23 +196,36 @@ public partial class MainWindow : Window
     private void ApplyFieldStatus(TimingHub.FieldStatus state)
     {
         fieldStatus = state;
-        string connections = $"Timy3 {(state.TimyOnline ? "在线" : "离线")} · 配对凭据 {(state.Paired ? "已签发" : "未签发")} · 手机 {(state.PhoneOnline ? "在线" : "离线")} · 同步 {state.Sync} · 队列 {(state.QueuedCaptures is int count ? $"{count} 段" : "未知")}";
-        string active = state.ActiveHeatId == null ? "当前采集组：无" : $"当前采集组 {state.ActiveHeatName} · {CaptureText(state.ActiveCapture)}";
-        string viewed = state.ViewedCapture != null && (state.ViewedHeatId != state.ActiveHeatId || ViewedRecordingId != null)
-            ? $" · 查看 {state.ViewedHeatName ?? "未关联录像"} · {CaptureText(state.ViewedCapture)}" : "";
-        string arm = state.ActiveHeatState == HeatState.Armed && state.TimyOnline ? "已进入待发令"
-            : state.ArmBlock == null ? "可以进入待发令" : $"发令准备：{state.ArmBlock}";
-        string text = $"{connections}\n{active}{viewed} · {arm} · Timy3 模式、小数位和取整请人工核对";
+        string connections = $"Timy3 {(state.TimyOnline ? "在线" : "离线")} · 手机 {(state.PhoneOnline ? "在线" : "离线")}";
+        string active = state.ActiveHeatId == null ? "采集组 无" : $"采集组 {state.ActiveHeatName}";
+        bool showViewed = state.ViewedCapture != null && (state.ViewedHeatId != state.ActiveHeatId || ViewedRecordingId != null);
+        string viewed = $"查看 {state.ViewedHeatName ?? "未关联录像"}";
+        bool armed = state.ActiveHeatState == HeatState.Armed && state.TimyOnline;
+        string arm = armed ? "等待发令" : state.ActiveHeatState == HeatState.Running ? "已起跑"
+            : state.ArmBlock == null ? "可进入待发令" : "发令受限";
+        string capture = state.ActiveHeatId != null ? $" · {CaptureText(state.ActiveCapture, detailed: false)}"
+            : showViewed ? $" · {viewed} · {CaptureText(state.ViewedCapture, detailed: false)}" : "";
+        string text = $"{connections} · {arm} · {active}{capture}".ReplaceLineEndings(" ");
+
+        string queue = state.QueuedCaptures is int count ? $"{count} 段" : "未知";
+        string tooltip = $"{connections} · 配对凭据 {(state.Paired ? "已签发" : "未签发")}\n同步 {state.Sync} · 队列 {queue}\n{active}";
+        if (state.ActiveHeatId != null) tooltip += $" · {CaptureText(state.ActiveCapture, detailed: true)}";
+        if (showViewed) tooltip += $"\n{viewed} · {CaptureText(state.ViewedCapture, detailed: true)}";
+        string armDetail = state.ArmBlock ?? "可以进入待发令";
+        if (armed) armDetail = "已进入待发令";
+        tooltip += $"\n发令准备：{armDetail}\nTimy3 模式、小数位和取整请人工核对";
+
         string todo = $"待判 {state.PendingReview} ／ 待采用 {state.PendingAdoption}";
         if (FieldStatusText.Text != text) FieldStatusText.Text = text;
+        if (!Equals(FieldStatusText.ToolTip, tooltip)) FieldStatusText.ToolTip = tooltip;
         if (!Equals(ReviewTodoButton.Content, todo)) ReviewTodoButton.Content = todo;
         ReviewTodoButton.IsEnabled = state.ReviewList.Count > 0;
         ArmButton.IsEnabled = state.SelectedArmBlock == null;
         ArmButton.ToolTip = state.SelectedArmBlock;
-        PhoneMonitor.SetFieldSummary(text, todo, ReviewTodoButton.IsEnabled);
+        PhoneMonitor.SetFieldSummary(text, tooltip, todo, ReviewTodoButton.IsEnabled);
     }
 
-    private static string CaptureText(TimingHub.CaptureStatus? capture)
+    private static string CaptureText(TimingHub.CaptureStatus? capture, bool detailed)
     {
         string label = capture?.State switch
         {
@@ -226,8 +239,9 @@ public partial class MainWindow : Window
             "confirmed" => "电脑确认", "verifying" => "已收齐校验中",
             "queued" => "电脑接收未齐", _ => "等待文件回执"
         };
-        string queue = upload.Queue switch { "queued" => "排队", "uploading" => "上传中", "paused" => "已暂停", _ => "未知" };
-        return $"{label} · {receipt} {upload.ConfirmedFiles.Count}/{upload.RequiredFiles} · 上传队列 {queue}";
+        string? queue = upload.Queue switch { "queued" => "排队", "uploading" => "上传中", "paused" => "已暂停", _ => null };
+        if (detailed) return $"{label} · {receipt} {upload.ConfirmedFiles.Count}/{upload.RequiredFiles} · 上传队列 {queue ?? "未知"}";
+        return queue == null ? $"{label} · {receipt}" : $"{label} · {receipt} / {queue}";
     }
 
     private void ShowReviewTodo(object sender, RoutedEventArgs args)

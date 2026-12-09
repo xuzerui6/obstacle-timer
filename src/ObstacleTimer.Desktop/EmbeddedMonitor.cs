@@ -15,15 +15,23 @@ public sealed class EmbeddedMonitor : UserControl, IDisposable
 {
     private readonly Grid layout=new();
     private readonly DockPanel summary = new() { LastChildFill = true, Background = Brushes.DarkSlateGray, Visibility = Visibility.Collapsed };
-    private readonly TextBlock summaryText = new() { Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8) };
-    private readonly Button summaryTodo = new() { Margin = new Thickness(8), VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock summaryText = new()
+    {
+        Foreground = Brushes.White, TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis,
+        Margin = new Thickness(8, 2, 0, 2), VerticalAlignment = VerticalAlignment.Center
+    };
+    private readonly Button summaryTodo = new()
+    {
+        Margin = new Thickness(8, 2, 8, 2), Padding = new Thickness(8, 2, 8, 2), VerticalAlignment = VerticalAlignment.Center
+    };
     public string? ViewedRecordingId { get; private set; }
     public event Action? ReplayChanged;
     public event Action? ReviewTodoRequested;
 
-    public void SetFieldSummary(string text, string todo, bool hasTodo)
+    public void SetFieldSummary(string text, string tooltip, string todo, bool hasTodo)
     {
         if (summaryText.Text != text) summaryText.Text = text;
+        if (!Equals(summaryText.ToolTip, tooltip)) summaryText.ToolTip = tooltip;
         if (!Equals(summaryTodo.Content, todo)) summaryTodo.Content = todo;
         summaryTodo.IsEnabled = hasTodo;
     }

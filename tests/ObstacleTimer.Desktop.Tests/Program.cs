@@ -44,13 +44,15 @@ internal static class Program
             Check(LiveRaceClock.Format(62_345_678)=="01:02.34"&&LiveRaceClock.Format(3_723_450_000)=="01:02:03.45","live clock formats hundredths and hours without wrapping");
             Check(new LiveRaceClock().Read(h,"different-session",clockNow).Text=="—","restart does not invent live elapsed from a previous clock session");
             Check(Find<TextBlock>("LiveClockText").Text=="00:00.00","accepted start initializes shared group live display");
-            clockNow+=1_000_000;PumpClock();
+            // A busy Windows dispatcher can deliver the first render tick after
+            // 80ms. Wait for the observable update before asserting.
+            clockNow+=1_000_000;
+            var clockDeadline=System.Diagnostics.Stopwatch.StartNew();
+            do { PumpClock(); } while(Find<TextBlock>("LiveClockText").Text!="00:01.00"&&clockDeadline.Elapsed<TimeSpan.FromSeconds(3));
             Check(Find<TextBlock>("LiveClockText").Text=="00:01.00","display smoothly fills between USB packets without waiting for list refresh");
             Check(Find<TextBlock>("DeviceClockRaw").Text=="USB原始读数：12:00:00.00"&&Find<TextBlock>("DeviceClockText").Text=="12:00:01.00","raw USB value remains separate from smooth estimated device display");
             hub.Inject("TIMY: 432123450\r");clockNow=hub.GetDeviceClock()!.HostUs;
-            // A busy Windows dispatcher can deliver the first render tick after
-            // 80ms. Wait for the observable update rather than assuming a deadline.
-            var clockDeadline=System.Diagnostics.Stopwatch.StartNew();
+            clockDeadline.Restart();
             do { PumpClock(); } while(Find<TextBlock>("LiveClockText").Text!="00:12.34"&&clockDeadline.Elapsed<TimeSpan.FromSeconds(3));
             Check(Find<TextBlock>("LiveClockText").Text=="00:12.34",$"USB device sample updates elapsed without a full list refresh (actual={Find<TextBlock>("LiveClockText").Text}, status={Find<TextBlock>("LiveClockStatus").Text})");
             Check(Find<TextBlock>("DeviceClockText").Text=="12:00:12.34"&&Find<TextBlock>("DeviceClockStatus").Text.Contains("Timy3"),"Windows shows the USB device time separately from group elapsed");
@@ -61,9 +63,13 @@ internal static class Program
             var note=Find<TextBox>("StatusNote");note.Text="正在输入的裁判原因";note.CaretIndex=4;
             for(int i=0;i<400;i++)Refresh();
             Check(ReferenceEquals(members.SelectedItem,member)&&ReferenceEquals(finishes.SelectedItem,finish)&&ReferenceEquals(heats.SelectedItem,heat),"400 heartbeat refreshes preserve selection and list item identities");
+            var fieldSummary=Find<TextBlock>("FieldStatusText");
             Check(Find<Button>("ReviewTodoButton").Content.ToString()=="待判 2 ／ 待采用 0"&&
-                Find<TextBlock>("FieldStatusText").Text.Contains("队列 未知")&&!Find<Button>("ArmButton").IsEnabled,
+                fieldSummary.ToolTip is string details&&details.Contains("队列 未知")&&!Find<Button>("ArmButton").IsEnabled,
                 "same desktop summary reports the running group's pending counts, unknown queue and start block");
+            Check(fieldSummary.TextWrapping==TextWrapping.NoWrap&&fieldSummary.TextTrimming==TextTrimming.CharacterEllipsis&&
+                !fieldSummary.Text.Contains('\n')&&fieldSummary.Text.Contains("采集组 现场回归")&&fieldSummary.Text.Contains("已起跑"),
+                "field summary fits a single line with the active group and start state");
             Check(note.Text=="正在输入的裁判原因"&&note.CaretIndex==4,"heartbeat never resets typed judge reason or caret");
             Check(Find<Button>("AssignFinishButton").IsEnabled&&!Find<Button>("UndoFinishButton").IsEnabled,"finish actions reflect unbound selection");
             var injection=Task.Run(()=>{
@@ -88,12 +94,13 @@ internal static class Program
             var monitor=Find<EmbeddedMonitor>("PhoneMonitor");
             var fullscreen=typeof(EmbeddedMonitor).GetMethod("SetPresentationFullscreen",BindingFlags.NonPublic|BindingFlags.Instance)!;
             var fullscreenSummary=((Grid)monitor.Content).Children.OfType<DockPanel>().Single();
-            string summary=Find<TextBlock>("FieldStatusText").Text;
+            var fullscreenText=fullscreenSummary.Children.OfType<TextBlock>().Single();
             fullscreen.Invoke(monitor,[true]);
             try
             {
                 Check(monitor.PresentationFullscreen&&fullscreenSummary.Visibility==Visibility.Visible&&
-                    fullscreenSummary.Children.OfType<TextBlock>().Single().Text==summary&&
+                    fullscreenText.Text==fieldSummary.Text&&Equals(fullscreenText.ToolTip,fieldSummary.ToolTip)&&
+                    fullscreenText.TextWrapping==TextWrapping.NoWrap&&fullscreenText.TextTrimming==TextTrimming.CharacterEllipsis&&
                     Equals(fullscreenSummary.Children.OfType<Button>().Single().Content,Find<Button>("ReviewTodoButton").Content),
                     "reparented fullscreen monitor keeps the same field summary and review-list button");
             }
