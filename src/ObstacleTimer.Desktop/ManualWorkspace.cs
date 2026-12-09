@@ -8,10 +8,18 @@ namespace ObstacleTimer.Desktop;
 
 public sealed partial class TimingHub
 {
-    private object ManualRunView(RaceRun r)=>new{runId=r.Id,bib=r.Athlete.Bib,name=r.Athlete.Name,state=r.State,
-        revision=r.Revision,source=r.OfficialSource,elapsedUs=r.ElapsedUs,display=r.ElapsedUs is long us?r.Profile?.Format(us):null,
-        backupElapsedUs=r.BackupElapsedUs,rank=RaceEngine.RankOf(r,Engine.Runs.Where(x=>x.HeatId==r.HeatId)),quality=r.Quality,adopted=r.Revisions.LastOrDefault()?.ManualVideo,
-        latestReview=store.NativeReviewsForRun<NativeManualReview>(r.Id).LastOrDefault()?.RequestId};
+    private object ManualRunView(RaceRun r)
+    {
+        var (latest, adopted) = ManualReviewProgress(r);
+        return new { runId = r.Id, bib = r.Athlete.Bib, name = r.Athlete.Name, state = r.State,
+            revision = r.Revision, source = r.OfficialSource, elapsedUs = r.ElapsedUs,
+            display = r.ElapsedUs is long us ? r.Profile?.Format(us) : null,
+            backupElapsedUs = r.BackupElapsedUs, rank = RaceEngine.RankOf(r, Engine.Runs.Where(x => x.HeatId == r.HeatId)),
+            quality = r.Quality, adopted, latestReview = latest };
+    }
+
+    private (string? Latest, ManualVideoProof? Adopted) ManualReviewProgress(RaceRun run) =>
+        (store.LatestNativeReviewId(run.Id), run.Revisions.LastOrDefault()?.ManualVideo);
 
     public NativeManualReview? LatestNativeReview(string runId){lock(gate)return store.NativeReviewsForRun<NativeManualReview>(runId).LastOrDefault();}
     public int NativeReviewCount(string runId){lock(gate)return store.NativeReviewsForRun<NativeManualReview>(runId).Count;}
@@ -95,7 +103,7 @@ public sealed partial class TimingHub
             if(!NativeViewer(c))return Results.StatusCode(403);
             lock(gate){var heat=Engine.GetHeat(id);return Results.Json(new{heatId=id,heatVersion=heat.Version,heat.Name,heat.State,heat.Profile,
                 results=Engine.Members(heat).Select(ManualRunView).ToArray(),
-                recordings=store.NativeRecordings<NativeRecording>(heat:id,limit:10000).Select(x=>ReadNative(x.RecordingId)).Where(x=>x.HeatId==id).ToArray()},Wire.Json);}
+                recordings=store.NativeRecordings(heat:id,limit:10000)},Wire.Json);}
         });
         foreach(string action in new[]{"adopt","revoke","restore","backup"}){
             string operation=action;

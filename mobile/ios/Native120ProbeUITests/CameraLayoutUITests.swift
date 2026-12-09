@@ -54,4 +54,69 @@ final class CameraLayoutUITests: XCTestCase {
         XCTAssertFalse(action.isEnabled)
         screenshot("portrait-restored")
     }
+    func testRecordingGuardAndScanEntryMatchInRegularAndFullscreen() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        for waiting in [false, true] {
+            app.launchArguments = ["--layout-preview"] + (waiting ? ["--camera-state=waiting"] : [])
+            app.launch()
+            let state = app.staticTexts["cameraFieldState"]
+            let guardReason = app.staticTexts["cameraGuardReason"]
+            let action = app.buttons["primaryCameraAction"]
+            let scanner = app.buttons["cameraPairEntry"]
+            let toggle = app.buttons["cameraFullscreenToggle"]
+            XCTAssertTrue(state.waitForExistence(timeout: 15))
+            for fullscreen in [false, true] {
+                if fullscreen {
+                    toggle.tap()
+                    wait({ toggle.label.contains("退出全屏") }, "fullscreen stays accessible with the guard active")
+                }
+                XCTAssertEqual(state.label, waiting ? "已配对，等待同步" : "未配对")
+                XCTAssertEqual(guardReason.label, waiting ? "等待有效的Timy3 USB锚点" : "请扫描电脑当前二维码")
+                XCTAssertTrue(action.exists); XCTAssertFalse(action.isEnabled)
+                XCTAssertTrue(scanner.isHittable)
+                scanner.tap()
+                let scannerPreview = app.buttons["cameraPairScannerPreview"]
+                XCTAssertTrue(scannerPreview.waitForExistence(timeout: 5))
+                scannerPreview.tap()
+                wait({ scanner.isHittable }, "return to the same camera controls")
+            }
+            app.terminate()
+        }
+    }
+
+    func testReadyRecordingAndIntermediateStatesKeepOnePrimaryAction() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        let fixtures = [
+            ("ready", "可录像", "开启相机并录像", true),
+            ("configuring", "配置中", "停止配置并保留原片", true),
+            ("recording", "录像中 · 实际入片 119.8 fps", "停止录像并检查原片", true),
+            ("recording-offline", "录像中 · 实际入片 119.8 fps", "停止录像并检查原片", true),
+            ("finishing", "停止封装", "正在封装，请稍候", false)
+        ]
+        for (fixture, expected, actionLabel, enabled) in fixtures {
+            app.launchArguments = ["--layout-preview", "--camera-state=" + fixture]
+            app.launch()
+            let toggle = app.buttons["cameraFullscreenToggle"]
+            let state = app.staticTexts["cameraFieldState"]
+            let action = app.buttons["primaryCameraAction"]
+            XCTAssertTrue(state.waitForExistence(timeout: 15))
+            for fullscreen in [false, true] {
+                if fullscreen {
+                    toggle.tap()
+                    wait({ toggle.label.contains("退出全屏") }, "fullscreen exposes the shared controls")
+                }
+                XCTAssertEqual(state.label, expected)
+                XCTAssertTrue(action.label.contains(actionLabel))
+                XCTAssertEqual(action.isEnabled, enabled)
+                XCTAssertEqual(app.buttons["cameraPairEntry"].exists, fixture == "ready")
+                XCTAssertFalse(app.staticTexts["cameraGuardReason"].exists)
+            }
+            app.terminate()
+        }
+    }
+
 }

@@ -61,8 +61,19 @@ internal static class Program
             var note=Find<TextBox>("StatusNote");note.Text="正在输入的裁判原因";note.CaretIndex=4;
             for(int i=0;i<400;i++)Refresh();
             Check(ReferenceEquals(members.SelectedItem,member)&&ReferenceEquals(finishes.SelectedItem,finish)&&ReferenceEquals(heats.SelectedItem,heat),"400 heartbeat refreshes preserve selection and list item identities");
+            Check(Find<Button>("ReviewTodoButton").Content.ToString()=="待判 2 ／ 待采用 0"&&
+                Find<TextBlock>("FieldStatusText").Text.Contains("队列 未知")&&!Find<Button>("ArmButton").IsEnabled,
+                "same desktop summary reports the running group's pending counts, unknown queue and start block");
             Check(note.Text=="正在输入的裁判原因"&&note.CaretIndex==4,"heartbeat never resets typed judge reason or caret");
             Check(Find<Button>("AssignFinishButton").IsEnabled&&!Find<Button>("UndoFinishButton").IsEnabled,"finish actions reflect unbound selection");
+            var injection=Task.Run(()=>{
+                for(int i=3;i<=22;i++)hub.Inject($"{i:0000} C1 12:00:{i:00}.00 00");
+            });
+            while(!injection.IsCompleted)Refresh();
+            injection.GetAwaiter().GetResult();Refresh();
+            Check(finishes.Items.Count==21&&Find<Button>("ReviewTodoButton").Content.ToString()=="待判 2 ／ 待采用 0"&&
+                note.Text=="正在输入的裁判原因"&&note.CaretIndex==4,
+                "concurrent finish injection and WPF refresh preserve group counts and input focus context");
             var run=e.Members(h).Last();hub.AssignFinish(h.Id,h.Finishes[0].Id,run.Id,h.Version,"核对号码");Refresh();
             Check(!Find<Button>("AssignFinishButton").IsEnabled&&Find<Button>("UndoFinishButton").IsEnabled,"binding changes atomically update action availability");
             hub.SetStatus(run.Id,RunState.Dnf,"明确未完成");Refresh();
@@ -72,8 +83,22 @@ internal static class Program
             var bmp=new RenderTargetBitmap((int)window.ActualWidth,(int)window.ActualHeight,96,96,PixelFormats.Pbgra32);bmp.Render(window);var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bmp));using(var file=File.Create(Path.Combine(output,"windows-live-clock.png")))png.Save(file);
             hub.CloseHeatForReview(h.Id,h.Version,"明确保留待复核");Refresh();
             Check(!Find<Button>("CloseGroupButton").IsEnabled&&!Find<Button>("BindVisionButton").IsEnabled&&Find<Button>("ReopenButton").IsEnabled,"closed group disables timing changes and enables explicit reopening");
-            Check(Find<TextBlock>("VisionPipelineStatus").Text.Contains("等待保存确认"),"stop request is visibly distinct from phone save acknowledgment");
+            Check(Find<TextBlock>("FieldStatusText").Text.Contains("等待手机保存确认"),"stop request is visibly distinct from phone save acknowledgment");
             Check(window.Title.Contains(Wire.AppVersion),"Windows title uses shared release version");
+            var monitor=Find<EmbeddedMonitor>("PhoneMonitor");
+            var fullscreen=typeof(EmbeddedMonitor).GetMethod("SetPresentationFullscreen",BindingFlags.NonPublic|BindingFlags.Instance)!;
+            var fullscreenSummary=((Grid)monitor.Content).Children.OfType<DockPanel>().Single();
+            string summary=Find<TextBlock>("FieldStatusText").Text;
+            fullscreen.Invoke(monitor,[true]);
+            try
+            {
+                Check(monitor.PresentationFullscreen&&fullscreenSummary.Visibility==Visibility.Visible&&
+                    fullscreenSummary.Children.OfType<TextBlock>().Single().Text==summary&&
+                    Equals(fullscreenSummary.Children.OfType<Button>().Single().Content,Find<Button>("ReviewTodoButton").Content),
+                    "reparented fullscreen monitor keeps the same field summary and review-list button");
+            }
+            finally { fullscreen.Invoke(monitor,[false]); }
+
             string frozen=Find<TextBlock>("LiveClockText").Text;clockNow+=10_000_000;PumpClock();
             Check(Find<TextBlock>("LiveClockText").Text==frozen&&Find<TextBlock>("LiveClockStatus").Text=="本组已结束","closed group freezes its displayed elapsed");
             var next=hub.PrepareHeat([a.Id],"下一组",new(10000,RoundingMode.Cut,true));Refresh();heats.SelectedItem=heats.Items.OfType<Heat>().Single(x=>x.Id==next.Id);Pump();

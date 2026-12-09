@@ -57,10 +57,7 @@ public sealed partial class Store : IDisposable
             PRAGMA user_version=5;
             """;
         cmd.ExecuteNonQuery();
-        foreach(var folder in Directory.Exists(Path.Combine(directory,"native-recordings"))?Directory.GetDirectories(Path.Combine(directory,"native-recordings")):[]){
-            try{string path=Path.Combine(folder,"manifest.json");if(File.Exists(path)){using var doc=JsonDocument.Parse(File.ReadAllText(path));IndexRecording(doc.RootElement,migration);}}
-            catch(Exception ex)when(ex is IOException or JsonException or KeyNotFoundException){}
-        }
+        ScanNativeManifests(migration);
         migration.Commit();
         using var settings=db.CreateCommand();settings.CommandText="PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;";settings.ExecuteNonQuery();
         }catch{db.Dispose();instanceLock.Dispose();throw;}
@@ -124,14 +121,6 @@ public sealed partial class Store : IDisposable
             index.Parameters.AddWithValue("$version",row.GetProperty("version").GetInt32());index.Parameters.AddWithValue("$json",json);index.ExecuteNonQuery();
         }
     }
-    private void IndexRecording(JsonElement row,SqliteTransaction? tx=null){
-        using var cmd=db.CreateCommand();cmd.Transaction=tx;cmd.CommandText="INSERT OR IGNORE INTO native_recordings VALUES($id,$heat,$created,$json)";
-        cmd.Parameters.AddWithValue("$id",row.GetProperty("recordingId").GetString());
-        cmd.Parameters.AddWithValue("$heat",row.TryGetProperty("heatId",out var heat)&&heat.ValueKind==JsonValueKind.String?(object)heat.GetString()!:DBNull.Value);
-        cmd.Parameters.AddWithValue("$created",row.GetProperty("createdUtc").GetString());cmd.Parameters.AddWithValue("$json",row.GetRawText());cmd.ExecuteNonQuery();
-    }
-    public void IndexRecording(object row)=>IndexRecording(JsonSerializer.SerializeToElement(row,Wire.Json));
-    public List<T> NativeRecordings<T>(string? heat=null,int limit=1000){using var cmd=db.CreateCommand();cmd.CommandText="SELECT json FROM native_recordings WHERE ($heat IS NULL OR heat_id=$heat OR heat_id IS NULL) ORDER BY created DESC LIMIT $limit";cmd.Parameters.AddWithValue("$heat",(object?)heat??DBNull.Value);cmd.Parameters.AddWithValue("$limit",limit);return ReadJsonRows<T>(cmd);}
     public List<T> NativeRows<T>(string kind,string? recording=null,string? id=null){
         string table=kind switch{"nativeVideoZero"=>"native_video_zeros","nativeManualReview"=>"native_manual_reviews",_=>throw new ArgumentException("Unknown native record kind")};
         using var cmd=db.CreateCommand();var predicates=new List<string>();
@@ -155,9 +144,10 @@ public sealed partial class Store : IDisposable
         using var cmd=db.CreateCommand();cmd.CommandText="SELECT json FROM events WHERE kind=$kind ORDER BY rowid";cmd.Parameters.AddWithValue("$kind",kind);
         using var reader=cmd.ExecuteReader();var rows=new List<T>();while(reader.Read())rows.Add(JsonSerializer.Deserialize<T>(reader.GetString(0),Wire.Json)!);return rows;
     }
-    public void AddEvidence(string id, string kind, string runId, string hash, long length, string path)
+    public void AddEvidence(string id, string kind, string runId, string hash, long length, string path, SqliteTransaction? transaction = null)
     {
         using var cmd = db.CreateCommand();
+        cmd.Transaction = transaction;
         cmd.CommandText = "INSERT OR IGNORE INTO evidence VALUES($id,$kind,$run,$hash,$length,$path)";
         cmd.Parameters.AddWithValue("$id", id); cmd.Parameters.AddWithValue("$kind", kind); cmd.Parameters.AddWithValue("$run", runId);
         cmd.Parameters.AddWithValue("$hash", hash); cmd.Parameters.AddWithValue("$length", length); cmd.Parameters.AddWithValue("$path", path); cmd.ExecuteNonQuery();

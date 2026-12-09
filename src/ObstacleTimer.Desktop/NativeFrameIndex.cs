@@ -42,7 +42,7 @@ public sealed class NativeFrameIndex
 
 public sealed partial class TimingHub
 {
-    private sealed record CachedNativeClock(string Key,NativeFrameIndex Index,string EvidenceHash,long Bytes);
+    private sealed record CachedNativeClock(string Key,NativeFrameIndex Index,string EvidenceHash,long Bytes,string FramesReceipt,string AlignmentReceipt);
     private readonly object indexGate=new();
     private readonly Dictionary<string,CachedNativeClock> nativeIndexes=[];
     private readonly LinkedList<string> nativeIndexOrder=[];
@@ -60,7 +60,7 @@ public sealed partial class TimingHub
         string digest=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(frameJson+"\n"+alignmentJson))).ToLowerInvariant();
         var index=new NativeFrameIndex(frames.RootElement,alignment.RootElement);
         long bytes=3L*(frameJson.Length+alignmentJson.Length)+20L*index.Pts.Length;
-        var entry=new CachedNativeClock(key,index,digest,bytes);
+        var entry=new CachedNativeClock(key,index,digest,bytes,framesHash,alignmentHash);
         lock(indexGate){
             nativeIndexes.Remove(id);nativeIndexOrder.Remove(id);
             if(bytes<=128L*1024*1024){nativeIndexes[id]=entry;nativeIndexOrder.AddLast(id);}

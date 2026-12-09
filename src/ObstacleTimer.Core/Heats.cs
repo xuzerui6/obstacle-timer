@@ -164,15 +164,26 @@ public sealed partial class RaceEngine
             heat.Version++;
         }
     }
+    // Legacy browser captures must report their existing heartbeat before arming.
+    private const long RecordingHeartbeatTimeoutUs = 10_000_000;
+
+    public string? ArmHeatBlock(Heat h)
+    {
+        if (h.State is not (HeatState.Preparing or HeatState.Ready)) return "本组当前不能进入待发令";
+        if (h.RequireRecordingBeforeStart && (h.State != HeatState.Ready || !h.RecordingLive || h.RecordingStopped ||
+            clock() - h.RecordingHeartbeatUs > RecordingHeartbeatTimeoutUs))
+            return "手机录像未就绪或状态已过期";
+        if (!TimyOnline) return "Timy3 未连接";
+        if (h.RequireRecordingBeforeStart && OnlinePhone != h.DeviceId) return "终点手机未连接";
+        return Members(h).Any(r => !r.IsTerminal) ? null : "本组没有待出发选手";
+    }
+
     public void ArmHeat(string id)
     {
-        var h = GetHeat(id);
-        if (h.State is not (HeatState.Preparing or HeatState.Ready)) throw new DomainException("本组当前不能进入待发令");
-        if (h.RequireRecordingBeforeStart && (h.State != HeatState.Ready || !h.RecordingLive || h.RecordingStopped || clock() - h.RecordingHeartbeatUs > 10_000_000))
-            throw new DomainException("手机录像未就绪或状态已过期");
-        if (!TimyOnline || h.RequireRecordingBeforeStart && OnlinePhone != h.DeviceId) throw new DomainException("Timy3 或终点手机未连接");
-        if (!Members(h).Any(r => !r.IsTerminal)) throw new DomainException("本组没有待出发选手");
-        h.State = HeatState.Armed; h.Version++;
+        var heat = GetHeat(id);
+        if (ArmHeatBlock(heat) is { } reason) throw new DomainException(reason);
+        heat.State = HeatState.Armed;
+        heat.Version++;
     }
     private void OnHeatImpulse(TimingImpulse impulse)
     {
@@ -181,7 +192,7 @@ public sealed partial class RaceEngine
         {
             if (h.Start != null) { h.Warning = "组内出现额外起跑事件，已记录但未重置共同起跑"; h.Version++; return; }
             if (h.State != HeatState.Armed) return;
-            if (h.RequireRecordingBeforeStart && (!h.RecordingLive || h.RecordingStopped || OnlinePhone != h.DeviceId || clock() - h.RecordingHeartbeatUs > 10_000_000))
+            if (h.RequireRecordingBeforeStart && (!h.RecordingLive || h.RecordingStopped || OnlinePhone != h.DeviceId || clock() - h.RecordingHeartbeatUs > RecordingHeartbeatTimeoutUs))
             { h.State = HeatState.Ready; h.Warning = "起跑时手机录像状态已失效，本次只记录原始事件"; h.Version++; return; }
             h.Start = impulse; h.State = HeatState.Running; h.AcceptingFinishes = true;
             foreach (var r in Members(h).Where(r => !r.IsTerminal)) { r.Start = impulse; r.State = RunState.Running; }

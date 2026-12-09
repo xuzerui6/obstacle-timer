@@ -7,6 +7,10 @@ import Combine
     var body: some Scene { WindowGroup { Native120Screen() } }
 }
 
+private enum NativeCapturePhase: Equatable {
+    case idle, configuring, recording, finishing
+}
+
 @MainActor final class Native120Model: ObservableObject {
     let capture = CaptureEngine()
     let link = NativeTimyLink()
@@ -28,7 +32,26 @@ import Combine
     @Published var report: FrameRateReport?
     @Published var exports: [URL] = []
     @Published var preparing = false
-    @Published var recording = false
+    @Published private var phase: NativeCapturePhase = .idle
+    @Published private(set) var configuration: CaptureConfiguration?
+    @Published private(set) var cadenceWarning: String?
+    @Published private(set) var acquisitionFPS: Double?
+    @Published private(set) var writtenFPS: Double?
+    private var acquisition = CaptureCadence(), written = CaptureCadence()
+    private var configurationAt: Int64?
+    private var captureFailure: String?
+    var recording: Bool { phase == .recording }
+    var captureInProgress: Bool { phase != .idle }
+    var canStop: Bool { phase == .recording || phase == .configuring }
+    var canPair: Bool { !captureInProgress && !link.pairing && !preparing }
+    var selectedMode: CaptureMode? { modes.first { $0.id == modeID && $0.fps == 120 } }
+    var startBlock: String? {
+        if link.pairing { return "正在配对电脑" }
+        if let reason = link.recordingReadiness().reason { return reason }
+        if preparing { return "正在处理，请稍候" }
+        if selectedMode == nil { return "没有可用的120fps相机模式" }
+        return nil
+    }
     @Published var elapsed = 0
     @Published var showExport = false
     @Published var showScanner = false
@@ -64,25 +87,41 @@ import Combine
         NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification).receive(on: DispatchQueue.main).sink { [weak self] _ in
             self?.capture.setDisplayOrientation(NativeCameraOrientation.current)
         }.store(in: &observations)
-        capture.$recording.receive(on: DispatchQueue.main).sink { [weak self] value in self?.recording = value; self?.uploader.paused = value; UIApplication.shared.isIdleTimerDisabled = value }.store(in: &observations)
         link.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &observations)
         uploader.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &observations)
+        link.$pairingRevision.dropFirst().sink { [weak self] _ in
+            Task { await self?.uploader.recover() }
+        }.store(in: &observations)
+        link.$connected.removeDuplicates().filter { $0 }.sink { [weak self] _ in
+            Task { await self?.uploader.recover() }
+        }.store(in: &observations)
         link.$previewWanted.sink { [weak self] in self?.capture.setPreviewEnabled($0) }.store(in: &observations)
         capture.onStream = { [weak self] bytes, key in Task { @MainActor in self?.link.publishStream(bytes, key: key) } }
         link.$stopCaptureIds.sink { [weak self] ids in
-            guard let self, let folder = self.activeFolder, ids.contains(folder.lastPathComponent), self.recording else { return }
+            guard let self, let folder = self.activeFolder, ids.contains(folder.lastPathComponent), self.canStop else { return }
             self.stop()
         }.store(in: &observations)
+        capture.onConfiguration = { [weak self] configuration in
+            guard let self, self.captureInProgress else { return }
+            self.configuration = configuration; self.configurationAt = monoUs()
+        }
+        capture.onCadence = { [weak self] acquisition, written in
+            guard let self, self.canStop else { return }
+            self.acquisition = acquisition; self.written = written
+            self.refreshCadence(now: monoUs())
+        }
         capture.onFirst = { [weak self] _, mode, _ in
-            self?.started = Date(); self?.status = "正在保存原片：\(mode.label)，录完自动同步电脑"
-            if let self, let folder = self.activeFolder { self.lifecycle.change(folder: folder, heatId: self.activeHeat, session: self.activeSession, state: "recording", note: "已收到实际采集帧") }
+            guard let self, self.phase == .configuring, let folder = self.activeFolder else { return }
+            self.phase = .recording; self.started = Date()
+            self.status = "已收到首帧，正在保存原片：\(mode.label)"
+            self.lifecycle.change(folder: folder, heatId: self.activeHeat, session: self.activeSession, state: "recording", note: "已收到实际采集帧")
+        }
+        capture.onStoppingWithError = { [weak self] message in
+            self?.captureFailure = message
+            self?.beginFinishing(note: message)
         }
         capture.onStop = { [weak self] record in self?.finished(record) }
-        capture.onError = { [weak self] message in
-            self?.preparing = false; self?.status = message
-            if let self, let folder = self.activeFolder { self.lifecycle.change(folder: folder, heatId: self.activeHeat, session: self.activeSession, state: "failed", note: message); self.endBackgroundSave() }
-            do { _ = try self?.link.finishRecording() } catch { self?.status = message + "；时间记录保存失败：\(error.localizedDescription)" }
-        }
+        capture.onError = { [weak self] message in self?.failed(message) }
     }
     var layoutPreview: Bool {
         #if DEBUG
@@ -90,6 +129,72 @@ import Combine
         #else
         return false
         #endif
+    }
+    private var layoutState: String? {
+        layoutPreview ? ProcessInfo.processInfo.arguments.first { $0.hasPrefix("--camera-state=") } : nil
+    }
+    var controlReadiness: NativeRecordingReadiness {
+        switch layoutState {
+        case "--camera-state=waiting": return .waitingForAnchor
+        case "--camera-state=ready", "--camera-state=recording", "--camera-state=configuring", "--camera-state=finishing": return .ready
+        default: return layoutPreview ? .unpaired : link.readiness
+        }
+    }
+    private var controlPhase: NativeCapturePhase {
+        switch layoutState {
+        case "--camera-state=configuring": return .configuring
+        case "--camera-state=recording", "--camera-state=recording-offline": return .recording
+        case "--camera-state=finishing": return .finishing
+        default: return phase
+        }
+    }
+    var cameraStateText: String {
+        switch controlPhase {
+        case .configuring: return "配置中"
+        case .recording: return "录像中 · 实际入片 \(Self.fpsText(layoutPreview ? 119.8 : writtenFPS))"
+        case .finishing: return "停止封装"
+        case .idle:
+            switch controlReadiness {
+            case .unpaired: return "未配对"
+            case .ready: return layoutPreview || startBlock == nil ? "可录像" : "无法开录"
+            default: return "已配对，等待同步"
+            }
+        }
+    }
+    var controlBlock: String? {
+        guard controlPhase == .idle else { return nil }
+        return layoutPreview ? controlReadiness.reason : startBlock
+    }
+    var cameraActionLabel: String {
+        switch controlPhase {
+        case .configuring: return "停止配置并保留原片"
+        case .recording: return "停止录像并检查原片"
+        case .finishing: return "正在封装，请稍候"
+        case .idle: return "开启相机并录像"
+        }
+    }
+    var cameraActionEnabled: Bool { controlPhase != .finishing && controlBlock == nil }
+    var cameraActionIsStop: Bool { controlPhase != .idle }
+    var showPairEntry: Bool { controlPhase == .idle }
+    func cameraAction() {
+        guard !layoutPreview else { return }
+        if canStop { stop() } else { start() }
+    }
+    static func fpsText(_ fps: Double?) -> String {
+        fps.map { String(format: "%.1f fps", $0) } ?? "等待测量"
+    }
+    private func refreshCadence(now: Int64) {
+        guard canStop, let configurationAt else { return }
+        let acquisitionFPS = acquisition.rate(at: now, since: configurationAt)
+        let writtenFPS = written.rate(at: now, since: configurationAt)
+        if self.acquisitionFPS != acquisitionFPS { self.acquisitionFPS = acquisitionFPS }
+        if self.writtenFPS != writtenFPS { self.writtenFPS = writtenFPS }
+        let minimum = Double(selectedMode?.fps ?? 120) * CaptureCadence.minimumRateRatio
+        let warnings = [(acquisitionFPS, "采集"), (writtenFPS, "入片")].compactMap { rate, label in
+            rate.map { $0 < minimum } == true ? label : nil
+        }
+        let warning = warnings.isEmpty ? nil : warnings.joined(separator: "及") + "帧率持续偏低，原片继续保存"
+        if cadenceWarning != warning { cadenceWarning = warning }
     }
     func inspect() async {
         guard !permissionsChecked else { return }; permissionsChecked = true
@@ -100,16 +205,19 @@ import Combine
             return
         }
         #endif
+        lifecycle.recover(); Task { await uploader.recover() }
         preparing = true
         let allowed = await AVCaptureDevice.requestAccess(for: .video)
         guard allowed else { preparing = false; status = "相机权限未允许，请在系统设置中为本App开启相机权限"; return }
         modes = capture.modes().filter { $0.fps == 120 }
         modeID = modes.first?.id ?? -1; preparing = false
-        lifecycle.recover(); Task { await uploader.recover() }
         status = modes.isEmpty ? "系统未报告可用120fps后置相机模式；不会降到60fps" : "发现\(modes.count)个120fps模式；点击开始后才开启相机"
     }
     func start() {
-        guard !preparing, !recording, let mode = modes.first(where: { $0.id == modeID }), mode.fps == 120 else { return }
+        guard !layoutPreview, !captureInProgress else { return }
+        if let reason = startBlock { status = reason; return }
+        guard let mode = selectedMode else { return }
+        phase = .configuring
         do {
             let base = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
                 .appendingPathComponent("Native120Runs", isDirectory: true)
@@ -117,21 +225,28 @@ import Combine
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             if let available = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage, available < 268_435_456 { throw failure("可用空间不足256MB，请先保留并转存旧原片，再开始录像") }
             try link.beginRecording(folder: folder)
-            activeFolder = folder; activeHeat = link.currentHeat?.state == "closed" ? nil : link.currentHeat?.id; activeSession = link.sessionID
+            activeFolder = folder; uploader.activeRecordingFolder = folder; uploader.paused = true
+            UIApplication.shared.isIdleTimerDisabled = true
+            activeHeat = link.currentHeat?.state == "closed" ? nil : link.currentHeat?.id; activeSession = link.sessionID
             lifecycle.change(folder: folder, heatId: activeHeat, session: activeSession, state: "starting", note: "正在配置120fps相机")
-            report = nil; exports = []; elapsed = 0; started = nil; preparing = true
+            report = nil; exports = []; elapsed = 0; started = nil; captureFailure = nil
+            configuration = nil; configurationAt = nil; acquisition = CaptureCadence(); written = CaptureCadence()
+            cadenceWarning = nil; acquisitionFPS = nil; writtenFPS = nil
             record = nil; alignment = nil; generator = nil; frameImage = nil; alignedTime = nil; replayZero = nil; generation += 1
             decodedFrameIndex = nil; requestedFrameIndex = nil; seeker = NativeFrameSeek()
             status = "正在配置原生120fps相机…"
-            capture.start(folder: folder, mode: mode, orientation: NativeCameraOrientation.current)
-            preparing = false
-        } catch { preparing = false; status = "无法保存原片：\(error.localizedDescription)" }
+            capture.start(folder: folder, mode: mode, orientation: NativeCameraOrientation.current) { [weak self] in
+                guard let self, self.phase == .configuring, self.activeFolder == folder else { return "录像配置已取消" }
+                return self.link.recordingStartBlock()
+            }
+        } catch { phase = .idle; status = "无法开录：\(error.localizedDescription)" }
     }
     func tick() {
         if recording, let start = started { elapsed = Int(Date().timeIntervalSince(start)) }
         let now = monoUs()
+        refreshCadence(now: now)
         if now - lastLifecycleRetry > 3_000_000 { lastLifecycleRetry = now; Task { await lifecycle.retry() } }
-        if !recording, record != nil, link.connected, now - lastReplayRefresh > 2_000_000 { lastReplayRefresh = now; Task { await refreshReplayBasis() } }
+        if !captureInProgress, record != nil, link.connected, now - lastReplayRefresh > 2_000_000 { lastReplayRefresh = now; Task { await refreshReplayBasis() } }
     }
     static func deviceText(_ us: Int64?) -> String {
         guard let us, us >= 0 else { return "—" }
@@ -139,16 +254,35 @@ import Combine
     }
     static func elapsedText(_ us: Int64?) -> String { us.map { String(format: "%.3f 秒", Double($0)/1_000_000) } ?? "待核验" }
     func stop() {
-        guard recording, !preparing else { return }
-        preparing = true; status = "正在封装原片并读取实际帧时间戳…"
-        if let folder = activeFolder { lifecycle.change(folder: folder, heatId: activeHeat, session: activeSession, state: "stopping", note: status) }
+        guard canStop else { return }
+        beginFinishing(note: "正在封装原片并读取实际帧时间戳…")
+        capture.stop()
+    }
+    private func beginFinishing(note: String) {
+        guard canStop else { return }
+        phase = .finishing; status = note
+        if let folder = activeFolder { lifecycle.change(folder: folder, heatId: activeHeat, session: activeSession, state: "stopping", note: note) }
         if backgroundSave == .invalid { backgroundSave = UIApplication.shared.beginBackgroundTask(withName: "SaveNativeOriginal") { [weak self] in
             self?.status = "后台保存时间已到；原片保留，下次打开后检查恢复报告"; self?.endBackgroundSave()
         } }
-        capture.stop()
+    }
+    private func clearCapture() {
+        endBackgroundSave()
+        activeFolder = nil; activeHeat = nil; activeSession = ""
+        phase = .idle; uploader.activeRecordingFolder = nil; uploader.paused = false
+        UIApplication.shared.isIdleTimerDisabled = false
+    }
+    private func failed(_ message: String) {
+        guard let folder = activeFolder else { return }
+        defer { clearCapture(); Task { await uploader.recover() } }
+        status = captureFailure.map { $0 + "；" + message } ?? message
+        lifecycle.change(folder: folder, heatId: activeHeat, session: activeSession, state: "failed", note: status)
+        do { _ = try link.finishRecording() }
+        catch { status += "；时间记录保存失败：\(error.localizedDescription)" }
     }
     func recoverLastOriginal() {
-        guard !recording, !preparing else { return }
+        guard !captureInProgress, !preparing else { return }
+        Task { await uploader.recover() }
         preparing = true; status = "正在读取上次原片；不会开启相机…"
         record = nil; alignment = nil; generator = nil; frameImage = nil; alignedTime = nil; decodedFrameIndex = nil; generation += 1
         DispatchQueue.global(qos: .userInitiated).async {
@@ -161,8 +295,10 @@ import Combine
                     let date = try? video.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
                     return (video, date ?? .distantPast)
                 }.filter { FileManager.default.fileExists(atPath: $0.0.path) }.sorted { $0.1 > $1.1 }
-                guard let video = originals.first?.0 else { throw failure("没有可恢复原片") }
-                let pts = try MediaFrameIndex.read(video)
+                guard let (video, pts) = originals.lazy.compactMap({ candidate -> (URL, [Int64])? in
+                    guard let pts = try? MediaFrameIndex.read(candidate.0), !pts.isEmpty else { return nil }
+                    return (candidate.0, pts)
+                }).first else { throw failure("没有可读取帧时间戳的原片") }
                 let folder = video.deletingLastPathComponent()
                 let sessionFile = folder.appendingPathComponent("capture-session.json")
                 let metadata = try? readJSON(sessionFile)
@@ -171,18 +307,22 @@ import Combine
                 let reportFile = folder.appendingPathComponent("recovered-cadence-report.json")
                 try JSONEncoder().encode(result).write(to: reportFile, options: .atomic)
                 let recovered = try? CaptureRecord.load(folder)
-                let alignment = try? JSONDecoder().decode(NativeAlignmentArchive.self, from: Data(contentsOf: folder.appendingPathComponent("timy-alignment.json")))
-                let files = [video, reportFile] + [sessionFile, folder.appendingPathComponent("frames.json"), folder.appendingPathComponent("timy-alignment.json")]
-                    .filter { FileManager.default.fileExists(atPath: $0.path) }
                 DispatchQueue.main.async {
+                    let recoveredEvidence = try? NativeOriginalUploader.recoverAlignment(in: folder)
+                    let alignment = recoveredEvidence?.0
+                    let files = [video, reportFile] + ([sessionFile, folder.appendingPathComponent("frames.json")] + (recoveredEvidence.map { [$0.1] } ?? []))
+                        .filter { FileManager.default.fileExists(atPath: $0.path) }
                     self.preparing = false; self.report = result; self.exports = files
                     if let recovered, recovered.pts == pts {
                         self.openReview(recovered, alignment: alignment)
-                        self.lifecycle.change(folder: recovered.folder, heatId: alignment?.heatId, session: alignment?.sessionId ?? self.link.sessionID,
-                            state: "saved", note: "用户恢复原片报告；实际PTS与保存的帧索引一致，原文件保留")
+                        if let alignment, !alignment.sessionId.isEmpty {
+                            self.lifecycle.change(folder: recovered.folder, heatId: alignment.heatId, session: alignment.sessionId,
+                                state: "saved", note: "用户恢复原片报告；实际PTS与保存的帧索引一致，原文件保留")
+                        }
                     }
                     self.status = dropped == nil ? "原片帧率报告已恢复；旧版未保存采集丢帧计数，不判定采集通过，也不恢复计时时钟" :
                         "原片帧率报告已恢复；不补造帧时钟，不生成比赛成绩"
+                    if let reason = alignment?.invalidReason { self.status += "；" + reason }
                 }
             } catch {
                 DispatchQueue.main.async { self.preparing = false; self.status = "原片保留，恢复未完成：\(error.localizedDescription)" }
@@ -192,7 +332,7 @@ import Combine
     private func endBackgroundSave() { if backgroundSave != .invalid { UIApplication.shared.endBackgroundTask(backgroundSave); backgroundSave = .invalid } }
     private func finished(_ record: CaptureRecord) {
         guard activeFolder == record.folder else { return }
-        endBackgroundSave(); preparing = false
+        defer { clearCapture() }
         let result = FrameRateReport(pts: record.pts, dropped: record.dropped)
         report = result
         let file = record.folder.appendingPathComponent("cadence-report.json")
@@ -202,10 +342,15 @@ import Combine
             try JSONEncoder().encode(result).write(to: file, options: .atomic)
             exports = [record.video, record.folder.appendingPathComponent("frames.json"), file] + (alignmentFile.map { [$0] } ?? [])
             openReview(record, alignment: archive)
-            status = "原片和逐帧索引已保存；请选择撞线帧查看Timy3对应时间。掉帧按下方报告保留，不自动生成正式成绩。"
+            status = captureFailure.map { $0 + "；已保存原片和逐帧索引" } ?? "原片和逐帧索引已保存；请选择撞线帧查看Timy3对应时间。"
+            if let reason = archive?.invalidReason { status += "；" + reason }
             lifecycle.change(folder: record.folder, heatId: activeHeat, session: activeSession, state: "saved", note: "手机原片与帧索引已保存；电脑接收单独确认")
             Task { await uploader.enqueue(record.folder) }
-        } catch { status = "原片保留，报告保存失败：\(error.localizedDescription)"; lifecycle.change(folder: record.folder, heatId: activeHeat, session: activeSession, state: "failed", note: status) }
+        } catch {
+            status = "原片保留，报告保存失败：\(error.localizedDescription)"
+            lifecycle.change(folder: record.folder, heatId: activeHeat, session: activeSession, state: "failed", note: status)
+            Task { await uploader.recover() }
+        }
     }
     private func openReview(_ record: CaptureRecord, alignment: NativeAlignmentArchive?) {
         clientBreaks = Array(repeating: 0, count: record.clientTimes.count)
@@ -331,11 +476,15 @@ struct Native120Screen: View {
             .task { await model.inspect() }
             .onReceive(timer) { _ in model.tick() }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
-                if model.recording { model.stop() }
+                if model.canStop { model.stop() }
             }
             .sheet(isPresented: $model.showExport) { Native120Export(files: model.exports) }
             .sheet(isPresented: $model.showScanner) {
-                NativePairScanner { text in model.showScanner = false; Task { await model.link.pair(text) } }
+                if model.layoutPreview {
+                    Button("关闭扫码预览") { model.showScanner = false }.accessibilityIdentifier("cameraPairScannerPreview")
+                } else {
+                    NativePairScanner { text in model.showScanner = false; Task { await model.link.pair(text) } }
+                }
             }
         }
         .statusBar(hidden: fullScreen)
@@ -348,20 +497,19 @@ struct Native120Screen: View {
             Text(model.link.transportLabel).font(.headline)
             Text(model.link.streamStatus).font(.caption).foregroundStyle(.secondary)
             Text(model.uploader.status).font(.callout).foregroundStyle(.secondary)
-            HStack {
-                Button("扫码连接电脑") { model.showScanner = true }.disabled(model.recording || model.preparing)
-                Button("粘贴配对链接") { model.showPairText.toggle() }.disabled(model.recording || model.preparing)
-            }.buttonStyle(.bordered)
+            if let issue = model.uploader.queueIssue { Text(issue).font(.callout).foregroundStyle(.orange) }
+            Button("粘贴配对链接") { model.showPairText.toggle() }
+                .buttonStyle(.bordered).disabled(!model.canPair)
             if model.showPairText {
                 TextField("电脑当前完整配对链接", text: $model.pairingText).textInputAutocapitalization(.never).autocorrectionDisabled()
-                Button("连接电脑") { let text = model.pairingText; model.pairingText = ""; Task { await model.link.pair(text) } }.disabled(model.recording || model.preparing)
+                Button("连接电脑") { let text = model.pairingText; model.pairingText = ""; Task { await model.link.pair(text) } }.disabled(!model.canPair)
             }
             Text("Timy3最新USB读数：\(Native120Model.deviceText(model.link.latestClock?.deviceTimeUs))").monospacedDigit()
             TimelineView(.animation(minimumInterval: 1.0 / 30, paused: model.layoutPreview)) { _ in
                 Text("对齐估算时间：\(Native120Model.deviceText(model.link.liveTime()?.deviceTimeUs))").font(.headline).monospacedDigit()
             }
-            if let map = model.link.latestMap {
-                Text(String(format: "连接往返 %.2fms · 同步波动 %.2fms · 持续更新映射", map.rttUs / 1000, map.jitterUs / 1000)).font(.caption)
+            if let map = model.link.latestMap, map.isFresh(session: model.link.sessionID, now: monoUs()) {
+                Text(String(format: "连接往返 %.2fms · 同步波动 %.2fms", map.rttUs / 1000, map.jitterUs / 1000)).font(.caption)
             }
             Text("当前组：\(model.link.currentHeat?.name ?? "未关联") · 起跑 \(Native120Model.deviceText(model.link.currentHeat?.start?.deviceTimeUs))").font(.callout)
             Text(model.status).accessibilityIdentifier("captureStatus")
@@ -374,21 +522,26 @@ struct Native120Screen: View {
             if !model.modes.isEmpty {
                 Picker("120fps模式", selection: $model.modeID) {
                     ForEach(model.modes) { mode in Text(mode.label).tag(mode.id) }
-                }.disabled(model.recording || model.preparing)
+                }.disabled(model.captureInProgress || model.preparing)
             }
-            if model.recording {
-                Text("录像中 · \(model.elapsed)秒").font(.headline).monospacedDigit()
+            if let configuration = model.configuration {
+                Text(configuration.label).font(.caption).monospacedDigit()
+                if !configuration.matched { Text("相机回读与请求配置不同，已保留原片").font(.caption).foregroundStyle(.orange) }
+            }
+            if model.captureInProgress {
+                Text("采集PTS \(Native120Model.fpsText(model.acquisitionFPS)) · 入片PTS \(Native120Model.fpsText(model.writtenFPS))")
+                    .font(.caption).monospacedDigit()
             }
             if let report = model.report {
                 Group {
                     Text("原片实际帧数：\(report.frames)")
-                    Text("平均采集帧率：\(report.averageFPS.map { String(format: "%.3f fps", $0) } ?? "无有效时间轴")")
+                    Text("原片平均入片帧率：\(report.averageFPS.map { String(format: "%.3f fps", $0) } ?? "无有效时间轴")")
                     Text("P95帧间隔：\(report.p95GapUs.map { String(format: "%.3f ms", Double($0)/1000) } ?? "—")")
                     Text("最大帧间隔：\(report.maximumGapUs.map { String(format: "%.3f ms", Double($0)/1000) } ?? "—")")
                     Text("采集/编码丢帧：\(report.dropped.map(String.init) ?? "未知（旧录像）")")
                 }.font(.callout).monospacedDigit()
             }
-            if model.frameCount > 0, !model.recording {
+            if model.frameCount > 0, !model.captureInProgress {
                 Text(model.replayBasis).font(.caption).foregroundStyle(.secondary)
                 Text(model.frameLabel).font(.caption).monospacedDigit()
                 Slider(value: $model.selectedFrame, in: 0...Double(max(1, model.frameCount - 1)), step: 1)
@@ -407,7 +560,7 @@ struct Native120Screen: View {
                 Button("导出原片与逐帧报告") { model.showExport = true }.buttonStyle(.bordered)
             }
             Button("恢复上次原片报告") { model.recoverLastOriginal() }.buttonStyle(.bordered)
-                .disabled(model.recording || model.preparing)
+                .disabled(model.captureInProgress || model.preparing)
             Text("电脑“原片判读”内监看、设置片段0秒、选帧并确认采用成绩。手机负责120fps录像、补传和辅助回放；原文件保留。人工视频成绩标记精度未验收。").font(.footnote).foregroundStyle(.secondary)
         }
     }
@@ -416,23 +569,48 @@ private struct NativeCameraControls: View {
     @ObservedObject var model: Native120Model
     var showStatus = false
     var body: some View {
-        VStack(spacing: 6) {
-            if showStatus { Text(model.status).font(.caption).lineLimit(2).accessibilityIdentifier("fullscreenCaptureStatus") }
+        VStack(spacing: 5) {
+            HStack(spacing: 12) {
+                Text(model.cameraStateText).font(.title2.bold()).monospacedDigit()
+                    .accessibilityIdentifier("cameraFieldState")
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                if model.showPairEntry {
+                    Spacer(minLength: 0)
+                    Button { model.showScanner = true } label: { Label("扫码配对", systemImage: "qrcode.viewfinder") }
+                        .buttonStyle(.bordered).disabled(!model.canPair)
+                        .accessibilityIdentifier("cameraPairEntry")
+                }
+            }.frame(maxWidth: .infinity)
+            if let reason = model.controlBlock {
+                Text(reason).font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("cameraGuardReason")
+            }
+            if model.captureInProgress {
+                Text(model.uploader.status).font(.caption).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("cameraUploadQueueState")
+                if let warning = model.cadenceWarning {
+                    Text(warning).font(.caption.bold()).foregroundStyle(.orange)
+                }
+                if let warning = model.link.evidenceWarning {
+                    Text(warning).font(.caption).foregroundStyle(.orange).lineLimit(2)
+                }
+                if showStatus, let configuration = model.configuration {
+                    Text(configuration.label + (configuration.matched ? "" : " · 与请求不同"))
+                        .font(.caption).foregroundStyle(configuration.matched ? Color.secondary : Color.orange)
+                    Text("采集PTS \(Native120Model.fpsText(model.acquisitionFPS)) · 电脑监看接收帧率见电脑")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            } else if showStatus && model.controlBlock == nil {
+                Text(model.status).font(.caption).lineLimit(2).accessibilityIdentifier("fullscreenCaptureStatus")
+            }
             if showStatus {
                 HStack { Text("终点线"); Slider(value: $model.finishLine, in: 0...1).accessibilityIdentifier("fullscreenFinishLinePosition"); Button("居中") { model.finishLine = 0.5 } }
             }
-            Button {
-                if model.recording { model.stop() } else { model.start() }
-            } label: {
-                Label(model.preparing ? "正在处理，请稍候…" : model.recording ? "停止录像并检查原片" : "开启相机并录像",
-                      systemImage: model.recording ? "stop.circle.fill" : "video.fill")
+            Button { model.cameraAction() } label: {
+                Label(model.cameraActionLabel, systemImage: model.cameraActionIsStop ? "stop.circle.fill" : "video.fill")
                     .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 5)
             }.buttonStyle(.borderedProminent)
-                .accessibilityIdentifier("primaryCameraAction")
-                .disabled(model.preparing || model.link.pairing || !model.recording && model.modes.isEmpty)
-            Text(model.recording ? "原片120fps目标 · 录完会自动同步到电脑" : "手动开启相机 · 固定120fps目标，不自动降级")
-                .font(.caption).foregroundStyle(.secondary)
-        }.padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 8).background(.regularMaterial)
+                .accessibilityIdentifier("primaryCameraAction").disabled(!model.cameraActionEnabled)
+        }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 8).background(.regularMaterial)
     }
 }
 private struct Native120Export: UIViewControllerRepresentable {

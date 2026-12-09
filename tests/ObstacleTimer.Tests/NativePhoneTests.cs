@@ -1,5 +1,6 @@
 using System.Net;
-using System.Net.Http.Headers;
+using System.Net.WebSockets;
+using Microsoft.Data.Sqlite;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -40,13 +41,29 @@ internal static class NativePhoneTests
             using var origin=new HttpRequestMessage(HttpMethod.Get,"/api/native-view/recordings");origin.Headers.Add("Origin","https://unrelated.invalid");
             using(var denied=await client.SendAsync(origin))check(denied.StatusCode==HttpStatusCode.Forbidden,"untrusted origins cannot browse local race originals");
             check(hub.Engine.Members(heat).Single().Revision==0&&hub.Engine.Members(heat).Single().ElapsedUs==null,"preview and original transfer never generate or alter timing results");
+            var capture = new TimingHub.NativeCaptureState(manifest.RecordingId, manifest.DeviceId, manifest.SessionId, heat.Id,
+                "recording", 1, "", Wire.AppVersion);
+            using (var active = await client.PostAsync("/api/native/capture-state", Json(capture))) active.EnsureSuccessStatusCode();
             hub.CloseHeatForReview(heat.Id,heat.Version,"fixture complete");
+            var waiting = await State(client,"/api/native/session");
+            check(waiting.GetProperty("stopRequests")[0].GetProperty("captureId").GetString()==manifest.RecordingId,
+                "close for review requests stop for the exact capture without issuing an upload receipt");
+            using (var saved = await client.PostAsync("/api/native/capture-state", Json(capture with { State = "saved", Revision = 2 })))
+                saved.EnsureSuccessStatusCode();
+            check((await State(client,"/api/native/session")).GetProperty("stopRequests").GetArrayLength()==0,
+                "phone save acknowledges stop and leaves the original available for resumed transfer");
         }
         await using(var hub=new TimingHub(folder,port,true)){
             await hub.StartAsync();using var client=new HttpClient{BaseAddress=new Uri($"http://127.0.0.1:{port}")};client.DefaultRequestHeaders.Authorization=new("Bearer",await Pair(client,hub,"phone"));
             using(var registered=await client.PostAsync("/api/native/recordings",Json(manifest)))check(registered.IsSuccessStatusCode,"closed prior-session recording resumes after PC restart with the same phone identity");
             var checkpoint=await State(client,"/api/native/recordings/native-recording/video");check(checkpoint.GetProperty("offset").GetInt64()==10,"partial original checkpoint survives PC restart");
-            using(var done=await Chunk(client,10,video.Length-10))check(done.IsSuccessStatusCode,"remaining original bytes complete after restart");
+            string originalDirectory = Path.Combine(folder,"native-recordings",manifest.RecordingId);
+            // Simulate a power loss once the remaining bytes reach disk, before hash and rename.
+            await using (var append = new FileStream(Path.Combine(originalDirectory,"video.mp4.part"),FileMode.Append))
+                await append.WriteAsync(video.AsMemory(10));
+            using(var done=await client.GetAsync("/api/native/recordings/native-recording/video"))
+                check(done.IsSuccessStatusCode,"checkpoint finalizes a full-length partial after restart");
+            // Discard the first receipt. Querying again must return the durable confirmation.
             checkpoint=await State(client,"/api/native/recordings/native-recording/video");check(checkpoint.GetProperty("complete").GetBoolean()&&checkpoint.GetProperty("offset").GetInt64()==video.Length,"computer confirms original only after SHA256 verification");
             using(var replay=await Chunk(client,0,10))check(replay.IsSuccessStatusCode,"replayed completed chunks do not append duplicate bytes");
             using(var original=await client.GetAsync("/api/native-view/recordings/native-recording/video"))check((await original.Content.ReadAsByteArrayAsync()).SequenceEqual(video),"local playback serves the exact verified original");
@@ -55,10 +72,21 @@ internal static class NativePhoneTests
             await UploadJson("frames",new{cameraMappingVerified=true,framePtsUs=new long[]{0,8333,16667},frameClientUs=new long[]{1000000,1008333,1016667}});
             using(var framesOnly=await client.GetAsync("/api/native-view/recordings/native-recording/timing")){framesOnly.EnsureSuccessStatusCode();var data=JsonDocument.Parse(await framesOnly.Content.ReadAsStringAsync()).RootElement;check(data.GetProperty("frames").GetProperty("framePtsUs").GetArrayLength()==3&&data.GetProperty("alignment").ValueKind==JsonValueKind.Null,"manual frame index remains available while clock alignment is missing; elapsed cannot be fabricated");}
             await UploadJson("alignment",new{version=2,sessionId=manifest.SessionId,maps=new[]{new{sessionId=manifest.SessionId,sampledClientUs=1000000,offsetUs=100000,rttUs=1000,jitterUs=0,samples=new[]{1,2,3,4,5}}},anchors=new[]{new{sessionId=manifest.SessionId,hostUs=1100000,deviceTimeUs=43200000000L}}});
-            var run=hub.Engine.Runs.Single();run.State=RunState.Dnf;
+            var run=hub.Engine.Runs.Single();
+            string heatId=manifest.HeatId!;
+            var before=hub.ReadFieldStatus(heatId);
+            check(before.PendingReview==1&&before.PendingAdoption==0,"unjudged runner counts once in the desktop list");
+            hub.Changed += () => throw new InvalidOperationException("synthetic notification failure");
             var request=new TimingHub.NativeReviewSubmission("manual-fixture",run.Id,8333,0,"manual finish",Convert.ToBase64String([255,216,1,2,255,217]));
             using(var saved=await client.PostAsync("/api/native-view/recordings/native-recording/reviews",Json(request))){saved.EnsureSuccessStatusCode();var row=JsonDocument.Parse(await saved.Content.ReadAsStringAsync()).RootElement;check(row.GetProperty("deviceUs").GetInt64()==43200008333L&&row.GetProperty("elapsedUs").ValueKind==JsonValueKind.Null,"manual review uses exact archived frame clock and never invents a missing start");}
-            using(var repeated=await client.PostAsync("/api/native-view/recordings/native-recording/reviews",Json(request)))check(repeated.IsSuccessStatusCode,"retrying the same manual request is idempotent");
+            using(var repeated=await client.PostAsync("/api/native-view/recordings/native-recording/reviews",Json(request)))
+                check(repeated.IsSuccessStatusCode&&JsonDocument.Parse(await repeated.Content.ReadAsStringAsync()).RootElement.GetProperty("version").GetInt32()==1,
+                    "a failed observer leaves the saved judgment and its idempotent receipt intact");
+            var after=hub.ReadFieldStatus(heatId);
+            check(after.PendingReview==0&&after.PendingAdoption==1&&after.ReviewList.Single().RunId==run.Id,
+                "desktop pending counts and runner list switch together after the committed review");
+            run.State=RunState.Dnf;
+            check(hub.ReadFieldStatus(heatId).ReviewList.Count==0,"terminal runners are excluded from the pending counts");
             using(var conflict=await client.PostAsync("/api/native-view/recordings/native-recording/reviews",Json(request with{FramePtsUs=16667})))check(conflict.StatusCode==HttpStatusCode.Conflict,"immutable manual request cannot silently change frames");
             using(var stale=await client.PostAsync("/api/native-view/recordings/native-recording/reviews",Json(request with{RequestId="manual-stale"})))check(stale.StatusCode==HttpStatusCode.Conflict,"manual correction rejects a stale version");
             using(var corrected=await client.PostAsync("/api/native-view/recordings/native-recording/reviews",Json(request with{RequestId="manual-corrected",ExpectedVersion=1,FramePtsUs=16667})))check(corrected.IsSuccessStatusCode,"manual correction appends the new selected frame");
@@ -68,18 +96,34 @@ internal static class NativePhoneTests
             using(var saved=await client.PostAsync(zeroPath,Json(zeroRequest))){saved.EnsureSuccessStatusCode();var z=JsonDocument.Parse(await saved.Content.ReadAsStringAsync()).RootElement;
                 check(z.GetProperty("deviceUs").GetInt64()==43200008333L&&z.GetProperty("proof").GetProperty("frameClientUs").GetInt64()==1008333&&z.GetProperty("timingEvidenceHash").GetString()!.Length==64,"zero frame freezes its historical T0, archived mapping/USB proof and evidence hash, not replay-current clock");}
             using(var repeated=await client.PostAsync(zeroPath,Json(zeroRequest)))check(repeated.IsSuccessStatusCode,"zero request replay is idempotent");
-            using(var conflict=await client.PostAsync(zeroPath,Json(zeroRequest with{FramePtsUs=16667})))check(conflict.StatusCode==HttpStatusCode.Conflict,"zero request cannot change its selected frame");
-            using(var stale=await client.PostAsync(zeroPath,Json(zeroRequest with{RequestId="zero-stale"})))check(stale.StatusCode==HttpStatusCode.Conflict,"concurrent zero edits reject a stale expected version");
+            using(var conflict=await client.PostAsync(zeroPath,Json(zeroRequest with{FramePtsUs=16667})))
+                check(conflict.StatusCode==HttpStatusCode.Conflict&&JsonDocument.Parse(await conflict.Content.ReadAsStringAsync()).RootElement.GetProperty("reason").GetString()=="request-content-conflict",
+                    "changed content under the same zero request ID has its own conflict reason");
+            using var judgeTwo=new HttpClient{BaseAddress=client.BaseAddress};
+            async Task ExpectStale(TimingHub.NativeZeroSubmission submission,bool same,long currentPts)
+            {
+                using var response=await judgeTwo.PostAsync(zeroPath,Json(submission));
+                var rejection=JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+                check(response.StatusCode==HttpStatusCode.Conflict&&rejection.GetProperty("reason").GetString()=="version-stale"&&
+                    rejection.GetProperty("sameBasis").GetBoolean()==same&&rejection.GetProperty("current").GetProperty("framePtsUs").GetInt64()==currentPts,
+                    $"competing zero {submission.RequestId} returns the current frame and same-basis decision");
+            }
+            await ExpectStale(zeroRequest with{RequestId="zero-same"},true,8333);
+            await ExpectStale(zeroRequest with{RequestId="zero-other",FramePtsUs=0},false,8333);
             var zeroReview=request with{RequestId="manual-fixed-zero",ExpectedVersion=2,FramePtsUs=16667,ZeroId="zero-fixture",ZeroVersion=1};
             using(var saved=await client.PostAsync("/api/native-view/recordings/native-recording/reviews",Json(zeroReview))){saved.EnsureSuccessStatusCode();var row=JsonDocument.Parse(await saved.Content.ReadAsStringAsync()).RootElement;
                 check(row.GetProperty("deviceUs").GetInt64()==43200016667L&&row.GetProperty("relativeUs").GetInt64()==8334&&row.GetProperty("zeroDeviceUs").GetInt64()==43200008333L&&row.GetProperty("timingMethod").GetString()=="fixed-zero-pts-v1","manual judgment pins the zero version and uses actual PTS delta rather than a frame-count estimate");}
             using(var changed=await client.PostAsync(zeroPath,Json(new TimingHub.NativeZeroSubmission("zero-new",16667,1))))check(changed.IsSuccessStatusCode,"changing zero appends a version without overwriting its predecessor");
+            await ExpectStale(zeroRequest with{RequestId="zero-second-race",ExpectedVersion=1},false,16667);
+            using(var lost=await judgeTwo.PostAsync(zeroPath,Json(new TimingHub.NativeZeroSubmission("zero-new",16667,1))))
+                check(lost.IsSuccessStatusCode&&JsonDocument.Parse(await lost.Content.ReadAsStringAsync()).RootElement.GetProperty("version").GetInt32()==2,
+                    "lost zero response replays the original ID and content even after its expected version is stale");
             using(var replay=await client.PostAsync("/api/native-view/recordings/native-recording/reviews",Json(zeroReview)))check(replay.IsSuccessStatusCode,"queued review retains its frozen old zero after a newer origin is chosen");
             using(var forged=await client.PostAsync("/api/native-view/recordings/native-recording/reviews",Json(zeroReview with{RequestId="wrong-zero",ExpectedVersion=3,ZeroVersion=2})))check(forged.StatusCode==HttpStatusCode.Conflict,"review cannot mix origin identity and version");
             manual=await State(client,"/api/native-view/recordings/native-recording/reviews");
             check(manual.GetProperty("reviews").GetArrayLength()==3&&manual.GetProperty("reviews")[0].GetProperty("deviceUs").GetInt64()==43200008333L&&run.State==RunState.Dnf&&run.ElapsedUs==null,"origin changes preserve legacy reviews, DNF and adopted results");
             var zeros=await State(client,zeroPath);check(zeros.GetArrayLength()==2,"repeated immutable zero requests never append another version");
-            using(var notFrame=await client.PostAsync(zeroPath,Json(new TimingHub.NativeZeroSubmission("zero-not-frame",12345,2))))check(notFrame.StatusCode==HttpStatusCode.Conflict,"origin must be an actual archived frame, never a seek approximation");
+            using(var notFrame=await client.PostAsync(zeroPath,Json(new TimingHub.NativeZeroSubmission("zero-not-frame",12345,2))))check(notFrame.StatusCode==HttpStatusCode.PreconditionFailed&&JsonDocument.Parse(await notFrame.Content.ReadAsStringAsync()).RootElement.GetProperty("reason").GetString()=="evidence-precondition","frame outside archived evidence has a distinct precondition response");
             using(var registered=await client.PostAsync("/api/native/recordings",Json(manifest with{RecordingId="pending-clock"})))registered.EnsureSuccessStatusCode();
             byte[] pendingFrames=JsonSerializer.SerializeToUtf8Bytes(new{cameraMappingVerified=true,framePtsUs=new long[]{0,8333},frameClientUs=new long[]{1000000,1008333}},Wire.Json);
             foreach(var part in new[]{(kind:"video",bytes:video),(kind:"frames",bytes:pendingFrames)}){
@@ -100,13 +144,57 @@ internal static class NativePhoneTests
                 rotated.EnsureSuccessStatusCode();var row=JsonDocument.Parse(await rotated.Content.ReadAsStringAsync()).RootElement;
                 check(row.GetProperty("displayRotation").GetInt32()==90&&row.GetProperty("framePtsUs").GetInt64()==16667&&row.GetProperty("deviceUs").GetInt64()==43200016667L&&run.State==RunState.Dnf,"rotated evidence preserves exact original PTS, frozen device time and terminal athlete state");
             }
+            // Exercise startup/commit crash windows without changing the existing audit history.
+            string reviewPath="/api/native-view/recordings/native-recording/reviews";
+            string reviewDirectory=Path.Combine(originalDirectory,"desktop-reviews");
+            string lineImage=Path.Combine(reviewDirectory,"line-evidence.jpg");
+            string interruptedTemp=lineImage+".writing-interrupted";
+            File.WriteAllBytes(interruptedTemp,[255,216,1]);
+            Directory.CreateDirectory(lineImage);
+            var lineRequest=zeroReview with{RequestId="line-evidence",ExpectedVersion=4,DisplayRotation=90,FinishLine=.7};
+            using(var interrupted=await client.PostAsync(reviewPath,Json(lineRequest)))
+                check(interrupted.StatusCode==HttpStatusCode.InternalServerError&&(await State(client,reviewPath)).GetProperty("reviews").GetArrayLength()==4,
+                    "failed image rename cannot create a review version");
+            Directory.Delete(lineImage);
+            File.WriteAllBytes(lineImage,[255,216,1]);
+            using(var fault=new SqliteConnection("Data Source="+Path.Combine(folder,"timing.sqlite")))
+            {
+                fault.Open();
+                using var trigger=fault.CreateCommand();
+                trigger.CommandText="CREATE TRIGGER fail_review_commit BEFORE INSERT ON native_manual_reviews BEGIN SELECT RAISE(ABORT,'forced-review-commit-failure'); END";
+                trigger.ExecuteNonQuery();
+                using var failed=await client.PostAsync(reviewPath,Json(lineRequest));
+                check(failed.StatusCode==HttpStatusCode.InternalServerError&&(await State(client,reviewPath)).GetProperty("reviews").GetArrayLength()==4&&
+                    File.ReadAllBytes(lineImage).SequenceEqual(Convert.FromBase64String(lineRequest.ImageBase64))&&
+                    File.Exists(interruptedTemp)&&Directory.GetFiles(reviewDirectory,"line-evidence.jpg.incomplete-*").Length==1,
+                    "interrupted temporary write is ignored and untracked partial JPEG is preserved before atomic rename and failed commit");
+                trigger.CommandText="DROP TRIGGER fail_review_commit";trigger.ExecuteNonQuery();
+            }
             using(var lined=await client.PostAsync("/api/native-view/recordings/native-recording/reviews",Json(zeroReview with{RequestId="line-evidence",ExpectedVersion=4,DisplayRotation=90,FinishLine=.7}))){
                 lined.EnsureSuccessStatusCode();var row=JsonDocument.Parse(await lined.Content.ReadAsStringAsync()).RootElement;
                 check(row.GetProperty("finishLine").GetDouble()==.7&&row.GetProperty("deviceUs").GetInt64()==43200016667L,"finish-line evidence is versioned without changing the chosen frame or frozen device time");
             }
+            byte[] completeImage=File.ReadAllBytes(lineImage);
+            File.WriteAllBytes(lineImage,[255,216,1]);
+            using(var corruptAudit=await client.PostAsync(reviewPath,Json(lineRequest)))
+                check(corruptAudit.StatusCode==HttpStatusCode.Conflict&&File.ReadAllBytes(lineImage).Length==3,
+                    "audited half-written JPEG is reported and never overwritten on a request replay");
+            File.WriteAllBytes(lineImage,completeImage);
+            var lackingSession=(await State(client,"/api/native-view/recordings")).EnumerateArray().Single(r=>r.GetProperty("recordingId").GetString()==manifest.RecordingId);
+            check(lackingSession.GetProperty("upload").GetProperty("state").GetString()!="confirmed","one missing required file blocks computer confirmation even when an old phone job says done");
+            string sessionFile=Path.Combine(originalDirectory,"session.json");
+            File.WriteAllText(sessionFile+".upload.json",JsonSerializer.Serialize(new{length=json.Length,sha256=jsonHash},Wire.Json));
+            File.WriteAllBytes(sessionFile+".part",json);
         }
         await using(var hub=new TimingHub(folder,port,true)){
             await hub.StartAsync();using var client=new HttpClient{BaseAddress=new Uri($"http://127.0.0.1:{port}")};
+            client.DefaultRequestHeaders.Authorization=new("Bearer",await Pair(client,hub,"phone"));
+            async Task<string?> UploadState()=>(await State(client,"/api/native-view/recordings")).EnumerateArray()
+                .Single(r=>r.GetProperty("recordingId").GetString()==manifest.RecordingId).GetProperty("upload").GetProperty("state").GetString();
+            check(await UploadState()=="verifying","all required bytes without all receipts are explicitly pending verification after restart");
+            check((await State(client,"/api/native/recordings/native-recording/session")).GetProperty("complete").GetBoolean()&&
+                await UploadState()=="confirmed","last recovered receipt alone advances the recording to computer confirmed");
+            await VerifySnapshotAndStatus(hub,client,port,manifest,check);
             var zeros=await State(client,"/api/native-view/recordings/native-recording/zeros");
             var reviews=await State(client,"/api/native-view/recordings/native-recording/reviews");
             check(zeros.GetArrayLength()==2&&zeros[0].GetProperty("deviceUs").GetInt64()==43200008333L&&reviews.GetProperty("reviews")[2].GetProperty("zeroVersion").GetInt32()==1,"restarting the host restores every zero and the historical version pinned by a review");
@@ -124,4 +212,122 @@ internal static class NativePhoneTests
         using var invalid=JsonDocument.Parse("""{"invalidFromClientUs":1040000}""");
         check(TimingHub.CalculateNativeFromZero(frameFixture.RootElement,invalid.RootElement,fixedZero,50000).DeviceUs==null,"an invalidated capture interval cannot be bypassed by freezing the zero");
     }
+
+    private static async Task VerifySnapshotAndStatus(TimingHub hub,HttpClient client,int port,TimingHub.NativeRecording previous,Action<bool,string> check)
+    {
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var socket=new ClientWebSocket();
+        socket.Options.SetRequestHeader("Authorization",client.DefaultRequestHeaders.Authorization!.ToString());
+        await socket.ConnectAsync(new Uri($"ws://127.0.0.1:{port}/api/ws"),timeout.Token);
+        async Task<JsonElement> Receive()
+        {
+            using var message=new MemoryStream();
+            var bytes=new byte[4096];WebSocketReceiveResult result;
+            do
+            {
+                result=await socket.ReceiveAsync(new ArraySegment<byte>(bytes),timeout.Token);
+                if(result.MessageType!=WebSocketMessageType.Text)throw new InvalidOperationException("Expected text state push");
+                message.Write(bytes,0,result.Count);
+            }while(!result.EndOfMessage);
+            return JsonSerializer.Deserialize<JsonElement>(message.ToArray(),Wire.Json);
+        }
+        await Receive();
+        var athletes=hub.Engine.Athletes.ToArray();
+        var current=hub.PrepareHeat([athletes[0].Id],"new capture",new(10000,RoundingMode.Cut,true));
+        string recordingId="current-capture";
+        string sessionId=hub.Engine.SessionId;
+        static StringContent Body(object value)=>new(JsonSerializer.Serialize(value,Wire.Json),Encoding.UTF8,"application/json");
+        async Task Post(string route,object value)
+        {
+            using var result=await client.PostAsync(route,Body(value),timeout.Token);result.EnsureSuccessStatusCode();
+        }
+        await Post("/api/native/capture-state",new TimingHub.NativeCaptureState(recordingId,previous.DeviceId,sessionId,current.Id,"recording",1,"",Wire.AppVersion));
+        await Post("/api/native/recordings",previous with{RecordingId=recordingId,SessionId=sessionId,HeatId=current.Id});
+        using(var missing=await client.PostAsync("/api/native-view/recordings/"+recordingId+"/zeros",Body(new TimingHub.NativeZeroSubmission("missing-evidence",0,0)),timeout.Token))
+            check(missing.StatusCode==HttpStatusCode.PreconditionFailed,"registered original without proof cannot be set to zero");
+        foreach(var file in new[]{(Kind:"video",Bytes:new byte[]{1,2,3}),(Kind:"frames",Bytes:Encoding.UTF8.GetBytes("{\"framePtsUs\":[0]}"))})
+        {
+            string sha=Convert.ToHexString(SHA256.HashData(file.Bytes)).ToLowerInvariant();
+            using var upload=await client.PostAsync($"/api/native/recordings/{recordingId}/{file.Kind}?length={file.Bytes.Length}&offset=0&sha256={sha}",new ByteArrayContent(file.Bytes),timeout.Token);
+            upload.EnsureSuccessStatusCode();
+        }
+
+        var status=Wire.Pack("nativeStatus",new {
+            sessionId,sync=new{quality="ready",rttUs=1100,jitterUs=800},
+            queue=new[]{new{captureId=previous.RecordingId,sessionId=previous.SessionId,state="paused"}}
+        });
+        await socket.SendAsync(new ArraySegment<byte>(Encoding.UTF8.GetBytes(status)),WebSocketMessageType.Text,true,timeout.Token);
+        await socket.SendAsync(new ArraySegment<byte>(Encoding.UTF8.GetBytes(Wire.Pack("ping",new{}))),WebSocketMessageType.Text,true,timeout.Token);
+        while((await Receive()).GetProperty("type").GetString()!="pong"){}
+        var historical=hub.ReadFieldStatus(current.Id,previous.RecordingId);
+        check(historical.Paired&&historical.PhoneOnline&&historical.Sync.Contains("RTT")&&historical.QueuedCaptures==1&&
+            historical.ActiveCapture is {CaptureId:"current-capture",State:"recording"}&&historical.ActiveCapture.Upload?.Queue==null&&
+            historical.ViewedCapture is {State:"saved",Upload.Queue:"paused"}&&historical.ViewedCapture.CaptureId==previous.RecordingId&&
+            historical.ArmBlock==null,"current capture, viewed archive and exact queue identity project independently of preview");
+        var expired=hub.ReadFieldStatus(current.Id,previous.RecordingId,Wire.NowUs()+60_000_000);
+        check(expired.Sync=="未知"&&expired.QueuedCaptures==null&&expired.ViewedCapture?.Upload?.Queue==null&&
+            expired.ViewedCapture?.Upload?.State=="confirmed","stale sync and queue become unknown while computer receipts remain confirmed");
+
+        hub.ArmHeat(current.Id);
+        hub.Inject("0001 C0 12:00:00.00 00");
+        var frozen=hub.Snapshot();
+        string runId=current.RunIds.Single();
+        var request=new TimingHub.NativeReviewSubmission("concurrent-review",runId,0,0,"",Convert.ToBase64String([255,216,1,2,255,217]));
+        async Task<NativeReceipt> Save()
+        {
+            using var saved=await client.PostAsync($"/api/native-view/recordings/{recordingId}/reviews",Body(request),timeout.Token);
+            saved.EnsureSuccessStatusCode();
+            var row=JsonSerializer.Deserialize<TimingHub.NativeManualReview>(await saved.Content.ReadAsStringAsync(timeout.Token),Wire.Json)!;
+            return new(row.RequestId,row.Version);
+        }
+        static bool ValidGroup(JsonElement group,string id)
+        {
+            if(group.ValueKind!=JsonValueKind.Object)return false;
+            var heat=group.GetProperty("heat");
+            var runs=group.GetProperty("runs");
+            return heat.GetProperty("id").GetString()==id&&runs.GetArrayLength()==1&&
+                heat.GetProperty("runIds")[0].GetString()==runs[0].GetProperty("id").GetString();
+        }
+        var pushing=Task.Run(async()=>{
+            int previousVersion=0;
+            while(true)
+            {
+                var message=await Receive();
+                if(message.GetProperty("type").GetString()!="state")continue;
+                var snapshot=message.GetProperty("data");
+                var group=snapshot.GetProperty("currentHeat");
+                if(!ValidGroup(group,current.Id)||snapshot.GetProperty("runs").GetArrayLength()!=0)return false;
+                var heat=group.GetProperty("heat");
+                int version=heat.GetProperty("version").GetInt32();
+                if(version<previousVersion)return false;
+                previousVersion=version;
+                if(heat.GetProperty("finishes").GetArrayLength()==20)return true;
+            }
+        },timeout.Token);
+        var injecting=Task.Run(()=>{
+            for(int i=1;i<=20;i++)hub.Inject($"{i:0000} C1 12:00:{i:00}.00 00");
+        },timeout.Token);
+        var reading=Task.Run(async()=>{
+            for(int i=0;i<20;i++)
+            {
+                var remote=JsonSerializer.Deserialize<JsonElement>(await client.GetStringAsync("/api/state",timeout.Token),Wire.Json);
+                var heat=JsonSerializer.Deserialize<JsonElement>(await client.GetStringAsync($"/api/heats/{current.Id}",timeout.Token),Wire.Json);
+                var (desktop,summary)=hub.DesktopRefresh(current.Id);
+                if(!ValidGroup(remote.GetProperty("currentHeat"),current.Id)||!ValidGroup(heat,current.Id)||
+                    !ValidGroup(desktop.GetProperty("currentHeat"),current.Id)||summary.PendingReview+summary.PendingAdoption!=1||
+                    summary.ReviewList.Count!=1||summary.ReviewList[0].RunId!=runId)return false;
+            }
+            return true;
+        },timeout.Token);
+        var receipt=await Save();
+        await injecting;
+        check(await pushing&&await reading&&frozen.GetProperty("currentHeat").GetProperty("heat").GetProperty("finishes").GetArrayLength()==0,
+            "concurrent finish, review, HTTP state/heat, desktop refresh and ordered socket pushes preserve frozen group membership");
+        check(receipt==await Save()&&hub.ReadFieldStatus(current.Id).PendingAdoption==1,
+            "concurrent saved review returns the same idempotent receipt and the desktop counts it once");
+        socket.Abort();
+    }
+
+    private sealed record NativeReceipt(string RequestId,int Version);
+
 }

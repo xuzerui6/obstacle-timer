@@ -45,13 +45,13 @@ public sealed partial class TimingHub
         {
             var s=await JsonSerializer.DeserializeAsync<VisionSubmission>(c.Request.Body,Wire.Json)??throw new DomainException("缺少视觉事件");
             if(s.DeviceId!=Device(c)||!SafeId(s.EventId)||!SafeId(s.RequestId)||s.Clock?.Samples==null||s.Clock.Samples.Length>120)throw new DomainException("视觉事件身份或采样无效");
-            var result=Mutate("visionCandidate",()=>Engine.SubmitVision(s,VerifyNetwork(s)));
+            var result=Mutate("visionCandidate",()=>Detached(Engine.SubmitVision(s,VerifyNetwork(s))));
             await c.Response.WriteAsJsonAsync(new{accepted=true,result},Wire.Json);
         });
         app.MapPost("/api/vision-candidates/offline",async(HttpContext c)=>{
             var s=await JsonSerializer.DeserializeAsync<VisionSubmission>(c.Request.Body,Wire.Json)??throw new DomainException("缺少补检候选");
             if(s.DeviceId!=Device(c)||!SafeId(s.EventId)||!SafeId(s.RequestId)||s.Origin is not ("offline" or "manual")||s.Clock!=null)throw new DomainException("补检候选不能提供或伪造计时时钟");
-            var result=Mutate("offlineCandidate",()=>Engine.SubmitVision(s,false));
+            var result=Mutate("offlineCandidate",()=>Detached(Engine.SubmitVision(s,false)));
             await c.Response.WriteAsJsonAsync(new{accepted=true,result},Wire.Json);
         });
         app.MapPost("/api/vision-events/{id}/correspondence",async(string id,HttpContext c)=>

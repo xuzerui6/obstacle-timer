@@ -11,7 +11,7 @@ public sealed partial class TimingHub
     public sealed record NativeRecordingLink(string RecordingId,string HeatId,string RequestId,string Note);
     private NativeCaptureState[] NativeCaptureStates()=>store.NativeStates<NativeCaptureState>().ToArray();
     private object[] NativeStopRequests(string phone){lock(gate)return NativeCaptureStates().Where(s=>s.DeviceId==phone&&s.HeatId!=null&&s.State is "starting" or "recording" or "stopping")
-        .Where(s=>Engine.Heats.Any(h=>h.Id==s.HeatId&&h.StopRecordingRequested)).Select(s=>(object)new{heatId=s.HeatId,captureId=s.CaptureId}).ToArray();}
+        .Where(s=>Engine.Heats.Any(h=>h.Id==s.HeatId&&h.DeviceId==s.DeviceId&&h.SessionId==s.SessionId&&h.StopRecordingRequested)).Select(s=>(object)new{heatId=s.HeatId,captureId=s.CaptureId}).ToArray();}
     private void MapNativeLifecycle(WebApplication app)
     {
         app.MapPost("/api/native/capture-state",async(HttpContext c)=>{
@@ -31,7 +31,7 @@ public sealed partial class TimingHub
                 Heat? heat=state.HeatId==null?null:Engine.GetHeat(state.HeatId);
                 if(heat!=null&&(heat.DeviceId!=device||heat.SessionId!=state.SessionId))throw new DomainException("录像状态不属于该组次");
                 // Persist before publishing flags. No video, START or score is synthesized.
-                Mutate("nativeCaptureFlags",()=>{
+                CommitMutation("nativeCaptureFlags",()=>{
                 if(heat!=null){var all=NativeCaptureStates().Where(s=>s.CaptureId!=state.CaptureId).Append(state).Where(s=>s.HeatId==heat.Id).ToArray();
                     heat.RecordingLive=all.Any(s=>s.State is "starting" or "recording" or "stopping");
                     heat.RecordingSaveConfirmed=!heat.RecordingLive&&all.Any(s=>s.State=="saved");
@@ -51,10 +51,23 @@ public sealed partial class TimingHub
             if(c.Request.ContentLength is not (>0 and <=16384))return Results.StatusCode(413);
             var link=await JsonSerializer.DeserializeAsync<NativeRecordingLink>(c.Request.Body,Wire.Json,c.RequestAborted)??throw new DomainException("缺少组次关联");
             if(link.RecordingId!=id||!SafeId(link.RequestId)||link.Note==null||link.Note.Length>2000)throw new DomainException("原片关联请求无效");
-            lock(gate){var item=ReadNative(id);var existing=store.NativeLink<NativeRecordingLink>(id);
+            var item = ReadNative(id);
+            lock (gate)
+            {
+                var replay = store.NativeLink<NativeRecordingLink>(id);
+                if (replay != null)
+                {
+                    if (replay != link) throw new DomainException("原片已经补关联，禁止覆盖历史");
+                    return Results.Json(replay, Wire.Json);
+                }
+                if (item.HeatId != null || store.NativeRows<NativeManualReview>("nativeManualReview", id).Count > 0)
+                    throw new DomainException("原片已有归属或判读，不能直接改组");
+            }
+            var clock = ReadNativeClock(id);
+            lock(gate){var existing=store.NativeLink<NativeRecordingLink>(id);
                 if(existing!=null){if(existing!=link)throw new DomainException("原片已经补关联，禁止覆盖历史");return Results.Json(existing,Wire.Json);}
                 if(item.HeatId!=null||store.NativeRows<NativeManualReview>("nativeManualReview",id).Count>0)throw new DomainException("原片已有归属或判读，不能直接改组");
-                var h=Engine.GetHeat(link.HeatId);var clock=ReadNativeClock(id);
+                var h=Engine.GetHeat(link.HeatId);
                 if(h.Start==null||h.SessionId!=item.SessionId||h.DeviceId!=item.DeviceId)throw new DomainException("组次缺少同会话起跑，不能关联");
                 var time=CalculateNativeFrame(clock.Index.Frames,AlignmentWithStart(clock.Index.Alignment,h.Start),clock.Index.Pts[0]);
                 if(time.DeviceUs==null)throw new DomainException("原片没有与该起跑同连接的历史时间依据");

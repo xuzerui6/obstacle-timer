@@ -17,13 +17,14 @@ public sealed partial class Store
 public sealed partial class TimingHub
 {
     public void ExportAudit(string path){
-        lock(gate){var body=new{appVersion=Wire.AppVersion,schema=5,nativeApiVersion=2,exportedUtc=DateTimeOffset.UtcNow,
+        JsonElement body;
+        lock (gate) body = JsonSerializer.SerializeToElement(new {appVersion=Wire.AppVersion,schema=5,nativeApiVersion=2,exportedUtc=DateTimeOffset.UtcNow,
             quality="人工视频／精度未验收",heats=Engine.Heats,runs=Engine.Runs,deviceImpulses=Engine.DeviceImpulses,
-            bindings=Engine.BindingHistory,recordings=store.NativeRecordings<NativeRecording>(limit:int.MaxValue),
+            bindings=Engine.BindingHistory,recordings=store.NativeRecordings(limit:int.MaxValue),
             associations=store.ReadEvents<NativeRecordingLink>("nativeRecordingAssociated"),
             zeros=store.NativeRows<NativeVideoZero>("nativeVideoZero"),reviews=store.NativeRows<NativeManualReview>("nativeManualReview"),
-            captures=NativeCaptureStates(),captureHistory=store.ReadEvents<NativeCaptureState>("nativeCaptureState")};
-            File.WriteAllText(path,JsonSerializer.Serialize(body,new JsonSerializerOptions(Wire.Json){WriteIndented=true}));}
+            captures=NativeCaptureStates(),captureHistory=store.ReadEvents<NativeCaptureState>("nativeCaptureState")}, Wire.Json);
+        File.WriteAllText(path, JsonSerializer.Serialize(body, new JsonSerializerOptions(Wire.Json) { WriteIndented = true }));
     }
     public string BackupWorkspace(){
         lock(gate){
