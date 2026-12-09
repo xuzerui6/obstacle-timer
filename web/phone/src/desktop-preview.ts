@@ -576,7 +576,17 @@ original.addEventListener('seeking',()=>{
  watchPresentedFrame();updateManualButton();
 });
 original.addEventListener('seeked',()=>{
- controlledSeekTime=undefined;scheduleDraft();updateManualButton();
+ controlledSeekTime=undefined;scheduleDraft();
+ // 'seeked' means the frame at currentTime is decoded and displayed.
+ // Controlled seeks land inside the target frame's interval, so that
+ // displayed frame is the expected one. Confirm it here instead of
+ // depending solely on requestVideoFrameCallback, which can stall
+ // when the compositor presents no new frame (e.g. headless
+ // fullscreen); the callback still refines the exact media time
+ // whenever it fires.
+ const expected=presentation.expectedPts;
+ if(expected!=null){presentation.present(presentation.generation,expected/1e6);displayedSeconds=expected/1e6;showOriginalTime(displayedSeconds);}
+ watchPresentedFrame();updateManualButton();
  if(!original.requestVideoFrameCallback)showOriginalTime(original.currentTime);
 });
 original.addEventListener('timeupdate',()=>{if(!original.seeking&&!original.requestVideoFrameCallback)showOriginalTime(original.currentTime);});
