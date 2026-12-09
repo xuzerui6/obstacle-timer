@@ -9,7 +9,7 @@ using ObstacleTimer.Desktop;
 
 internal static class NativeWorkflowTests
 {
-    public static async Task Run(Action<bool,string> check)
+    public static async Task Run(Action<bool,string> check, bool automatic = false)
     {
         string folder=Path.Combine(Path.GetTempPath(),"native-workspace-"+Wire.Id()),runId="",heatId="";
         var pending=new List<Task>();
@@ -42,7 +42,13 @@ internal static class NativeWorkflowTests
             async Task Upload(string kind,object value){byte[] bytes=kind=="video"?(byte[])value:JsonSerializer.SerializeToUtf8Bytes(value,Wire.Json);string sha=Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();using var response=await http.PostAsync($"/api/native/recordings/{recording}/{kind}?offset=0&length={bytes.Length}&sha256={sha}",new ByteArrayContent(bytes));response.EnsureSuccessStatusCode();}
             await Upload("video",new byte[]{1,2,3,4,5,6});
             await Upload("frames",new{cameraMappingVerified=true,framePtsUs=new long[]{0,8333,50000},frameClientUs=new[]{client,client+8333,client+50000}});
-            await Upload("alignment",new{version=2,sessionId=heat.SessionId,clockImplementation="fixture",maps=new[]{new{sessionId=heat.SessionId,sampledClientUs=client,offsetUs=offset,rttUs=2000,jitterUs=offsets[^1]-offsets[0],samples}},anchors=new[]{clock},start=heat.Start});
+            if(automatic){
+                long sampled=samples.Max(s=>s.T4);var fit=NativeAutoSync.Estimate(samples,sampled)!;
+                await Upload("alignment",new{version=3,sessionId=heat.SessionId,clockImplementation="fixture-auto-v1",maps=new[]{new{
+                    sessionId=heat.SessionId,sampledClientUs=sampled,algorithm=NativeAutoSync.Algorithm,offsetUs=fit.OffsetUs,
+                    rttUs=fit.RttUs,jitterUs=fit.JitterUs,driftPpm=fit.DriftPpm,fitResidualUs=fit.FitResidualUs,
+                    sampleSpanUs=fit.SampleSpanUs,driftState=fit.DriftState,samples=fit.Samples}},anchors=new[]{clock},start=heat.Start});
+            }else await Upload("alignment",new{version=2,sessionId=heat.SessionId,clockImplementation="fixture",maps=new[]{new{sessionId=heat.SessionId,sampledClientUs=client,offsetUs=offset,rttUs=2000,jitterUs=offsets[^1]-offsets[0],samples}},anchors=new[]{clock},start=heat.Start});
             var zero=await Post<TimingHub.NativeVideoZero>(http,$"/api/native-view/recordings/{recording}/zeros",new TimingHub.NativeZeroSubmission("native-zero",0,0));
             check(zero.DeviceUs!=null&&zero.Proof!=null,"native zero retains real PC-issued signed clock samples and audited USB anchor");
             var reviewRequest=new TimingHub.NativeReviewSubmission("native-review",runId,8333,0,"finish",Convert.ToBase64String([255,216,3,4,255,217]),zero.RequestId,zero.Version);

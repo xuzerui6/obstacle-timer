@@ -190,6 +190,8 @@ await NativePhoneTests.Run(Check);
 ManualResultTests.Run(Check,Reject);
 OptionalNotesTests.Run(Check);
 await NativeWorkflowTests.Run(Check);
+NativeAutoSyncTests.Run(Check);
+await NativeWorkflowTests.Run(Check, automatic: true);
 await HighFrameRateTests.Run(Check);
 await HeatManagementTests.Run(Check, Reject);
 Console.WriteLine($"\n{passed} checks passed. Test data: {directory}");

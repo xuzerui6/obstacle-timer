@@ -56,10 +56,13 @@ public sealed partial class TimingHub
             throw new DomainException("历史同步样本未通过电脑凭据校验");
         var offsets=samples.Select(s=>((double)s.T2-s.T1+s.T3-s.T4)/2).Order().ToArray();
         double median=offsets[offsets.Length/2],rtt=samples.Min(s=>(double)s.T4-s.T1-(s.T3-s.T2));
-        if(Math.Abs(proof.Map.GetProperty("offsetUs").GetDouble()-median)>.001||Math.Abs(proof.Map.GetProperty("rttUs").GetDouble()-rtt)>.001||
-            Math.Abs(proof.Map.GetProperty("jitterUs").GetDouble()-(offsets[^1]-offsets[0]))>.001)
+        bool auto=proof.Map.TryGetProperty("algorithm",out var algorithm)&&algorithm.ValueKind!=JsonValueKind.Null;
+        if(!auto&&(Math.Abs(proof.Map.GetProperty("offsetUs").GetDouble()-median)>.001||Math.Abs(proof.Map.GetProperty("rttUs").GetDouble()-rtt)>.001||
+            Math.Abs(proof.Map.GetProperty("jitterUs").GetDouble()-(offsets[^1]-offsets[0]))>.001))
             throw new DomainException("历史映射参数与原同步样本不符");
-        long mapped=(long)Math.Floor(proof.FrameClientUs+median+.5);
+        double automaticOffset=auto?NativeClockMapping.OffsetAt(proof.Map,proof.FrameClientUs):median;
+        if(!double.IsFinite(automaticOffset))throw new DomainException("自动对时参数与原始同步记录不符");
+        long mapped=(long)Math.Floor(proof.FrameClientUs+automaticOffset+.5);
         if(clock.Index.ClientAt(zero.FramePtsUs)!=proof.FrameClientUs||mapped!=proof.MappedHostUs||proof.DelayCorrectionUs!=0||
             zero.DeviceUs!=original.DeviceTimeUs+mapped-original.HostUs||review.ZeroVersion!=zero.Version||review.ZeroPtsUs!=zero.FramePtsUs||review.ZeroDeviceUs!=zero.DeviceUs)
             throw new DomainException("固定基准与采集帧/原始USB时间不能对应");

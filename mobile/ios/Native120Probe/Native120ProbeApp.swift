@@ -492,7 +492,7 @@ struct Native120Screen: View {
     }
     private var details: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("120fps · 电脑统一判读 0.5.3").font(.title2.bold())
+            Text("120fps · 自动对时 0.5.4").font(.title2.bold())
             Text("不使用Safari采集，不插帧，不自动降级。录完后按实际原片PTS检查帧率。").foregroundStyle(.secondary)
             Text(model.link.status).font(.callout)
             Text(model.link.transportLabel).font(.headline)
@@ -511,6 +511,10 @@ struct Native120Screen: View {
             }
             if let map = model.link.latestMap, map.isFresh(session: model.link.sessionID, now: monoUs()) {
                 Text(String(format: "连接往返 %.2fms · 同步波动 %.2fms", map.rttUs / 1000, map.jitterUs / 1000)).font(.caption)
+                if map.algorithm == NativeClockMap.autoAlgorithm {
+                    Text(map.driftState == "tracking" ? "自动对时中 · 已跟踪走时变化" : map.driftState == "unstable" ? "通信有波动 · 使用最近有效对时" : "自动对时中 · 正在积累走时记录").font(.caption)
+                    Text("USB与相机固定延迟尚未校准；以上数值不代表计时误差").font(.caption).foregroundStyle(.secondary)
+                }
             }
             Text("当前组：\(model.link.currentHeat?.name ?? "未关联") · 起跑 \(Native120Model.deviceText(model.link.currentHeat?.start?.deviceTimeUs))").font(.callout)
             Text(model.status).accessibilityIdentifier("captureStatus")

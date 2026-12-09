@@ -9,7 +9,7 @@ namespace ObstacleTimer.Core;
 public static class Wire
 {
     public const int Protocol = 4;
-    public const string AppVersion = "0.7.9";
+    public const string AppVersion = "0.7.10";
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }

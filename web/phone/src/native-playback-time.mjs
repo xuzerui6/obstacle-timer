@@ -9,7 +9,9 @@ export function nativePlaybackTime(data,seconds){
  if(!Number.isSafeInteger(client)||client<=0||a.invalidFromClientUs!=null&&client>=a.invalidFromClientUs)return missing(a.invalidReason??'录像时钟会话已中断');
  const maps=(a.maps??[]).filter(m=>m.sessionId===a.sessionId&&m.samples?.length>=5&&Math.abs(client-m.sampledClientUs)<=5e6&&Number.isFinite(m.offsetUs)&&m.rttUs>=0&&m.rttUs<=1e5&&m.jitterUs>=0&&m.jitterUs<=2e4);
  maps.sort((x,y)=>Math.abs(client-x.sampledClientUs)-Math.abs(client-y.sampledClientUs));const map=maps[0];if(!map)return missing('所选帧附近缺少有效同步记录');
- const host=Math.round(client+map.offsetUs),start=a.start;
+ if(map.algorithm!=null&&(map.algorithm!=='auto-clock-offset-drift-v1'||!Number.isFinite(map.driftPpm)||Math.abs(map.driftPpm)>200))return missing('自动对时记录无效，需重新核验');
+ const offset=map.offsetUs+(map.algorithm==='auto-clock-offset-drift-v1'?map.driftPpm/1e6*(client-map.sampledClientUs):0);
+ const host=Math.round(client+offset),start=a.start;
  const anchors=(a.anchors??[]).filter(c=>c.sessionId===a.sessionId&&c.hostUs>0&&c.deviceTimeUs>=0&&c.deviceTimeUs<864e8&&Math.abs(host-c.hostUs)<=(a.version>=2?1e7:3e6)&&(!start||c.connectionId===start.connectionId&&c.deviceId===start.deviceId&&c.source===start.source));
  anchors.sort((x,y)=>a.version>=2?(x.hostUs-x.deviceTimeUs)-(y.hostUs-y.deviceTimeUs):Math.abs(host-x.hostUs)-Math.abs(host-y.hostUs));const anchor=anchors[0];if(!anchor)return missing('所选帧附近缺少同连接USB时间锚点');
  const deviceUs=Math.round(anchor.deviceTimeUs+host-anchor.hostUs-(a.delayCorrectionUs??0));

@@ -68,3 +68,44 @@ var seeker = NativeFrameSeek()
 check(seeker.request(0) == 0, "scrub starts one decoder operation")
 for i in 1...1000 { precondition(seeker.request(i) == nil, "decoder backlog at \(i)") }
 check(seeker.finished() == 1000 && seeker.finished() == nil && !seeker.busy, "rapid scrubbing decodes only the newest pending target without a backlog")
+
+// Identical synthetic clock scenarios to NativeAutoSyncTests.cs. These measure
+// computation consistency, not real USB/camera accuracy.
+func driftSample(_ i: Int, ppm: Double = 80) -> NativeSyncSample {
+    let t1 = Int64(100_000_000 + i * 500_000)
+    let offset = 1_000_000 + Int64((ppm / 1_000_000 * Double(t1 + 1_000 - 100_000_000)).rounded())
+    return NativeSyncSample(id: String(format: "s%03d", i), proof: "synthetic-not-acceptance",
+                            t1: t1, t2: t1 + 1_000 + offset, t3: t1 + 1_000 + offset, t4: t1 + 2_000)
+}
+let driftSamples = (0..<120).map { driftSample($0) }, driftNow = driftSamples.last!.t4
+let fit = NativeClockMap.make(session: session, samples: driftSamples, now: driftNow)!
+check(fit.driftState == "tracking" && abs(fit.driftPpm! - 80) < 0.01, "automatic clock fitting tracks 80ppm instead of retaining the old offset-only aging error")
+check(abs(fit.offset(at: driftNow - 2_000_000) - (1_000_000 + 0.00008 * Double(driftNow - 2_000_000 - 100_000_000))) < 1, "automatic offset belongs to the historical frame clock")
+let repeatedFit = NativeClockMap.make(session: session, samples: fit.samples, now: driftNow)!
+check(fit.samples.count <= 36 && repeatedFit.offsetUs == fit.offsetUs && repeatedFit.driftPpm == fit.driftPpm && repeatedFit.fitResidualUs == fit.fitResidualUs, "compact signed inputs reproduce the full automatic fit")
+let warmFit = NativeClockMap.make(session: session, samples: Array(driftSamples.suffix(10)), now: driftNow)!
+check(warmFit.driftState == "collecting" && warmFit.driftPpm == 0, "short history never invents a clock rate")
+let burstSamples = driftSamples.enumerated().map { i, s in
+    i % 7 == 0 ? NativeSyncSample(id: s.id, proof: s.proof, t1: s.t1, t2: s.t2 + 5_000, t3: s.t3 + 5_000, t4: s.t4 + 10_000) : s
+}
+check(abs(NativeClockMap.make(session: session, samples: burstSamples, now: driftNow)!.driftPpm! - 80) < 0.01, "queued roundtrips do not become drift corrections")
+let stepSamples = driftSamples.enumerated().map { i, s in
+    i >= 100 ? NativeSyncSample(id: s.id, proof: s.proof, t1: s.t1, t2: s.t2 + 8_000, t3: s.t3 + 8_000, t4: s.t4) : s
+}
+let stepFit = NativeClockMap.make(session: session, samples: stepSamples, now: driftNow)!
+check(stepFit.driftState == "unstable" && stepFit.driftPpm == 0 && stepFit.offsetUs > fit.offsetUs + 7_000, "abrupt time changes use recent samples without a spurious fitted rate")
+let gapSamples = driftSamples.enumerated().filter { $0.offset < 40 || $0.offset > 70 }.map(\.element)
+check(NativeClockMap.make(session: session, samples: gapSamples, now: driftNow)!.driftPpm == 0, "sampling interruption disables rate extrapolation")
+check(NativeClockMap.make(session: session, samples: driftSamples, now: driftNow + 6_000_000) == nil, "long history cannot substitute for fresh synchronization")
+check(NativeClockMap.make(session: session, samples: Array(driftSamples.prefix(119)) + [driftSamples[0]], now: driftNow) == nil, "duplicate signed sample identities are rejected")
+let asymmetricSamples = driftSamples.map { s in NativeSyncSample(id: s.id, proof: s.proof, t1: s.t1, t2: s.t2 + 4_000, t3: s.t3 + 4_000, t4: s.t4 + 4_000) }
+let asymmetricFit = NativeClockMap.make(session: session, samples: asymmetricSamples, now: driftNow + 4_000)!
+check(abs(asymmetricFit.offset(at: driftNow) - fit.offsetUs - 2_000) < 2, "unknown one-way asymmetry remains uncalibrated rather than being called zero delay")
+let host = Double(driftNow) + fit.offset(at: driftNow)
+let inverseAnchor = NativeDeviceClock(id: "inverse", sessionId: session, deviceId: "timy", connectionId: "usb", source: "timy", raw: "fixture", deviceTimeUs: 1_000_000, hostUs: Int64(host.rounded()))
+check(abs(inverseAnchor.clientTime(using: fit)! - driftNow) <= 1, "anchor inverse mapping uses the same rate as forward frame mapping")
+let negativeFit = NativeClockMap.make(session: session, samples: (0..<120).map { driftSample($0, ppm: -125) }, now: driftNow)!
+check(negativeFit.driftState == "tracking" && abs(negativeFit.driftPpm! + 125) < 0.1, "negative clock drift stays stable")
+let legacyJSON = "{\"id\":\"old\",\"sessionId\":\"test-session\",\"sampledClientUs\":100,\"offsetUs\":12345,\"rttUs\":1000,\"jitterUs\":0,\"samples\":[]}"
+let oldMap = try JSONDecoder().decode(NativeClockMap.self, from: Data(legacyJSON.utf8))
+check(oldMap.algorithm == nil && oldMap.offset(at: 999) == 12345, "old recordings decode and keep their original offset-only mapping")

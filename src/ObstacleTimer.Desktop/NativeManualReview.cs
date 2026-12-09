@@ -29,7 +29,7 @@ public sealed partial class TimingHub
         var maps=mapArray.EnumerateArray().Where(m=>S(m,"sessionId")==session&&m.TryGetProperty("samples",out var samples)&&samples.ValueKind==JsonValueKind.Array&&samples.GetArrayLength()>=5&&
             Math.Abs((double)client-N(m,"sampledClientUs"))<=5_000_000&&double.IsFinite(D(m,"offsetUs"))&&D(m,"rttUs") is >=0 and <=100000&&D(m,"jitterUs") is >=0 and <=20000).OrderBy(m=>Math.Abs((double)client-N(m,"sampledClientUs"))).ToArray();
         if(maps.Length==0)return Missing("所选帧附近缺少有效同步记录");
-        double mapped=client+D(maps[0],"offsetUs");if(!double.IsFinite(mapped)||mapped<0||mapped>9e15)return Missing("同步时钟无效");long host=(long)Math.Floor(mapped+.5);
+        double mapped=client+NativeClockMapping.OffsetAt(maps[0],client);if(!double.IsFinite(mapped)||mapped<0||mapped>9e15)return Missing("同步记录与自动对时计算不符，需要重新核验");long host=(long)Math.Floor(mapped+.5);
         bool hasStart=a.TryGetProperty("start",out var start)&&start.ValueKind==JsonValueKind.Object;bool v2=N(a,"version")>=2;
         if(!a.TryGetProperty("anchors",out var anchors))return Missing("缺少USB时间锚点");
         var choices=anchors.EnumerateArray().Where(c=>S(c,"sessionId")==session&&N(c,"hostUs")>0&&N(c,"deviceTimeUs") is >=0 and <86400000000&&Math.Abs((double)host-N(c,"hostUs"))<=(v2?10000000:3000000)&&

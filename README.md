@@ -5,8 +5,8 @@
 **Timy3 共同起跑 · iPhone 120fps 录像 · 电脑人工逐帧判读**
 
 [![自动化检查](https://github.com/xuzerui6/obstacle-timer/actions/workflows/regression.yml/badge.svg)](https://github.com/xuzerui6/obstacle-timer/actions/workflows/regression.yml)
-![Windows 0.7.9](https://img.shields.io/badge/Windows-0.7.9-C0F069?labelColor=14202B)
-![iPhone 0.5.3](https://img.shields.io/badge/iPhone-0.5.3-ADBFCC?labelColor=14202B)
+![Windows 0.7.10](https://img.shields.io/badge/Windows-0.7.10-C0F069?labelColor=14202B)
+![iPhone 0.5.4](https://img.shields.io/badge/iPhone-0.5.4-ADBFCC?labelColor=14202B)
 
 [开始使用](docs/操作指南.md) · [安装与构建](docs/安装与构建.md) · [全部文档](docs/README.md) · [版本记录](CHANGELOG.md) · [反馈问题](https://github.com/xuzerui6/obstacle-timer/issues/new/choose)
 
@@ -20,7 +20,7 @@
 
 *界面预览使用100名虚构测试选手，无真实比赛记录。*
 
-0.7.9 把“添加选手”放到名单上方，组次管理支持全选、取消全选和批量删除。支持修改组号与组名、删除及恢复组次。四个列表可显示多行：可按号码、姓名或队伍找人，批量勾选当前列表，也可点「放大列表」集中操作，再还原四块。拖动板块间的分隔条可调整空间。旧手机0.5.2可继续连接；要使用新增的手机录像保护、上传与崩溃恢复功能，请覆盖安装0.5.3。
+0.7.10配合手机0.5.4自动估计对时偏移与走时变化，保留可复算的历史依据；未知USB和相机固定延迟仍未校准，未宣称达到10ms。详见[自动对时与精度说明](docs/自动对时与精度改进-0.7.10.md)。人员名单可直接添加选手，组次支持改号、改名、全选删除及恢复，四个列表可显示多行并放大操作。旧手机继续兼容；新自动对时需要覆盖安装0.5.4。
 
 ## 能做什么
 
@@ -55,7 +55,7 @@
 | --- | --- |
 | 电脑 | Windows x64、C#、WPF、.NET10、SQLite |
 | Timy3 接收 | 独立 .NET Framework4.8 x64 进程，官方USB库 |
-| 手机 | iPhone 原生App0.5.3，AVFoundation采集与原片时间戳 |
+| 手机 | iPhone 原生App0.5.4，AVFoundation采集与原片时间戳 |
 | 通信 | 本地HTTPS／WebSocket，USB连接可由Apple设备以太网承载 |
 | 数据 | 本机保存原片、截图、起跑记录、判读和成绩历史 |
 

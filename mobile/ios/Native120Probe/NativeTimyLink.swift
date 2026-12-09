@@ -45,6 +45,7 @@ struct NativeQueueEntry: Codable, Equatable {
     private var receiving: Task<Void, Never>?, maintenance: Task<Void, Never>?, burst: Task<Void, Never>?
     private var polling: Task<Void, Never>?, evidenceTimer: Task<Void, Never>?
     private var supportsNativeStatus = false
+    private var supportsAutoSync = false
     private let checkpointQueue = DispatchQueue(label: "native.timy.alignment-checkpoint", qos: .utility)
     private var lastCheckpointUs: Int64 = 0
     private var checkpointInFlight = false, checkpointNeedsFlush = false, savedFrozenEvidence = false
@@ -118,6 +119,7 @@ struct NativeQueueEntry: Codable, Equatable {
                 if self.connected, let ws = self.socket, let info = try? await self.request("/api/native/session"),
                    self.socket === ws, (info["sessionId"] as? String).map({ $0 == self.sessionID }) ?? true {
                     self.supportsNativeStatus = (info["features"] as? [String])?.contains("native-status-v1") == true
+                    self.supportsAutoSync = (info["features"] as? [String])?.contains("native-auto-sync-v1") == true
                     let transport = info["transport"] as? [String: Any]
                     let apiVersion = info["nativeApiVersion"] as? Int ?? 1
                     if self.nativeApiVersion != apiVersion { self.nativeApiVersion = apiVersion }
@@ -223,7 +225,7 @@ struct NativeQueueEntry: Codable, Equatable {
             guard connected, reply.sessionId == sessionID, let sent = pending.removeValue(forKey: reply.id), sent == reply.t1 else { return }
             let sample = NativeSyncSample(id: reply.id, proof: reply.proof, t1: sent, t2: reply.t2, t3: reply.t3, t4: received)
             guard sample.valid else { return }
-            samples.append(sample); samples = Array(samples.filter { received - $0.t4 <= NativeSyncLimits.mapAgeUs }.suffix(120))
+            samples.append(sample); samples = Array(samples.filter { received - $0.t4 <= NativeSyncLimits.historyUs }.suffix(120))
             if let map = NativeClockMap.make(session: sessionID, samples: samples, now: received) {
                 latestMap = map; maps.append(map); maps = Array(maps.suffix(120))
                 if archive?.sessionId == sessionID, archive?.invalidFromClientUs == nil, map.usable { archive?.maps.append(map) }
@@ -263,14 +265,15 @@ struct NativeQueueEntry: Codable, Equatable {
         interruptEvidence(reason)
         receiving?.cancel(); burst?.cancel(); socket?.cancel(with: .goingAway, reason: nil); socket = nil
         closeStream(); connecting = false; connected = false; timyOnline = false; previewWanted = false; status = reason
-        stopCaptureIds = []; nativeApiVersion = 0; supportsNativeStatus = false; lastStatusUs = 0
+        stopCaptureIds = []; nativeApiVersion = 0; supportsNativeStatus = false; supportsAutoSync = false; lastStatusUs = 0
         // A reconnect, including one to the same session, needs new sync samples.
         // Keep the highest seen USB timestamp so a replayed state cannot re-arm.
         resetSession(sessionID)
         updateReadiness(now: monoUs())
     }
     func recordingReadiness(now: Int64 = monoUs()) -> NativeRecordingReadiness {
-        NativeRecordingReadiness.evaluate(paired: credentials != nil && !needsPair, authenticated: connected && socket != nil &&
+        if persistent && connected && !supportsAutoSync { return .unsupportedComputer }
+        return NativeRecordingReadiness.evaluate(paired: credentials != nil && !needsPair, authenticated: connected && socket != nil &&
             now >= lastReceivedUs && now - lastReceivedUs <= NativeSyncLimits.connectionAgeUs,
             session: sessionID, timyOnline: timyOnline, map: latestMap, anchor: latestClock, now: now,
             allowSimulation: !persistent)
