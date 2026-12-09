@@ -79,6 +79,10 @@ internal static class NativeAutoSyncTests
         var mixedFit=NativeAutoSync.Estimate(mixed,tightNow)!;
         check(mixedFit.RttUs<=1500 && NativeClockPrecision.Check(mixedFit,tightNow,tightNow,"fixture-epoch")==null,
             "one low RTT cannot certify higher RTT samples that the fit relied on");
+        var poisoned = tight.Select((s, i) => i is >= 40 and <= 43 ? s with { T4 = s.T4 + 600 } : s).ToArray();
+        var poisonedFit = NativeAutoSync.Estimate(poisoned, tightNow)!;
+        check(NativeClockPrecision.Check(poisonedFit, tightNow, tightNow, "fixture-epoch") != null,
+            "one over-budget bucket is excluded from qualified points instead of poisoning the map");
         var minus = NativeAutoSync.Estimate(Enumerable.Range(0, 120).Select(i => Sample(i, -125)), now)!;
         check(minus.DriftState == "tracking" && Math.Abs(minus.DriftPpm + 125) < .1,
             "negative drift and fractional sample offsets remain numerically stable");

@@ -109,10 +109,12 @@ public static class NativeClockPrecision
 
         // Reconstruct the fit inputs, including their RTTs. A low minimum RTT
         // cannot qualify a fit that actually relied on higher-RTT observations.
+        // A bucket whose best observation exceeds the RTT budget simply does
+        // not qualify as a fit point; it must not poison the whole map.
         var points = fit.Samples.GroupBy(s => (sampledUs - s.T4) / 2_000_000)
             .Select(bucket => bucket.OrderBy(Rtt).ThenBy(s => s.T4).ThenBy(s => s.Id, StringComparer.Ordinal).First())
-            .Where(s => Rtt(s) <= Math.Min(100_000, fit.RttUs + 1_000)).OrderBy(Mid).ToArray();
-        if (points.Length < MinimumPoints || points.Any(s => Rtt(s) is < 0 or > MaxRttUs) ||
+            .Where(s => Rtt(s) is >= 0 and <= MaxRttUs).OrderBy(Mid).ToArray();
+        if (points.Length < MinimumPoints || Mid(points[^1]) - Mid(points[0]) < MinimumSpanUs ||
             points.Zip(points.Skip(1)).Any(p => Mid(p.Second) - Mid(p.First) > MaximumGapUs)) return null;
         var recent = fit.Samples.Where(s => sampledUs - s.T4 <= MaximumGapUs)
             .OrderBy(Rtt).ThenBy(s => s.T4).ThenBy(s => s.Id, StringComparer.Ordinal).Take(5);

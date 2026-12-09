@@ -199,14 +199,17 @@ extension NativeClockMap {
               driftState == "tracking", let driftPpm, let span = sampleSpanUs,
               (gate.minimumSpan...NativeSyncLimits.historyUs).contains(span),
               let fitResidualUs, fitResidualUs <= gate.fitBudget, jitterUs <= gate.spread else { return false }
+        // A bucket whose best observation exceeds the RTT budget simply does
+        // not qualify as a fit point; it must not poison the whole map.
         let points = Dictionary(grouping: samples, by: { (sampledClientUs - $0.t4) / 2_000_000 }).values.compactMap {
             $0.min { a, b in a.rtt != b.rtt ? a.rtt < b.rtt : a.t4 != b.t4 ? a.t4 < b.t4 : a.id < b.id }
-        }.filter { $0.rtt <= min(100_000, rttUs + 1_000) }.sorted { gate.mid($0) < gate.mid($1) }
+        }.filter { (0...gate.maxRtt).contains($0.rtt) }.sorted { gate.mid($0) < gate.mid($1) }
         let recent = samples.filter { sampledClientUs - $0.t4 <= NativeSyncLimits.mapAgeUs }
             .sorted { a, b in a.rtt != b.rtt ? a.rtt < b.rtt : a.t4 != b.t4 ? a.t4 < b.t4 : a.id < b.id }.prefix(5)
         guard recent.allSatisfy({ (0...gate.maxRtt).contains($0.rtt) }) else { return false }
         let qualified = samples.filter { (0...gate.maxRtt).contains($0.rtt) }.sorted { gate.mid($0) < gate.mid($1) }
-        guard points.count >= gate.minimumPoints, points.allSatisfy({ (0...gate.maxRtt).contains($0.rtt) }),
+        guard points.count >= gate.minimumPoints, let firstPoint = points.first, let lastPoint = points.last,
+              gate.mid(lastPoint) - gate.mid(firstPoint) >= Double(gate.minimumSpan),
               zip(points, points.dropFirst()).allSatisfy({ gate.mid($0.1) - gate.mid($0.0) <= gate.maxGap }),
               zip(qualified, qualified.dropFirst()).allSatisfy({ !gate.isStep($0.0, $0.1) }) else { return false }
         let support = qualified.filter { abs(gate.mid($0) - Double(clientUs)) <= gate.supportAge }
