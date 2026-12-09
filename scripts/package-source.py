@@ -7,7 +7,7 @@ import zipfile
 
 root = Path(__file__).resolve().parent.parent
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--output', type=Path, default=root / 'artifacts' / 'ObstacleTimer-0.7.6-source.zip')
+parser.add_argument('--output', type=Path, default=root / 'artifacts' / 'ObstacleTimer-0.7.8-source.zip')
 args = parser.parse_args()
 excluded = {'.tools', 'artifacts', 'node_modules', 'bin', 'obj', 'build', '.gradle',
             '.git', '.idea', '.vs', 'data', 'xcuserdata', 'DerivedData', '__pycache__'}

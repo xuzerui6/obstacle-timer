@@ -108,14 +108,17 @@ public sealed partial class Store
         return rows.Read() ? ReadIndexedRecording(rows) : null;
     }
 
-    public List<TimingHub.NativeRecording> NativeRecordings(string? heat = null, int limit = 1000)
+    public List<TimingHub.NativeRecording> NativeRecordings(string? heat = null, int limit = 1000, bool includeDeleted = false)
     {
         using var command = db.CreateCommand();
         command.CommandText = """
             SELECT json,heat_id,id FROM native_recordings
-            WHERE ($heat IS NULL OR heat_id=$heat) ORDER BY created DESC
+            WHERE ($heat IS NULL OR heat_id=$heat)
+            AND ($deleted=1 OR NOT EXISTS(SELECT 1 FROM heats WHERE heats.id=native_recordings.heat_id AND json_extract(heats.json,'$.deleted')=1))
+            ORDER BY created DESC
             """;
         command.Parameters.AddWithValue("$heat", (object?)heat ?? DBNull.Value);
+        command.Parameters.AddWithValue("$deleted", includeDeleted ? 1 : 0);
         using var rows = command.ExecuteReader();
         var recordings = new List<TimingHub.NativeRecording>();
         while (recordings.Count < limit && rows.Read())

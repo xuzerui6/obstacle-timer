@@ -9,7 +9,7 @@ namespace ObstacleTimer.Core;
 public static class Wire
 {
     public const int Protocol = 4;
-    public const string AppVersion = "0.7.7";
+    public const string AppVersion = "0.7.8";
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
@@ -43,6 +43,7 @@ public record ResultRevision(int Revision, string RequestId, string Status, long
 
 public sealed class RaceRun
 {
+    public bool HeatDeleted { get; set; }
     public string? VisionEventId { get; set; }
     public long? BackupElapsedUs { get; set; }
     public bool BackupManual { get; set; }

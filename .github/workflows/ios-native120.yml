@@ -3,6 +3,8 @@ on:
   push:
     branches: [main]
     paths: ['mobile/ios/**', 'scripts/native120-tests/**', '.github/workflows/ios-native120.yml']
+  pull_request:
+    paths: ['mobile/ios/**', 'scripts/native120-tests/**', '.github/workflows/ios-native120.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -66,7 +68,7 @@ jobs:
           cd artifacts/native120
           ditto -c -k --keepParent Payload Native120Probe-unsigned.ipa
           shasum -a 256 Native120Probe-unsigned.ipa > SHA256.txt
-          printf '%s\n' 'UNSIGNED: sign using the same identity and update without uninstalling.' 'v0.5.2: adjustable finish reference line in live/fullscreen/replay; per-frame line metadata; archived replay clock preview before desktop zero.' 'Encoded dimensions stay fixed during recording; each frame carries relative display rotation. Windows0.7.1 follows direction without changing video PTS.' 'Requires Windows 0.5.11+ for HFR streaming; Windows 0.7.0 adds desktop-only explicit manual result adoption with unverified quality; USB/camera minimum latency remains uncalibrated.' 'Simulator layout checks do not validate physical camera capture, sustained 120fps or a 10ms timing error bound.' > READ-BEFORE-INSTALL.txt
+          printf '%s\n' 'UNSIGNED: sign using the same identity and update without uninstalling.' 'v0.5.3: recording readiness guards, periodic alignment checkpoints, honest upload receipts and recovery. Install this IPA to obtain these native changes; the older installed app cannot update through the Windows program.' 'Encoded dimensions stay fixed during recording; each frame carries relative display rotation. Windows0.7.1 follows direction without changing video PTS.' 'Requires Windows 0.5.11+ for HFR streaming; Windows 0.7.0 adds desktop-only explicit manual result adoption with unverified quality; USB/camera minimum latency remains uncalibrated.' 'Simulator layout checks do not validate physical camera capture, sustained 120fps or a 10ms timing error bound.' > READ-BEFORE-INSTALL.txt
       - name: Preserve release symbols for crash diagnosis
         run: |
           DSYM=artifacts/ios-120/Build/Products/Release-iphoneos/Native120Probe.app.dSYM

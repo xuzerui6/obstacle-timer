@@ -230,7 +230,13 @@ async function loadManual(id:string,preserveStatus=false,force=false){
   return data;
  }catch(error){
   if(isCurrent()){
-   runnerStatus.textContent='名单刷新失败，可重新打开录像重试。';
+   if((error as {status?:number}).status===410){
+    workspaceData=undefined;workspaceSignature='';manualRows=[];manualRunner.replaceChildren();
+    pendingAdoption=undefined;queuedManual=[];manualHistory.replaceChildren();
+    closingButton.disabled=true;selectionGeneration++;renderRoster();renderAdoption();
+    runnerStatus.textContent='本组已删除，原片保留；请先在管理组次中恢复。';
+    manualStatus.textContent=runnerStatus.textContent;
+   }else runnerStatus.textContent='名单刷新失败，可重新打开录像重试。';
    if(!preserveStatus)manualStatus.textContent=(error as Error).message;
   }
  }finally{if(isCurrent())updateManualButton();}

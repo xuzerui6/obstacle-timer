@@ -25,7 +25,7 @@ try{
  async function api(path,init={}){const r=await fetch(base+path,{...init,headers:{...headers,...init.headers}});assert.ok(r.ok,`${path}: ${r.status} ${await r.clone().text()}`);return r.json();}
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE,headless:true});const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:1280,height:900}});const page=await context.newPage();
  page.on('pageerror',error=>pageErrors.push(error.message));
- page.on('console',message=>{if(message.type()==='error'&&!/Failed to load resource.*(?:409|503)/.test(message.text()))unexpectedConsole.push(message.text());});
+ page.on('console',message=>{if(message.type()==='error'&&!/Failed to load resource.*(?:409|410|503)/.test(message.text()))unexpectedConsole.push(message.text());});
  await page.goto(base+'/phone/desktop.html');assert.equal(await page.locator('#monitor-version').innerText(),'v'+(await api('/api/health')).appVersion);
  assert.equal(new URL(page.url()).pathname,'/phone/desktop.html');assert.match(await page.title(),/手机画面与录像回放/);assert.equal(await page.locator('h1').innerText(),'手机实时画面');
  await page.evaluate(({port,token})=>new Promise((resolve,reject)=>{const ws=new WebSocket(`wss://127.0.0.1:${port+1}/api/ws?access_token=${token}`);window.fixturePhone=ws;ws.onerror=reject;ws.onmessage=e=>{if(JSON.parse(e.data).type==='state')resolve();};}),{port,token});
@@ -435,6 +435,26 @@ try{
   await page.unroute(saveRoute);await otherJudge.close();
   assert.deepEqual(pageErrors,[]);assert.deepEqual(unexpectedConsole,[]);
   pass('reload after server save recovers the exact review and mode without issuing an adopt request');
+  await command('closeForReview',{heatId:heat.id});
+  const beforeRemoval=await api(signedReviews);
+  let managed=(await api('/api/native-view/heat-management')).find(row=>row.id===heat.id);
+  await api(`/api/native-view/heats/${heat.id}/delete`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expectedVersion:managed.version})});
+  await until(()=>page.locator('#runner-status').innerText().then(text=>text.includes('本组已删除')),'open judging roster becomes read-only after group deletion');
+  assert.equal(await page.locator('#manual-runner option').count(),0);
+  assert.equal(await page.locator('#manual-save').isEnabled(),false);
+  assert.equal(await page.locator('#adopt-review').isEnabled(),false);
+  assert.equal(await page.locator('#original').evaluate(video=>video.videoWidth>0),true);
+  assert.equal((await api('/api/native-view/recordings')).some(row=>row.recordingId===signedId),false);
+  await page.screenshot({path:join(output,'deleted-group-readonly.png')});
+  managed=(await api('/api/native-view/heat-management')).find(row=>row.id===heat.id);
+  await api(`/api/native-view/heats/${heat.id}/restore`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expectedVersion:managed.version,name:'99'})});
+  await until(()=>page.locator('#manual-runner option').count().then(count=>count===2),'restoring the group restores judging choices');
+  const afterRestore=await api(signedReviews);
+  assert.deepEqual(afterRestore.reviews,beforeRemoval.reviews);
+  assert.deepEqual(afterRestore.results.map(row=>[row.runId,row.revision,row.elapsedUs]),beforeRemoval.results.map(row=>[row.runId,row.revision,row.elapsedUs]));
+  assert.deepEqual(pageErrors,[]);assert.deepEqual(unexpectedConsole,[]);
+  pass('delete disables an already open judging workspace and hides its library entries; restore retains the original video, reviews and results');
+
 
  }finally{clearInterval(timer);}
  writeFileSync(join(output,'native-monitor-results.json'),JSON.stringify({checks,syntheticFixture:true,physicalPhoneValidated:false},null,2));

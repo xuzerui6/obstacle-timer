@@ -48,6 +48,7 @@ public sealed partial class TimingHub
         app.MapGet("/api/native-view/recordings/{id}/reviews",(string id,HttpContext c)=>{
             if(!NativeViewer(c))return Results.StatusCode(403);
             lock(gate){var item=ReadNative(id);var heat=Engine.Heats.FirstOrDefault(h=>h.Id==item.HeatId);
+                if(heat?.Deleted==true)return Results.Json(new{error="本组已删除；原片保留，请先在管理组次中恢复"},Wire.Json,statusCode:410);
                 return Results.Json(new{recordingId=id,members=heat==null?[]:Engine.Members(heat).Select(r=>new{runId=r.Id,bib=r.Athlete.Bib,name=r.Athlete.Name,status=r.State.ToString()}).ToArray(),
                     reviews=store.NativeRows<NativeManualReview>("nativeManualReview",id).ToArray(),heatId=heat?.Id,heatVersion=heat?.Version,reviewList=ReviewListFor(heat),
                     startEventId=heat?.Start?.EventId,zeroId=store.NativeRows<NativeVideoZero>("nativeVideoZero",id).LastOrDefault()?.RequestId,
@@ -88,6 +89,7 @@ public sealed partial class TimingHub
                     {
                         var heat = Engine.Heats.FirstOrDefault(h => h.Id == item.HeatId)
                             ?? throw new DomainException("原片未关联组次，请先核对组次");
+                        if (heat.Deleted) throw new DomainException("本组已删除，请先恢复后保存新判读");
                         if (!Engine.Members(heat).Any(r => r.Id == request.RunId))
                             throw new DomainException("选手不属于该录像组次");
                         version = store.NativeRows<NativeManualReview>("nativeManualReview", id).Where(r => r.RunId == request.RunId)

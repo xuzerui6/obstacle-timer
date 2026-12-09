@@ -191,4 +191,5 @@ ManualResultTests.Run(Check,Reject);
 OptionalNotesTests.Run(Check);
 await NativeWorkflowTests.Run(Check);
 await HighFrameRateTests.Run(Check);
+await HeatManagementTests.Run(Check, Reject);
 Console.WriteLine($"\n{passed} checks passed. Test data: {directory}");

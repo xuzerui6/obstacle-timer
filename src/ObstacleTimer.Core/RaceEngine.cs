@@ -10,7 +10,7 @@ public sealed partial class RaceEngine(string sessionId, Func<long>? now = null)
     public string? OnlinePhone { get; set; }
     public List<Athlete> Athletes { get; } = [];
     public List<RaceRun> Runs { get; } = [];
-    public RaceRun? Active => Runs.LastOrDefault(r => !r.IsTerminal);
+    public RaceRun? Active => Runs.LastOrDefault(r => !r.HeatDeleted && !r.IsTerminal);
 
     public RaceRun Prepare(string athleteId)
     {
@@ -67,6 +67,7 @@ public sealed partial class RaceEngine(string sessionId, Func<long>? now = null)
     public void MarkReview(string runId, string deviceId)
     {
         var run = Get(runId);
+        if (run.HeatDeleted) throw new DomainException("本组已删除，请先恢复组次");
         if (run.HeatId != null) throw new DomainException("多人组次录像判读不会改变计时状态，请使用 v2 接口");
         RequirePhone(run, deviceId);
         if (run.State is RunState.Running or RunState.Armed or RunState.Ready)
@@ -120,6 +121,7 @@ public sealed partial class RaceEngine(string sessionId, Func<long>? now = null)
     {
         if (state is not (RunState.Dns or RunState.Dnf or RunState.Dsq or RunState.Cancelled)) throw new DomainException("状态不允许人工设置");
         var run = Get(runId);
+        if (run.HeatDeleted) throw new DomainException("本组已删除，请先恢复组次");
         if (run.HeatId != null) { SetHeatRunStatus(run, state, note); return; }
         run.Revisions.Add(new ResultRevision(run.Revision + 1, Wire.Id(), state.ToString().ToLowerInvariant(),
             null, null, null, run.LatestSubmission?.EvidenceId, note, DateTimeOffset.UtcNow,
@@ -143,11 +145,11 @@ public sealed partial class RaceEngine(string sessionId, Func<long>? now = null)
     public void RecoverAfterRestart()
     {
         RecoverHeats();
-        foreach (var run in Runs.Where(r => !r.IsTerminal)) run.State = RunState.Pending;
+        foreach (var run in Runs.Where(r => !r.HeatDeleted && !r.IsTerminal)) run.State = RunState.Pending;
         // Stopwatch epoch/session mappings from a previous host process must never be silently reused.
     }
 
-    public IEnumerable<RaceRun> Ranking() => Runs.Where(r => (r.TimingMethod is "timy-device" or "camera-primary") && r.State == RunState.Confirmed &&
+    public IEnumerable<RaceRun> Ranking() => Runs.Where(r => !r.HeatDeleted && (r.TimingMethod is "timy-device" or "camera-primary") && r.State == RunState.Confirmed &&
         r.ElapsedUs.HasValue && r.Start?.Source != "simulation").OrderBy(r => r.Profile!.Round(r.ElapsedUs!.Value));
     public RaceRun Get(string id) => Runs.SingleOrDefault(r => r.Id == id) ?? throw new DomainException("场次不存在");
     private static void RequirePhone(RaceRun run, string deviceId)

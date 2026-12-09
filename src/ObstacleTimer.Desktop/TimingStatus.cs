@@ -85,7 +85,7 @@ public sealed partial class TimingHub
             long now = hostUs ?? Wire.NowUs();
             var active = Engine.ActiveHeat;
             var recording = viewedRecordingId == null ? null : store.NativeRecording(viewedRecordingId);
-            var selected = viewedHeatId == null ? Engine.Heats.LastOrDefault() : Engine.Heats.FirstOrDefault(h => h.Id == viewedHeatId);
+            var selected = viewedHeatId == null ? Engine.Heats.LastOrDefault(h=>!h.Deleted) : Engine.Heats.FirstOrDefault(h => h.Id == viewedHeatId);
             var viewed = recording == null ? selected : Engine.Heats.FirstOrDefault(h => h.Id == recording.HeatId);
             var captures = store.NativeCapturesFor(active?.Id, viewed?.Id, recording?.RecordingId);
             var sync = FreshStatus(nativeSync, now, SyncStatusMaxAgeUs);
@@ -107,7 +107,7 @@ public sealed partial class TimingHub
     private IReadOnlyList<ReviewTodo> ReviewListFor(Heat? heat)
     {
         var todo = new List<ReviewTodo>();
-        if (heat == null) return todo.AsReadOnly();
+        if (heat == null || heat.Deleted) return todo.AsReadOnly();
         foreach (var runner in Engine.Members(heat))
         {
             if (runner.State is RunState.Dns or RunState.Dnf or RunState.Dsq or RunState.Cancelled) continue;

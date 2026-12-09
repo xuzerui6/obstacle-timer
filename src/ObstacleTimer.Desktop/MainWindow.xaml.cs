@@ -144,7 +144,7 @@ public partial class MainWindow : Window
                 foreach(var pick in picks)pick.PropertyChanged+=(_,_)=>UpdateAthleteSelectionCount();
                 AthleteGrid.ItemsSource = picks; ApplyAthleteFilter();
             }
-            selectedHeat ??= heats.LastOrDefault()?.Id; UpdateHeatList(HeatList);UpdateHeatList(VisionHeatList);
+            if (!heats.Any(h=>h.Id==selectedHeat)) selectedHeat=heats.LastOrDefault()?.Id; UpdateHeatList(HeatList);UpdateHeatList(VisionHeatList);
             bool online = state.TimyOnline;
             UsbStatus.Text = online ? "Timy3 USB · 已连接" : "Timy3 USB · 等待连接"; RawLine.Text = hub.LastDeviceLine;
             var h = Current;
@@ -345,6 +345,7 @@ public partial class MainWindow : Window
         try { Refresh(); MessageLabel.Text = "已保存"; }
         catch (Exception ex) { MessageLabel.Text = "已保存，界面刷新失败：" + ex.Message; }
     }
+    private void ManageGroups(object sender,RoutedEventArgs e) => new HeatManagementWindow(hub,selectedHeat,id=>{selectedHeat=id;Refresh();}) { Owner=this }.ShowDialog();
     private void AddAthlete(object s, RoutedEventArgs e) => Act(() => { hub.AddAthlete(BibInput.Text, NameInput.Text, TeamInput.Text); NameInput.Clear(); if (int.TryParse(BibInput.Text, out int bib)) BibInput.Text = (bib + 1).ToString(); });
     private void PrepareGroup(object s, RoutedEventArgs e) => Act(() => { selectedHeat = hub.PrepareHeat(picks.Where(p => p.Selected).Select(p => p.Athlete.Id).ToArray(), HeatName.Text,
         new TimingProfile(((PrecisionChoice)PrecisionList.SelectedItem).Unit, ((RoundingChoice)RoundingList.SelectedItem).Mode, ProfileConfirmed.IsChecked == true)).Id; });

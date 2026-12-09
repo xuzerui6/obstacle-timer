@@ -47,6 +47,7 @@ public sealed partial class TimingHub
             lock (gate)
             {
                 if (Replay() is { } replay) return replay;
+                if (ReadNative(id).HeatId is {} heatId && Engine.GetHeat(heatId).Deleted) return ZeroError(410,"heat-deleted","本组已删除，请先恢复");
                 if (!store.HasEvidence("native-" + id, "video", id) || !store.HasEvidence("native-" + id, "frames", id))
                     return ZeroError(412, "evidence-precondition", "请等待原片和帧索引完整接收");
             }
@@ -65,6 +66,7 @@ public sealed partial class TimingHub
                     clock.AlignmentReceipt != store.EvidenceHash("native-" + id, "alignment", id))
                     return ZeroError(412, "evidence-precondition", "原片时间记录已更新，请重试原请求");
                 var recording = ReadNative(id);
+                if (recording.HeatId is {} deletedId && Engine.GetHeat(deletedId).Deleted) return ZeroError(410,"heat-deleted","本组已删除，请先恢复");
                 var latest = store.NativeRows<NativeVideoZero>("nativeVideoZero", id).MaxBy(row => row.Version);
                 int version = latest?.Version ?? 0;
                 NativeFrameTime time;

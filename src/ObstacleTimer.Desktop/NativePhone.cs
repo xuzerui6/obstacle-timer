@@ -263,7 +263,7 @@ public sealed partial class TimingHub
 
     private void LoadNativeTransferCheckpoints()
     {
-        foreach (var recording in store.NativeRecordings(limit: int.MaxValue))
+        foreach (var recording in store.NativeRecordings(limit: int.MaxValue, includeDeleted: true))
         foreach (var kind in RequiredNativeFiles)
         {
             string path = NativeFile(NativeFolder(recording.RecordingId), kind);

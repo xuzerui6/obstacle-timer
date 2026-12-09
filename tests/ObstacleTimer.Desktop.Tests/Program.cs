@@ -117,6 +117,7 @@ internal static class Program
             h.Start=h.Start! with{ConnectionId="prior-usb-connection"};Refresh();
             Check(Find<TextBlock>("DeviceClockText").Text=="12:01:02.50","historical group selection cannot hide the currently connected device clock");
             FieldPanelChecks(output);
+            HeatManagerChecks(output);
             Console.WriteLine($"{checks} native Windows UI checks passed; simulation only.");return 0;
         }catch(Exception ex){Console.Error.WriteLine(ex);return 1;}
         finally{window.Close();hub.DisposeAsync().AsTask().GetAwaiter().GetResult();app.Shutdown();}
@@ -180,6 +181,33 @@ internal static class Program
             File.WriteAllText(Path.Combine(output,"field-layout-geometry.json"),System.Text.Json.JsonSerializer.Serialize(geometry,new System.Text.Json.JsonSerializerOptions{WriteIndented=true}));
         }
         finally{window.Close();hub.DisposeAsync().AsTask().GetAwaiter().GetResult();}
+    }
+    private static void HeatManagerChecks(string output)
+    {
+        var data=Path.Combine(Path.GetTempPath(),"ObstacleTimer-group-ui-"+Guid.NewGuid().ToString("N"));
+        var hub=new TimingHub(data,38002,true);hub.Engine.OnlinePhone="group-ui-phone";hub.Engine.TimyOnline=true;
+        var athlete=hub.AddAthlete("1","模拟选手","");var heat=hub.PrepareHeat([athlete.Id],"20",new(10000,RoundingMode.Cut,true));
+        int changes=0;
+        var dialog=new HeatManagementWindow(hub,heat.Id,_=>changes++,_=>true){Left=-10000,Top=-10000,ShowInTaskbar=false};dialog.Show();Pump();
+        void Click(Button b){b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();dialog.UpdateLayout();}
+        try
+        {
+            Check(dialog.Groups.Items.Count==1&&dialog.Rename.IsEnabled&&!dialog.Restore.IsVisible,"group manager opens on the selected current group");
+            dialog.GroupName.Text="3";Click(dialog.Rename);
+            Check(hub.Engine.GetHeat(heat.Id).Name=="第 3 组"&&dialog.Status.Text.Contains("已保存"),"editing the group number has a visible save receipt");
+            dialog.GroupName.Text="";Click(dialog.Rename);
+            Check(hub.Engine.GetHeat(heat.Id).Name=="第 3 组"&&dialog.Status.Text.Contains("组名"),"invalid group names show a reason without losing the saved name");
+            Click(dialog.Delete);
+            Check(dialog.Groups.Items.Count==0&&hub.Snapshot().GetProperty("heats").GetArrayLength()==0&&dialog.Status.Text.Contains("已删除"),"delete removes the group from ordinary choices and reports recovery");
+            dialog.DeletedOnly.IsChecked=true;Pump();
+            Check(dialog.Groups.Items.Count==1&&dialog.Restore.IsEnabled&&!dialog.Delete.IsVisible,"deleted groups are available through a separate recovery list");
+            dialog.GroupName.Text="8";Click(dialog.Restore);
+            Check(hub.Engine.GetHeat(heat.Id) is {Deleted:false,Name:"第 8 组"}&&changes==3,"restore accepts a new group number and notifies the main screen");
+            dialog.DeletedOnly.IsChecked=false;Pump();
+            Check(dialog.Groups.Items.Count==1&&dialog.GroupName.Text=="第 8 组","restored group is selectable again");
+            var bmp=new RenderTargetBitmap((int)dialog.ActualWidth,(int)dialog.ActualHeight,96,96,PixelFormats.Pbgra32);bmp.Render(dialog);var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bmp));using var file=File.Create(Path.Combine(output,"group-management.png"));png.Save(file);
+        }
+        finally{dialog.Close();hub.DisposeAsync().AsTask().GetAwaiter().GetResult();}
     }
     private static int VisibleRows(DataGrid grid)
     {

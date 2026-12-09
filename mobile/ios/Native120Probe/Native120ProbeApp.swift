@@ -492,7 +492,7 @@ struct Native120Screen: View {
     }
     private var details: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("120fps · 电脑统一判读 0.5.2").font(.title2.bold())
+            Text("120fps · 电脑统一判读 0.5.3").font(.title2.bold())
             Text("不使用Safari采集，不插帧，不自动降级。录完后按实际原片PTS检查帧率。").foregroundStyle(.secondary)
             Text(model.link.status).font(.callout)
             Text(model.link.transportLabel).font(.headline)

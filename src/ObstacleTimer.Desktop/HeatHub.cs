@@ -23,6 +23,7 @@ public sealed partial class TimingHub
     public void RestoreRunner(string heat, string run, int version, string note) => Mutate("runnerRestored", () => { Engine.RestoreRunner(heat, run, version, note); return true; });
     private void MapHeatEndpoints(WebApplication app)
     {
+        MapHeatManagement(app);
         app.MapPost("/api/recording-ready", async (HttpContext c) =>
         {
             var ready = await JsonSerializer.DeserializeAsync<RecordingReady>(c.Request.Body, Wire.Json) ?? throw new DomainException("缺少录像信息");
