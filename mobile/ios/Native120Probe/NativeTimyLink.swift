@@ -238,7 +238,8 @@ struct NativeQueueEntry: Codable, Equatable {
         guard FileManager.default.fileExists(atPath: path.path) else { return }
         do {
             let attributes = try FileManager.default.attributesOfItem(atPath: path.path)
-            guard let size = attributes[.size] as? NSNumber, size.intValue > 0, size.intValue <= 65_536 else { return }
+            guard let type = attributes[.type] as? FileAttributeType, type == .typeRegular,
+                  let size = attributes[.size] as? NSNumber, size.intValue > 0, size.intValue <= 65_536 else { return }
             let bytes = try Data(contentsOf: path)
             if try acceptUsbBootstrap(bytes) { try? FileManager.default.removeItem(at: path) }
         } catch { if !connected { status = "USB自动连接尚未完成，请保持插线，电脑会自动重试" } }
