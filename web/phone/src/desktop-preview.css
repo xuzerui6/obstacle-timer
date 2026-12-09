@@ -48,3 +48,6 @@
 #replay-player.is-fullscreen .player-time-row{grid-column:2}
 #replay-player.is-fullscreen .quick-judge{flex-wrap:nowrap;overflow-x:auto}
 #replay-player.is-fullscreen #bib-search{width:96px;flex:none}
+#replay-player.is-fullscreen .button-row{flex-wrap:nowrap;overflow-x:auto}
+#replay-player.is-fullscreen .player-messages p{margin:0;font-size:13px;line-height:1.3}
+@media (max-height:820px){#replay-player.is-fullscreen .frame-tools{padding:2px 8px;gap:2px}#replay-player.is-fullscreen .quick-judge{padding:3px 8px}#replay-player.is-fullscreen .player-topbar{padding:2px 8px}}
