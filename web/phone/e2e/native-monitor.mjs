@@ -338,7 +338,10 @@ try{
   await until(()=>page.evaluate(()=>document.fullscreenElement?.id==='replay-player'),'one-key fullscreen');
   await mode.click();
   await page.locator('#next-frame').click();
-  await until(()=>oneKey.isEnabled(),'one-key target displayed for the next frame');
+  try{await until(()=>oneKey.isEnabled(),'one-key target displayed for the next frame');}catch(error){
+   console.log('one-key diagnostics:',JSON.stringify({title:await oneKey.getAttribute('title'),text:await oneKey.innerText(),blocker:await page.locator('#manual-blocker').innerText(),saveDisabled:await page.locator('#manual-save').isDisabled(),clock:await page.locator('#original-clock-quality').textContent(),video:await page.locator('#original').evaluate(e=>({t:e.currentTime,seeking:e.seeking,paused:e.paused,ready:e.readyState}))}));
+   throw error;
+  }
   const targetPts=await clockPts();
   assert.notEqual(targetPts,priorReview.framePtsUs);
   assert.match(await oneKey.innerText(),new RegExp(`17 · ${first.name} · PTS ${targetPts}μs`));
