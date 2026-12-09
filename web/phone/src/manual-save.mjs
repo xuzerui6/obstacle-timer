@@ -14,6 +14,12 @@ export function selectedNativePts(pts,seconds){
  while(low<high){const mid=(low+high)>>1;if(pts[mid]<=target)low=mid+1;else high=mid;}
  const value=pts[low-1];if(!Number.isSafeInteger(value)||value<0)throw Error('当前画面没有对应的录像帧，请重新定位');return value;
 }
+export function matchingSaveReceipt(recordingId,request,receipt){
+ return receipt?.requestId===request.requestId&&receipt.recordingId===recordingId&&
+  receipt.runId===request.runId&&receipt.framePtsUs===request.framePtsUs&&
+  receipt.version===request.expectedVersion+1&&(receipt.zeroId??null)===(request.zeroId??null)&&
+  (receipt.zeroVersion??null)===(request.zeroVersion??null);
+}
 // Every stage, including canvas capture, is inside the same error boundary.
 export async function saveManual({request,capture,keep,submit,acknowledge,onStage=(_text)=>{}}){
  let current=request,queued=false,receipt;

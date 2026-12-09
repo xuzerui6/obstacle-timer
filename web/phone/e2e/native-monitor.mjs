@@ -42,7 +42,7 @@ try{
    recorder.start();await new Promise(r=>setTimeout(r,1200));recorder.stop();await stopped;clearInterval(timer);stream.getTracks().forEach(t=>t.stop());return Array.from(new Uint8Array(await new Blob(chunks).arrayBuffer()));
   }));
   await api('/api/native/recordings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({recordingId:'native-video-fixture',deviceId:'native-fixture',sessionId:pair.sessionId,heatId:heat.id,createdUtc:new Date().toISOString()})});
-  async function upload(kind,bytes){const hash=createHash('sha256').update(bytes).digest('hex'),split=Math.floor(bytes.length/2);for(const [offset,part]of [[0,bytes.subarray(0,split)],[split,bytes.subarray(split)]])await api(`/api/native/recordings/native-video-fixture/${kind}?offset=${offset}&length=${bytes.length}&sha256=${hash}`,{method:'POST',body:part});}
+  async function upload(kind,bytes,recordingId='native-video-fixture'){const hash=createHash('sha256').update(bytes).digest('hex'),split=Math.floor(bytes.length/2);for(const [offset,part]of [[0,bytes.subarray(0,split)],[split,bytes.subarray(split)]])await api(`/api/native/recordings/${recordingId}/${kind}?offset=${offset}&length=${bytes.length}&sha256=${hash}`,{method:'POST',body:part});}
   const file=createFile(false);let track;file.onReady=info=>track=info.videoTracks[0];const buffer=video.buffer.slice(video.byteOffset,video.byteOffset+video.byteLength);buffer.fileStart=0;file.appendBuffer(buffer);file.flush();
   const pts=file.getTrackSamplesInfo(track.id).map(s=>Math.round(s.cts*1e6/s.timescale));
   await upload('frames',Buffer.from(JSON.stringify({cameraMappingVerified:true,framePtsUs:pts,frameClientUs:pts.map(p=>1000000+p),frameRotationDegrees:pts.map(p=>p<200000?0:p<500000?90:p<800000?180:270),frameFinishLinePositions:pts.map(()=>.4)})));
@@ -91,7 +91,7 @@ try{
   await until(()=>page.locator('#original-clock').innerText().then(t=>t.includes('12:00:00.')&&!t.includes('待核验')),'recorded device clock at displayed frame');
   const zeroRoute='**/api/native-view/recordings/native-video-fixture/zeros';
   const zeroEndpoint='/api/native-view/recordings/native-video-fixture/zeros';
-  const otherJudge=await browser.newContext();
+  const otherJudge=await browser.newContext({ignoreHTTPSErrors:true});
   const otherZero=async request=>{
    const response=await otherJudge.request.post(base+zeroEndpoint,{data:request});
    assert.equal(response.ok(),true,await response.text());
@@ -267,7 +267,7 @@ try{
   assert.equal(retried[0],retried[1]);
   assert.equal(await page.locator('#accept-other-zero').isVisible(),false);
   assert.equal((await api(zeroEndpoint)).length,5);
-  await page.unroute(zeroRoute);await otherJudge.close();
+  await page.unroute(zeroRoute);
   pass('only different-frame conflicts require a choice and another race never overwrites silently; a lost receipt reuses the exact POST');
   assert.equal(await page.locator('vite-error-overlay').count(),0);assert.deepEqual(pageErrors,[]);assert.deepEqual(unexpectedConsole,[]);
   await page.screenshot({path:join(output,'native-monitor.png'),fullPage:true});
@@ -279,6 +279,163 @@ try{
   for(const id of ['original-position','original-fullscreen','original-clock','previous-frame','next-frame'])assert.ok(await page.locator('#'+id).evaluate(e=>{const r=e.getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight+1&&r.right<=innerWidth+1;}),id+' is usable in narrow fullscreen');
   await page.screenshot({path:join(output,'replay-fullscreen-narrow.png')});await page.locator('#original-fullscreen').click();
   pass('page identity, meaningful content, no framework overlay, no unexpected console errors and desktop/narrow layouts verified');
+  // Exercise the real adoption path with PC-issued clock samples and an audited
+  // USB clock reading, while keeping the unsigned original above for rejection.
+  const signedId='native-signed-fixture',signedReviews=`/api/native-view/recordings/${signedId}/reviews`;
+  const adoptEndpoint=`/api/native-view/heats/${heat.id}/manual-results/adopt`,adoptRoute='**'+adoptEndpoint;
+  const phone=await otherJudge.newPage();
+  await phone.goto(base+'/api/health');
+  await phone.evaluate(({port,token})=>new Promise((resolve,reject)=>{
+   const ws=new WebSocket(`wss://127.0.0.1:${port+1}/api/ws?access_token=${token}`);
+   window.fixturePhone=ws;ws.onerror=reject;
+   ws.onmessage=event=>{if(JSON.parse(event.data).type==='state')resolve();};
+  }),{port,token});
+  await command('armHeat',{heatId:heat.id});
+  await command('impulse',{raw:'0001 C0 12:00:00.0000 00'});
+  const {deviceClock:anchor,currentHeat}=await command('impulse',{raw:'TIMY: 432100000\r'});
+  const start=currentHeat.heat.start;
+  const samples=await phone.evaluate(hostUs=>new Promise((resolve,reject)=>{
+   const ws=window.fixturePhone,samples=[];
+   const timer=setTimeout(()=>reject(Error('signed clock samples timed out')),10000);
+   ws.onmessage=event=>{
+    const message=JSON.parse(event.data);if(message.type!=='sync')return;
+    const {id,t1,t2,t3,proof}=message.data;
+    samples.push({id,t1,t2,t3,t4:t1+t3-t2+2000,proof});
+    if(samples.length===5){clearTimeout(timer);resolve(samples);}
+   };
+   for(let i=0;i<5;i++)ws.send(JSON.stringify({type:'sync',data:{id:'monitor-one-key-'+i,t1:hostUs-1000000+i}}));
+  }),anchor.hostUs);
+  const offsets=samples.map(({t1,t2,t3,t4})=>(t2-t1+t3-t4)/2).sort((a,b)=>a-b);
+  const offsetUs=offsets[2],client=Math.round(anchor.hostUs-offsetUs);
+  await api('/api/native/recordings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+   recordingId:signedId,deviceId:'native-fixture',sessionId:pair.sessionId,heatId:heat.id,createdUtc:new Date().toISOString()
+  })});
+  await upload('frames',Buffer.from(JSON.stringify({cameraMappingVerified:true,framePtsUs:pts,frameClientUs:pts.map(p=>client+p-pts[0])})),signedId);
+  await upload('alignment',Buffer.from(JSON.stringify({version:2,sessionId:pair.sessionId,clockImplementation:'fixture',
+   maps:[{sessionId:pair.sessionId,sampledClientUs:client,offsetUs,rttUs:2000,jitterUs:offsets.at(-1)-offsets[0],samples}],
+   anchors:[anchor],start})),signedId);
+  await upload('video',video,signedId);
+  await page.setViewportSize({width:1024,height:741});
+  await page.locator(`[data-recording-id="${signedId}"]`).getByRole('button',{name:'回放录像'}).click();
+  await until(()=>page.locator('#original').getAttribute('src').then(src=>src?.includes(signedId)),'signed original open');
+  const mode=page.locator('#one-key-toggle'),oneKey=page.locator('#one-key-review');
+  assert.equal(await mode.getAttribute('aria-pressed'),'false');
+  assert.equal(await oneKey.isVisible(),false);
+  await page.locator('#judging-roster button').filter({hasText:/^17 ·/}).click();
+  await page.locator('#set-video-zero').click();
+  await until(()=>page.locator('#manual-save').isEnabled(),'signed zero ready for judgment');
+  const [zero]=await api(`/api/native-view/recordings/${signedId}/zeros`);
+  assert.equal(zero.proof.map.samples.length,5);
+  const {members:[first,second]}=await api(signedReviews);
+  const seed=await otherJudge.request.post(base+signedReviews,{data:{
+   requestId:'other-window-review',runId:first.runId,framePtsUs:zero.framePtsUs,expectedVersion:0,
+   zeroId:zero.requestId,zeroVersion:zero.version,note:'previous judgment',imageBase64:jpeg
+  }});
+  assert.ok(seed.ok(),await seed.text());
+  const priorReview=await seed.json();
+  await until(()=>page.locator(`#adoption-review option[value="${priorReview.requestId}"]`).count(),'previous review refreshed');
+  await page.locator('#original-fullscreen').click();
+  await until(()=>page.evaluate(()=>document.fullscreenElement?.id==='replay-player'),'one-key fullscreen');
+  await mode.click();
+  await page.locator('#next-frame').click();
+  try{await until(()=>oneKey.isEnabled(),'one-key target displayed for the next frame');}catch(error){
+   console.log('one-key diagnostics:',JSON.stringify({title:await oneKey.getAttribute('title'),text:await oneKey.innerText(),blocker:await page.locator('#manual-blocker').innerText(),saveDisabled:await page.locator('#manual-save').isDisabled(),clock:await page.locator('#original-clock-quality').textContent(),video:await page.locator('#original').evaluate(e=>({t:e.currentTime,seeking:e.seeking,paused:e.paused,ready:e.readyState}))}));
+   throw error;
+  }
+  const targetPts=await clockPts();
+  assert.notEqual(targetPts,priorReview.framePtsUs);
+  assert.match(await oneKey.innerText(),new RegExp(`17 · ${first.name} · PTS ${targetPts}μs`));
+  const visibleInWindow=locator=>locator.evaluate(e=>{
+   const r=e.getBoundingClientRect();
+   return r.width>0&&r.height>0&&r.top>=0&&r.bottom<=innerHeight+1&&r.left>=0&&r.right<=innerWidth+1;
+  });
+  assert.ok(await visibleInWindow(oneKey),'one-key fits the quick-judge row at 1024×741');
+  const writes=[];
+  page.on('request',request=>{
+   const path=new URL(request.url()).pathname;
+   if(request.method()==='POST'&&[signedReviews,adoptEndpoint].includes(path))writes.push({path,...request.postDataJSON()});
+  });
+  const started=performance.now();
+  await oneKey.click();
+  await until(()=>page.locator(`#judging-roster button[data-run-id="${first.runId}"]`).getAttribute('data-state').then(s=>s==='已采用'),'signed one-key adoption');
+  await until(()=>page.locator('#manual-runner').inputValue().then(value=>value===second.runId),'protected advance after both receipts');
+  const elapsedMs=performance.now()-started;
+  assert.ok(elapsedMs<=15000,'regular sample submits, confirms and refreshes within 15 seconds');
+  assert.deepEqual(writes.map(row=>row.path),[signedReviews,adoptEndpoint]);
+  assert.equal(writes[0].runId,first.runId);
+  assert.equal(writes[0].framePtsUs,targetPts);
+  assert.equal(writes[1].reviewId,writes[0].requestId);
+  assert.notEqual(writes[1].requestId,writes[0].requestId);
+  assert.match(await page.locator('#manual-status').innerText(),/v2 已保存/);
+  assert.match(await page.locator('#adoption-status').innerText(),/已确认成绩.*成绩 v1/);
+  for(const id of ['manual-status','adoption-status'])assert.ok(await visibleInWindow(page.locator('#'+id)),id+' is pinned');
+  assert.ok(await page.locator('#video-stage').evaluate(e=>e.clientHeight/innerHeight>=.7),'fullscreen preserves 70% video height with both receipts');
+  await page.screenshot({path:join(output,'one-key-adopted.png')});
+  pass(`one-key saves and adopts with one judge click in ${Math.round(elapsedMs)} ms after frame selection, pins both receipts and advances after refresh`);
+
+  await page.locator(`#judging-roster button[data-run-id="${first.runId}"]`).click();
+  await page.locator('#next-frame').click();
+  await until(()=>oneKey.isEnabled(),'third distinct finish-frame judgment ready');
+  let competingRevision;
+  await page.route(adoptRoute,async route=>{
+   const original=route.request().postDataJSON();
+   const response=await otherJudge.request.post(base+adoptEndpoint,{data:{...original,reviewId:priorReview.requestId,requestId:'other-window-adoption'}});
+   assert.ok(response.ok(),await response.text());
+   competingRevision=(await response.json()).revision;
+   await route.continue();
+  });
+  const conflictResponse=page.waitForResponse(response=>new URL(response.url()).pathname===adoptEndpoint);
+  await oneKey.click();
+  assert.equal((await conflictResponse).status(),409);
+  await until(()=>page.locator('#adoption-status').innerText().then(t=>t.includes('已保存，待采用')),'conflicting adoption is saved pending');
+  await until(()=>page.locator('#adopt-review').isEnabled(),'two-step confirmation available after version conflict');
+  assert.equal(await page.locator('#manual-runner').inputValue(),first.runId);
+  assert.equal(await page.locator(`#judging-roster button[data-run-id="${first.runId}"]`).getAttribute('data-state'),'待采用');
+  assert.match(await page.locator('#manual-status').innerText(),/v3 已保存/);
+  for(const id of ['manual-status','adoption-status'])assert.ok(await visibleInWindow(page.locator('#'+id)),id+' is pinned after conflict');
+  await page.screenshot({path:join(output,'one-key-conflict.png')});
+  await page.unroute(adoptRoute);
+  const conflicted=await api(signedReviews),judged=conflicted.results.find(result=>result.runId===first.runId);
+  assert.equal(competingRevision,writes[3].expectedRevision+1);
+  assert.equal(judged.revision,competingRevision);
+  assert.equal(judged.adopted.reviewId,priorReview.requestId);
+  assert.equal(conflicted.reviews.length,3);
+  assert.equal(writes.length,4);
+  assert.equal(judged.latestReview,writes[2].requestId);
+  assert.equal(writes[3].reviewId,writes[2].requestId);
+  pass('a competing adoption from a second context preserves the saved review with exactly one competing result revision and no advance');
+
+  await page.locator('#original-fullscreen').click();
+  await page.locator(`#judging-roster button[data-run-id="${second.runId}"]`).click();
+  await page.evaluate(()=>window.obstacleMonitor.saveDraft());
+  const saveRoute='**'+signedReviews;
+  let releaseSave,interrupted;
+  const holdSave=new Promise(resolve=>{releaseSave=resolve;});
+  await page.route(saveRoute,async route=>{
+   if(route.request().method()!=='POST'){await route.continue();return;}
+   const response=await route.fetch();
+   assert.ok(response.ok(),await response.text());
+   interrupted=await response.json();
+   await holdSave;
+   await route.fulfill({response}).catch(()=>{}); // The old page has gone away.
+  });
+  try{
+   await oneKey.click();
+   await until(()=>interrupted,'server saved before the browser saw its receipt');
+   await page.reload();
+   await until(()=>page.locator('#adoption-status').innerText().then(t=>t.includes('已保存，待采用')),'reload recovers saved review from server');
+  }finally{releaseSave();}
+  assert.equal(await mode.getAttribute('aria-pressed'),'true');
+  assert.match(await page.locator('#manual-status').innerText(),new RegExp(`017 .*PTS ${interrupted.framePtsUs}μs`));
+  assert.equal(await page.locator('#manual-runner').inputValue(),second.runId);
+  await until(()=>page.locator('#adoption-review').inputValue().then(id=>id===interrupted.requestId),'exact saved review available for manual confirmation');
+  assert.equal(await page.locator(`#judging-roster button[data-run-id="${second.runId}"]`).getAttribute('data-state'),'待采用');
+  assert.equal(writes.length,5);
+  assert.equal((await api(signedReviews)).results.find(result=>result.runId===second.runId).revision,0);
+  await page.unroute(saveRoute);await otherJudge.close();
+  assert.deepEqual(pageErrors,[]);assert.deepEqual(unexpectedConsole,[]);
+  pass('reload after server save recovers the exact review and mode without issuing an adopt request');
+
  }finally{clearInterval(timer);}
  writeFileSync(join(output,'native-monitor-results.json'),JSON.stringify({checks,syntheticFixture:true,physicalPhoneValidated:false},null,2));
 }finally{await browser?.close();host.stdin.write(JSON.stringify({id:'stop',type:'shutdown'})+'\n');host.kill();}

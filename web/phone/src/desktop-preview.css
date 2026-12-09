@@ -64,3 +64,6 @@
 #replay-player.is-fullscreen .quick-judge{padding:3px 8px}
 #replay-player.is-fullscreen #original-clock{font-size:14px}
 }
+#one-key-review{background:#305944;border-color:#83be77;font-weight:700}
+#replay-player.is-fullscreen #one-key-review{flex:none;white-space:nowrap}
+#replay-player.is-fullscreen #judge-receipts{display:flex;flex-wrap:wrap;column-gap:12px}
