@@ -492,18 +492,22 @@ struct Native120Screen: View {
     }
     private var details: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("120fps · 自动对时 0.5.4").font(.title2.bold())
+            Text("120fps · USB自动连接 0.5.5").font(.title2.bold())
+            Text("App打开时插入USB线，自动连接电脑，无需扫码或选择模式。").font(.callout)
             Text("不使用Safari采集，不插帧，不自动降级。录完后按实际原片PTS检查帧率。").foregroundStyle(.secondary)
             Text(model.link.status).font(.callout)
             Text(model.link.transportLabel).font(.headline)
             Text(model.link.streamStatus).font(.caption).foregroundStyle(.secondary)
             Text(model.uploader.status).font(.callout).foregroundStyle(.secondary)
             if let issue = model.uploader.queueIssue { Text(issue).font(.callout).foregroundStyle(.orange) }
+            DisclosureGroup("备用连接方式") {
             Button("粘贴配对链接") { model.showPairText.toggle() }
                 .buttonStyle(.bordered).disabled(!model.canPair)
             if model.showPairText {
                 TextField("电脑当前完整配对链接", text: $model.pairingText).textInputAutocapitalization(.never).autocorrectionDisabled()
                 Button("连接电脑") { let text = model.pairingText; model.pairingText = ""; Task { await model.link.pair(text) } }.disabled(!model.canPair)
+            }
+            Button("扫码连接") { model.showScanner = true }.buttonStyle(.bordered).disabled(!model.canPair)
             }
             Text("Timy3最新USB读数：\(Native120Model.deviceText(model.link.latestClock?.deviceTimeUs))").monospacedDigit()
             TimelineView(.animation(minimumInterval: 1.0 / 30, paused: model.layoutPreview)) { _ in
@@ -581,7 +585,7 @@ private struct NativeCameraControls: View {
                     .lineLimit(1).minimumScaleFactor(0.7)
                 if model.showPairEntry {
                     Spacer(minLength: 0)
-                    Button { model.showScanner = true } label: { Label("扫码配对", systemImage: "qrcode.viewfinder") }
+                    Button { model.showScanner = true } label: { Label("备用连接", systemImage: "qrcode.viewfinder") }
                         .buttonStyle(.bordered).disabled(!model.canPair)
                         .accessibilityIdentifier("cameraPairEntry")
                 }

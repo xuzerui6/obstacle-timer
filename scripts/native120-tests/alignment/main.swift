@@ -109,3 +109,20 @@ check(negativeFit.driftState == "tracking" && abs(negativeFit.driftPpm! + 125) <
 let legacyJSON = "{\"id\":\"old\",\"sessionId\":\"test-session\",\"sampledClientUs\":100,\"offsetUs\":12345,\"rttUs\":1000,\"jitterUs\":0,\"samples\":[]}"
 let oldMap = try JSONDecoder().decode(NativeClockMap.self, from: Data(legacyJSON.utf8))
 check(oldMap.algorithm == nil && oldMap.offset(at: 999) == 12345, "old recordings decode and keep their original offset-only mapping")
+
+let usbCert = Data(repeating: 1, count: 128).base64EncodedString()
+let usbBootstrap = NativeUsbBootstrap(version: 1, deviceId: "phone", server: URL(string: "https://172.20.10.3:8766")!,
+    token: String(repeating: "a", count: 64), bootstrapId: "bootstrap", computerId: "computer", sessionId: "usb-session",
+    rootCertificate: usbCert, serverCertificate: usbCert)
+let usbBytes = try JSONEncoder().encode(usbBootstrap)
+check(try NativeUsbBootstrap.parse(usbBytes, deviceID: "phone") == usbBootstrap, "USB metadata is device-bound and accepts the local wired endpoint")
+for device in ["other-phone", ""] {
+    do { _ = try NativeUsbBootstrap.parse(usbBytes, deviceID: device); fatalError("cross-device USB metadata accepted") }
+    catch { print("PASS foreign USB identity rejected") }
+}
+for endpoint in ["http://172.20.10.3:8765", "https://example.com:8766", "https://172.20.10.3:8766/private", "https://user:pass@172.20.10.3:8766", "https://127.0.0.1:8766"] {
+    let invalid = NativeUsbBootstrap(version: 1, deviceId: "phone", server: URL(string: endpoint)!, token: usbBootstrap.token,
+        bootstrapId: "test", computerId: "pc", sessionId: "s", rootCertificate: usbCert, serverCertificate: usbCert)
+    do { _ = try NativeUsbBootstrap.parse(JSONEncoder().encode(invalid), deviceID: "phone"); fatalError("unsafe USB endpoint accepted") }
+    catch { print("PASS non-USB endpoint metadata rejected") }
+}

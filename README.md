@@ -5,8 +5,8 @@
 **Timy3 共同起跑 · iPhone 120fps 录像 · 电脑人工逐帧判读**
 
 [![自动化检查](https://github.com/xuzerui6/obstacle-timer/actions/workflows/regression.yml/badge.svg)](https://github.com/xuzerui6/obstacle-timer/actions/workflows/regression.yml)
-![Windows 0.7.12](https://img.shields.io/badge/Windows-0.7.12-C0F069?labelColor=14202B)
-![iPhone 0.5.4](https://img.shields.io/badge/iPhone-0.5.4-ADBFCC?labelColor=14202B)
+![Windows 0.7.13](https://img.shields.io/badge/Windows-0.7.13-C0F069?labelColor=14202B)
+![iPhone 0.5.5](https://img.shields.io/badge/iPhone-0.5.5-ADBFCC?labelColor=14202B)
 
 [开始使用](docs/操作指南.md) · [安装与构建](docs/安装与构建.md) · [全部文档](docs/README.md) · [版本记录](CHANGELOG.md) · [反馈问题](https://github.com/xuzerui6/obstacle-timer/issues/new/choose)
 
@@ -20,7 +20,7 @@
 
 *界面预览使用100名虚构测试选手，无真实比赛记录。*
 
-0.7.12修复光电定位：不必先保存开始画面，也能查找已匹配光电门附近的录像；位于开始画面之前的画面和进度条也可正常定位，详见[定位说明](docs/光电定位修复-0.7.12.md)。支持结束整组后直接匹配、撤销及交换备份，同时准备下一组，采用成绩仍由裁判确认，详见[赛后匹配](docs/赛后光电门备份匹配-0.7.11.md)。配合手机0.5.4可自动估计对时偏移与走时变化；未知USB和相机固定延迟仍未校准，未宣称达到10ms，详见[精度说明](docs/自动对时与精度改进-0.7.10.md)。组次管理、批量删除恢复和多行选人继续保留。旧手机继续兼容，新自动对时需要覆盖安装0.5.4。
+0.7.13配合手机0.5.5实现插USB自动连接，不需要扫码或选择连接模式，详见[USB自动连接](docs/USB自动连接-0.7.13.md)。继续支持[光电定位](docs/光电定位修复-0.7.12.md)、[赛后备份匹配](docs/赛后光电门备份匹配-0.7.11.md)、组次编辑与批量删除恢复。自动对时保留可复算依据；未知USB和相机固定延迟仍未校准，未宣称达到10ms，详见[精度说明](docs/自动对时与精度改进-0.7.10.md)。旧手机仍兼容备用连接；自动USB连接需要覆盖安装0.5.5。
 
 ## 能做什么
 
@@ -55,7 +55,7 @@
 | --- | --- |
 | 电脑 | Windows x64、C#、WPF、.NET10、SQLite |
 | Timy3 接收 | 独立 .NET Framework4.8 x64 进程，官方USB库 |
-| 手机 | iPhone 原生App0.5.4，AVFoundation采集与原片时间戳 |
+| 手机 | iPhone 原生App0.5.5，AVFoundation采集与原片时间戳 |
 | 通信 | 本地HTTPS／WebSocket，USB连接可由Apple设备以太网承载 |
 | 数据 | 本机保存原片、截图、起跑记录、判读和成绩历史 |
 

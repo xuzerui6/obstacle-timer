@@ -232,7 +232,14 @@ public sealed partial class TimingHub : IAsyncDisposable
                     string token = ctx.Request.Headers.Authorization.ToString();
                     if (ctx.Request.Path == "/api/ws" && ctx.Request.IsHttps && string.IsNullOrEmpty(token)) token = ctx.Request.Query["access_token"].ToString();
                     if (token.StartsWith("Bearer ")) token = token[7..];
-                    if (!tokens.TryGetValue(token, out var device)) { ctx.Response.StatusCode = 401; return; }
+                    string device;
+                    lock(gate){
+                        if(!tokens.TryGetValue(token,out device!)){ctx.Response.StatusCode=401;return;}
+                        if(usbTokens.TryGetValue(token,out var lease)&&
+                            (!ctx.Request.IsHttps||!lease.Allows(Wire.NowUs(),UsbEndpoint(ctx.Connection.LocalIpAddress))))
+                        {ctx.Response.StatusCode=401;return;}
+                        if(usbTokens.ContainsKey(token))ctx.Items["usbAuto"]=true;
+                    }
                     ctx.Items["device"] = device;
                 }
                 await next(ctx);
@@ -288,6 +295,7 @@ public sealed partial class TimingHub : IAsyncDisposable
         MapHighFrameRate(server);
         MapNativeManualReview(server);
         await server.StartAsync(lifetime.Token);
+        if(!Simulation)usbHelperTask=Task.Run(()=>WatchUsbPairing(lifetime.Token));
         if (Simulation) Engine.TimyOnline = true;
         else bridgeTask = Task.Run(() => WatchBridge(lifetime.Token));
     }
@@ -313,7 +321,7 @@ public sealed partial class TimingHub : IAsyncDisposable
             if (Engine.OnlinePhone != null && Engine.OnlinePhone != device) throw new DomainException("只允许一台终点手机在线");
         }
         using var socket = await ctx.WebSockets.AcceptWebSocketAsync();
-        var peer = new PhoneSocket(socket);
+        var peer = new PhoneSocket(socket,ctx.Items.ContainsKey("usbAuto"));
         PhoneSocket? old;
         lock (gate)
         {
@@ -579,11 +587,14 @@ public sealed partial class TimingHub : IAsyncDisposable
         try { if (bridge is { HasExited: false }) bridge.Kill(true); } catch (InvalidOperationException) { }
         if (server != null) { await server.StopAsync(); await server.DisposeAsync(); }
         if (bridgeTask != null) await bridgeTask;
+        try{usbHelper?.StandardInput.Close();if(usbHelper is {HasExited:false})usbHelper.Kill(true);}catch(InvalidOperationException){}
+        if(usbHelperTask!=null){try{await usbHelperTask;}catch(OperationCanceledException){}}
         store.Dispose(); certificates.Dispose(); lifetime.Dispose();
     }
     private sealed record PairRequest(string Secret, string DeviceId);
-    private sealed class PhoneSocket(WebSocket socket)
+    private sealed class PhoneSocket(WebSocket socket,bool usb=false)
     {
+        public bool IsUsb { get; }=usb;
         private readonly SemaphoreSlim sendGate = new(1);
         public void Abort() => socket.Abort();
         private long lastStateSequence;

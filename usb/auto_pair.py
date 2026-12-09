@@ -1,0 +1,161 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Trusted USB bootstrap courier. Never reads or changes race recordings.
+
+The desktop supplies the connection over private parent/child pipes. The only
+phone files touched are the two named bootstrap files in this app's Documents.
+Apple USB trust must already exist; this helper never initiates device pairing.
+"""
+import asyncio
+import json
+import logging
+import os
+import re
+import sys
+import uuid
+
+IDENTITY = "/Documents/obstacle-usb-identity.json"
+CONNECTION = "/Documents/obstacle-usb-connection.json"
+TEMP = "/Documents/obstacle-usb-connection.tmp"
+MAXIMUM = 65536
+
+
+def identity(data):
+    if len(data) > 16384:
+        raise ValueError("identity-too-large")
+    value = json.loads(data)
+    if value.get("version") != 1 or not isinstance(value.get("deviceId"), str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", value["deviceId"]):
+        raise ValueError("invalid-identity")
+    return value
+
+
+async def read_small(afc, path, maximum=MAXIMUM):
+    info = await afc.stat(path)
+    if info.get("st_ifmt") != "S_IFREG" or not 0 < int(info["st_size"]) <= maximum:
+        raise ValueError("invalid-metadata-file")
+    data = await afc.get_file_contents(path)
+    if len(data) > maximum:
+        raise ValueError("metadata-grew")
+    return data
+
+
+async def deliver(afc, phone, exchange):
+    reply = await exchange({"type": "prepare", "deviceId": phone["deviceId"]})
+    if reply.get("status") != "offer":
+        return reply.get("status", "retrying")
+    value = reply.get("connection") or {}
+    if value.get("version") != 1 or value.get("deviceId") != phone["deviceId"]:
+        raise ValueError("reply-owner-mismatch")
+    data = json.dumps(value, separators=(",", ":")).encode()
+    if len(data) > MAXIMUM:
+        raise ValueError("reply-too-large")
+    try:
+        if await read_small(afc, CONNECTION) == data:
+            return "offer"
+    except Exception:
+        pass
+    await afc.set_file_contents(TEMP, data)
+    # AFC rename does not replace an existing destination on every iOS version.
+    # A brief absent mailbox is safe; the app never reads the partial temp file.
+    if await afc.exists(CONNECTION):
+        await afc.rm_single(CONNECTION, force=True)
+    await afc.rename(TEMP, CONNECTION)
+    return "offer"
+
+
+def emit(value):
+    print(json.dumps(value, separators=(",", ":")), flush=True)
+
+
+class Parent:
+    def __init__(self):
+        self.pending = {}
+        self.closed = False
+    async def read(self):
+        try:
+            while True:
+                line = await asyncio.to_thread(sys.stdin.readline, MAXIMUM + 1)
+                if not line or len(line) > MAXIMUM:
+                    return
+                reply = json.loads(line)
+                future = self.pending.get(reply.get("id"))
+                if reply.get("type") == "reply" and future and not future.done():
+                    future.set_result(reply["data"])
+        finally:
+            self.closed = True
+            for future in self.pending.values():
+                if not future.done():future.set_exception(EOFError())
+    async def exchange(self, value):
+        request_id = uuid.uuid4().hex
+        future = asyncio.get_running_loop().create_future()
+        self.pending[request_id] = future
+        try:
+            emit(dict(value, id=request_id))
+            return await asyncio.wait_for(future, 5)
+        finally:
+            self.pending.pop(request_id, None)
+
+
+async def run():
+    from pymobiledevice3.usbmux import list_devices
+    from pymobiledevice3.lockdown import create_using_usbmux
+    from pymobiledevice3.services.installation_proxy import InstallationProxyService
+    from pymobiledevice3.services.house_arrest import HouseArrestService
+
+    bundle_cache = {}
+    parent = Parent()
+    reader = asyncio.create_task(parent.read())
+    while not parent.closed:
+        try:
+            devices = [d for d in await asyncio.wait_for(list_devices(), 5) if d.connection_type == "USB"]
+            if len(devices) != 1:
+                bundle_cache.clear()
+                emit({"type": "status", "code": "multiple-devices" if devices else "waiting-usb"})
+            else:
+                serial = devices[0].serial
+                async def visit():
+                    async with await create_using_usbmux(serial=serial, autopair=False, connection_type="USB", label="ObstacleTimerAutoConnect") as lockdown:
+                        bundle = bundle_cache.get(serial)
+                        if not bundle:
+                            async with InstallationProxyService(lockdown) as proxy:
+                                apps = await proxy.lookup({"ApplicationType": "User", "ReturnAttributes": ["CFBundleExecutable"]})
+                            candidates = [name for name, info in (apps or {}).items() if info.get("CFBundleExecutable") == "Native120Probe"]
+                            if len(candidates) != 1:
+                                return "waiting-app"
+                            bundle = candidates[0]
+                            bundle_cache[serial] = bundle
+                        async with await HouseArrestService.create(lockdown, bundle, documents_only=True) as afc:
+                            if not await afc.exists(IDENTITY):
+                                return "waiting-app"
+                            phone = identity(await read_small(afc, IDENTITY, 16384))
+                            return await deliver(afc, phone, parent.exchange)
+                code = await asyncio.wait_for(visit(), 7)
+                emit({"type": "status", "code": code})
+        except EOFError:
+            return
+        except Exception as error:
+            bundle_cache.clear()
+            name = type(error).__name__
+            emit({"type": "status", "code": "trust-required" if any(x in name for x in ("Pair", "Lock", "Password", "Trust")) else "retrying"})
+        await asyncio.sleep(2)
+
+
+def main():
+    logging.disable(logging.CRITICAL)
+    os.environ.pop("USBMUXD_SOCKET_ADDRESS", None)  # local Apple USB service only
+    if "--self-test" in sys.argv:
+        from importlib.metadata import version
+        from pymobiledevice3.services.house_arrest import HouseArrestService
+        from pymobiledevice3.services.installation_proxy import InstallationProxyService
+        from pymobiledevice3.usbmux import list_devices
+        actual=version("pymobiledevice3")
+        if actual!="11.66.0":raise RuntimeError("USB library version mismatch")
+        print(json.dumps({"selfTest": True, "protocol": 1, "usbLibrary": "pymobiledevice3-"+actual}))
+        return
+    try:
+        asyncio.run(run())
+    except (EOFError, KeyboardInterrupt, BrokenPipeError):
+        pass
+
+
+if __name__ == "__main__":
+    main()

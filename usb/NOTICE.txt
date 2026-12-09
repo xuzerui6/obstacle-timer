@@ -1,0 +1,19 @@
+Obstacle Timer USB connection courier
+
+usb/auto_pair.py is distributed under GPL-3.0-or-later. The helper includes
+pymobiledevice3 11.66.0, also GPL-3.0-or-later; its license is included alongside
+the executable. This separate helper only conveys connection metadata through
+the trusted Apple USB documents service. It does not modify device trust,
+firmware, timing parameters, or original recordings.
+
+Source and reproducible build instructions:
+https://github.com/xuzerui6/obstacle-timer/tree/fix/group-management-0.7.8/usb
+https://github.com/doronz88/pymobiledevice3/tree/v11.66.0
+Build: scripts/build-usb-helper.ps1 using usb/requirements.txt.
+
+PyInstaller 6.22.3 packages the Python runtime and the selected USB modules.
+PyInstaller's bootloader exception permits distribution of packaged programs.
+Upstream: https://pyinstaller.org/
+
+Python runtime: https://www.python.org/psf/license/
+Bundled dependency metadata remains in the executable for version attribution.

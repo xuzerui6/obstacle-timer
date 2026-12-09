@@ -14,7 +14,34 @@ private struct NativeSyncReply: Decodable {
 }
 private struct NativeClockPacket: Decodable { let sessionId: String; let reading: NativeDeviceClock }
 private struct NativeEnvelope: Decodable { let type: String }
-private struct NativeCredentials: Codable, Equatable { let server: URL, token: String }
+private struct NativeCredentials: Codable, Equatable { let server: URL, token: String; var usb: NativeUsbBootstrap? = nil }
+
+private final class NativeUsbTrust: NSObject, URLSessionDelegate {
+    let bootstrap: NativeUsbBootstrap
+    init(_ value: NativeUsbBootstrap) { bootstrap = value }
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+              challenge.protectionSpace.host == bootstrap.server.host, challenge.protectionSpace.port == bootstrap.server.port,
+              let trust = challenge.protectionSpace.serverTrust,
+              let rootData = Data(base64Encoded: bootstrap.rootCertificate),
+              let leafData = Data(base64Encoded: bootstrap.serverCertificate),
+              let root = SecCertificateCreateWithData(nil, rootData as CFData),
+              let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate], let leaf = chain.first,
+              SecCertificateCopyData(leaf) as Data == leafData else {
+            completionHandler(.cancelAuthenticationChallenge, nil); return
+        }
+        // The exact server certificate is pinned by authenticated USB delivery.
+        // A newly attached USB IP need not have existed when the PC created its
+        // SAN list. Still verify certificate chain, EKU and validity; never trust
+        // arbitrary self-signed certificates or relax the normal QR transport.
+        SecTrustSetPolicies(trust, SecPolicyCreateSSL(true, nil))
+        SecTrustSetAnchorCertificates(trust, [root] as CFArray)
+        SecTrustSetAnchorCertificatesOnly(trust, true)
+        guard SecTrustEvaluateWithError(trust, nil) else { completionHandler(.cancelAuthenticationChallenge, nil); return }
+        completionHandler(.useCredential, URLCredential(trust: trust))
+    }
+}
 struct NativeHTTPError: LocalizedError {
     let status: Int, message: String
     var errorDescription: String? { message }
@@ -25,7 +52,7 @@ struct NativeQueueEntry: Codable, Equatable {
 }
 
 @MainActor final class NativeTimyLink: ObservableObject {
-    @Published private(set) var status = "请扫描电脑当前二维码，连接Timy3时间"
+    @Published private(set) var status = "打开电脑软件并插入USB线，正在等待自动连接"
     @Published private(set) var connected = false
     @Published private(set) var pairing = false
     @Published private(set) var timyOnline = false
@@ -39,7 +66,10 @@ struct NativeQueueEntry: Codable, Equatable {
     private(set) var sessionID = ""
     let deviceID: String
     private let persistent: Bool
-    private let transport: URLSession
+    private var transport: URLSession
+    private let manualTransport: URLSession
+    private var usbTransport: URLSession?
+    private var lastUsbCheckUs: Int64 = 0
     private var credentials: NativeCredentials?
     private var socket: URLSessionWebSocketTask?
     private var receiving: Task<Void, Never>?, maintenance: Task<Void, Never>?, burst: Task<Void, Never>?
@@ -80,10 +110,17 @@ struct NativeQueueEntry: Codable, Equatable {
     init(persistent: Bool = true, transport: URLSession = .shared) {
         self.persistent = persistent
         self.transport = transport
+        self.manualTransport = transport
         deviceID = (persistent ? UserDefaults.standard.string(forKey: "native-timy-device-id") : nil) ?? UUID().uuidString.replacingOccurrences(of: "-", with: "")
         if persistent {
             UserDefaults.standard.set(deviceID, forKey: "native-timy-device-id")
             credentials = Self.loadCredentials()
+            if let usb = credentials?.usb {
+                if let encoded = try? JSONEncoder().encode(usb),
+                   let checked = try? NativeUsbBootstrap.parse(encoded, deviceID: deviceID) { configureUsbTransport(checked) }
+                else { credentials = nil }
+            }
+            writeUsbIdentity()
         }
         updateReadiness(now: monoUs())
         evidenceTimer = Task { [weak self] in
@@ -91,6 +128,9 @@ struct NativeQueueEntry: Codable, Equatable {
                 try? await Task.sleep(nanoseconds: 500_000_000)
                 guard let self, !Task.isCancelled else { return }
                 let now = monoUs()
+                if self.persistent && now - self.lastUsbCheckUs >= 1_000_000 {
+                    self.lastUsbCheckUs = now; self.checkUsbBootstrap(); self.writeUsbIdentity()
+                }
                 if self.connected {
                     if now - self.lastReceivedUs > NativeSyncLimits.connectionAgeUs {
                         self.disconnected("连接超时，原片继续保存；正在重连")
@@ -135,6 +175,7 @@ struct NativeQueueEntry: Codable, Equatable {
         receiving?.cancel(); maintenance?.cancel(); burst?.cancel()
         polling?.cancel(); evidenceTimer?.cancel(); streamSending?.cancel()
         socket?.cancel(); streamSocket?.cancel()
+        usbTransport?.invalidateAndCancel()
     }
     func pair(_ text: String) async {
         guard !pairing else { return }
@@ -145,7 +186,7 @@ struct NativeQueueEntry: Codable, Equatable {
             var request = URLRequest(url: target.server.appendingPathComponent("api/pair"), timeoutInterval: 12)
             request.httpMethod = "POST"; request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONSerialization.data(withJSONObject: ["secret": target.secret, "deviceId": deviceID])
-            let (bytes, response) = try await transport.data(for: request)
+            let (bytes, response) = try await manualTransport.data(for: request)
             guard let http = response as? HTTPURLResponse else { throw failure("电脑响应无效") }
             let data = (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any] ?? [:]
             guard (200..<300).contains(http.statusCode) else {
@@ -155,6 +196,7 @@ struct NativeQueueEntry: Codable, Equatable {
             let value = NativeCredentials(server: target.server, token: token)
             if persistent { try Self.saveCredentials(value) }
             disconnected("已配对，正在建立时间连接")
+            usbTransport?.invalidateAndCancel(); usbTransport = nil; transport = manualTransport
             credentials = value; needsPair = false; resetSession("")
             updateReadiness(now: monoUs()); pairingRevision += 1; connect()
         } catch {
@@ -162,6 +204,65 @@ struct NativeQueueEntry: Codable, Equatable {
                 status = "电脑HTTPS证书尚未被系统信任，请先按电脑“设备与配对”页面完成证书信任，再扫码；不跳过证书校验"
             } else { status = "配对失败：\(error.localizedDescription)" }
         }
+    }
+    private func configureUsbTransport(_ bootstrap: NativeUsbBootstrap) {
+        usbTransport?.invalidateAndCancel()
+        let configuration = URLSessionConfiguration.default
+        configuration.waitsForConnectivity = false
+        let session = URLSession(configuration: configuration, delegate: NativeUsbTrust(bootstrap), delegateQueue: nil)
+        usbTransport = session; transport = session
+    }
+    private var usbDocuments: URL? { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first }
+    private func writeUsbIdentity() {
+        guard persistent, let folder = usbDocuments else { return }
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            var value: [String: Any] = ["version": 1, "deviceId": deviceID, "appVersion": "0.5.5",
+                                        "connected": connected && credentials?.usb != nil]
+            if let usb = credentials?.usb {
+                value["bootstrapId"] = usb.bootstrapId; value["computerId"] = usb.computerId; value["sessionId"] = usb.sessionId
+            }
+            let bytes = try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
+            let path = folder.appendingPathComponent(NativeUsbBootstrap.identityFile)
+            if (try? Data(contentsOf: path)) != bytes {
+                try bytes.write(to: path, options: .atomic)
+                #if os(iOS)
+                try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: path.path)
+                #endif
+            }
+        } catch { if !connected { status = "USB连接信息尚未保存，请检查手机存储空间后重试" } }
+    }
+    private func checkUsbBootstrap() {
+        guard !pairing, let folder = usbDocuments else { return }
+        let path = folder.appendingPathComponent(NativeUsbBootstrap.connectionFile)
+        guard FileManager.default.fileExists(atPath: path.path) else { return }
+        do {
+            let attributes = try FileManager.default.attributesOfItem(atPath: path.path)
+            guard let size = attributes[.size] as? NSNumber, size.intValue > 0, size.intValue <= 65_536 else { return }
+            let bytes = try Data(contentsOf: path)
+            if try acceptUsbBootstrap(bytes) { try? FileManager.default.removeItem(at: path) }
+        } catch { if !connected { status = "USB自动连接尚未完成，请保持插线，电脑会自动重试" } }
+    }
+    @discardableResult func acceptUsbBootstrap(_ data: Data) throws -> Bool {
+        let usb = try NativeUsbBootstrap.parse(data, deviceID: deviceID, allowLoopback: !persistent)
+        guard !pairing else { return false }
+        // Changing computers during capture must not associate a recording with
+        // a different race. A reconnect/restart of this PC preserves originals
+        // but interrupts timing evidence through the existing recovery path.
+        if archive != nil && sessionID != usb.sessionId && credentials?.usb?.computerId != usb.computerId {
+            status = "录像中保留当前电脑；停录后会自动连接USB电脑"; return false
+        }
+        let next = NativeCredentials(server: usb.server, token: usb.token, usb: usb)
+        if credentials == next && !needsPair {
+            if !connected && !connecting { connect() }
+            return true
+        }
+        if persistent { try Self.saveCredentials(next) }
+        disconnected("已识别USB电脑，正在自动连接…")
+        credentials = next; configureUsbTransport(usb); needsPair = false; resetSession("")
+        transportLabel = "USB有线 · 自动连接中"
+        updateReadiness(now: monoUs()); pairingRevision += 1; connect(); writeUsbIdentity()
+        return true
     }
     private func connect() {
         guard let credentials, !connected, !connecting, !needsPair else { return }
@@ -189,7 +290,7 @@ struct NativeQueueEntry: Codable, Equatable {
                 // not an endless reconnection loop with stale credentials.
                 if let http = ws.response as? HTTPURLResponse, [401, 403, 409].contains(http.statusCode) {
                     self.needsPair = true
-                    self.disconnected("配对失效或旧客户端仍占用；结束旧组并关闭旧网页后重新扫码")
+                    self.disconnected(self.credentials?.usb != nil ? "USB连接已中断或电脑已重启，插回USB后会自动重连；原片保留" : "配对失效或旧客户端仍占用；结束旧组并关闭旧网页后重新扫码")
                 } else { self.disconnected("连接中断，原片继续保存；正在重连") }
             }
         }
@@ -202,6 +303,9 @@ struct NativeQueueEntry: Codable, Equatable {
         switch envelope.type {
         case "state":
             let state = try decoder.decode(NativeState.self, from: data)
+            if let usb = credentials?.usb, usb.sessionId != state.sessionId {
+                needsPair = true; disconnected("电脑已重启，等待USB自动重新连接"); return
+            }
             guard state.protocol == 4 else { needsPair = true; disconnected("电脑协议不匹配，需要v4"); return }
             let restartSync = !connected || state.sessionId != sessionID
             if state.sessionId != sessionID { resetSession(state.sessionId) }
@@ -408,7 +512,7 @@ struct NativeQueueEntry: Codable, Equatable {
         return NativeAlignmentArchive(session: sessionID, heat: currentHeat, maps: maps, anchors: anchors).align(clientUs: monoUs(), frameClockVerified: true)
     }
     func request(_ path: String, method: String = "GET", body: Data? = nil, contentType: String = "application/json") async throws -> [String: Any] {
-        guard let credentials else { throw NativeHTTPError(status: 401, message: "请先扫码配对电脑") }
+        guard let credentials else { throw NativeHTTPError(status: 401, message: "请打开电脑软件并插入USB线，等待自动连接") }
         var request = URLRequest(url: credentials.server.appendingPathComponent(path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))), timeoutInterval: 15)
         // appendingPathComponent escapes '?' as a path character; file upload
         // endpoints carry explicit checkpoint parameters in the query.
@@ -419,7 +523,7 @@ struct NativeQueueEntry: Codable, Equatable {
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         let value = (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any] ?? [:]
         guard (200..<300).contains(code) else {
-            if self.credentials == credentials, [401, 403].contains(code) { needsPair = true; disconnected("配对已失效，请重新扫码；本机文件保留") }
+            if self.credentials == credentials, [401, 403].contains(code) { needsPair = true; disconnected(credentials.usb != nil ? "等待USB自动恢复连接；本机文件保留" : "配对已失效，请重新扫码；本机文件保留") }
             throw NativeHTTPError(status: code, message: value["error"] as? String ?? "电脑请求失败（\(code)）")
         }
         return value

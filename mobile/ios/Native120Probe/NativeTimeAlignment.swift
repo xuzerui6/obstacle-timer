@@ -1,5 +1,36 @@
 import Foundation
 
+// Delivered through Apple's previously trusted USB documents channel. This is
+// not accepted from a LAN discovery response or an untrusted QR code.
+struct NativeUsbBootstrap: Codable, Equatable {
+    let version: Int
+    let deviceId: String, server: URL, token: String, bootstrapId: String, computerId: String, sessionId: String
+    let rootCertificate: String, serverCertificate: String
+    static let identityFile = "obstacle-usb-identity.json"
+    static let connectionFile = "obstacle-usb-connection.json"
+    static func parse(_ data: Data, deviceID: String, allowLoopback: Bool = false) throws -> Self {
+        func bad() -> NSError { NSError(domain: "NativeUsb", code: 1, userInfo: [NSLocalizedDescriptionKey: "USB连接信息无效，请保持插线并等待电脑重新连接"]) }
+        guard data.count <= 65_536 else { throw bad() }
+        let value = try JSONDecoder().decode(Self.self, from: data)
+        func identifier(_ s: String) -> Bool { !s.isEmpty && s.count <= 100 && s.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil }
+        guard value.version == 1, value.deviceId == deviceID, identifier(value.deviceId), identifier(value.computerId),
+              identifier(value.sessionId), identifier(value.bootstrapId), value.token.count == 64,
+              value.token.range(of: "^[a-f0-9]+$", options: .regularExpression) != nil,
+              let parts = URLComponents(url: value.server, resolvingAgainstBaseURL: false), parts.scheme == "https",
+              parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
+              parts.path.isEmpty || parts.path == "/", let host = parts.host, let port = parts.port, (1...65535).contains(port),
+              let root = Data(base64Encoded: value.rootCertificate), (100...16384).contains(root.count),
+              let leaf = Data(base64Encoded: value.serverCertificate), (100...16384).contains(leaf.count) else { throw bad() }
+        let pieces = host.split(separator: ".", omittingEmptySubsequences: false)
+        let octets = pieces.compactMap { Int($0) }
+        guard octets.count == 4, pieces.count == 4, octets.allSatisfy({ (0...255).contains($0) }),
+              octets[0] == 10 || octets[0] == 172 && (16...31).contains(octets[1]) ||
+              octets[0] == 192 && octets[1] == 168 || octets[0] == 169 && octets[1] == 254 ||
+              allowLoopback && octets == [127,0,0,1] else { throw bad() }
+        return value
+    }
+}
+
 struct NativeSyncSample: Codable {
     let id: String, proof: String
     let t1: Int64, t2: Int64, t3: Int64, t4: Int64
@@ -91,7 +122,7 @@ enum NativeRecordingReadiness: Equatable {
 
     var reason: String? {
         switch self {
-        case .unpaired: return "请扫描电脑当前二维码"
+        case .unpaired: return "打开电脑0.7.13或更新版本，插入USB线后自动连接"
         case .connecting: return "等待电脑时间连接"
         case .unsupportedComputer: return "自动对时需要电脑0.7.10或更新版本"
         case .waitingForTimy: return "等待Timy3在线"

@@ -147,6 +147,7 @@ public partial class MainWindow : Window
             if (!heats.Any(h=>h.Id==selectedHeat)) selectedHeat=heats.LastOrDefault()?.Id; UpdateHeatList(HeatList);UpdateHeatList(VisionHeatList);
             bool online = state.TimyOnline;
             UsbStatus.Text = online ? "Timy3 USB · 已连接" : "Timy3 USB · 等待连接"; RawLine.Text = hub.LastDeviceLine;
+            PhoneUsbAutoStatus.Text=hub.UsbAutoStatus;
             var h = Current;
             UpdateLiveClock();
             HeatLabel.Text = h == null ? "勾选多人，准备共同起跑" : $"{h.Name} · {h.RunIds.Count} 人 · {HeatNameOf(h.State)}";

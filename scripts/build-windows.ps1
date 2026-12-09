@@ -8,6 +8,7 @@ if(!$Dotnet) {
 Push-Location $taskRoot
 try {
  if(!$SkipWeb) { & "$PSScriptRoot\build-web.ps1" }
+ & "$PSScriptRoot\build-usb-helper.ps1"
  if(!(Test-Path -LiteralPath 'vendor\timy\AlgeTimyUsb.x64.dll')) { & "$PSScriptRoot\import-timy-sdk.ps1" }
  & $Dotnet build 'src\ObstacleTimer.TimyBridge\ObstacleTimer.TimyBridge.csproj' -c Release
  if($LASTEXITCODE -ne 0) { throw 'Bridge build failed' }
@@ -15,7 +16,7 @@ try {
   & $Dotnet run --project 'tests\ObstacleTimer.Tests\ObstacleTimer.Tests.csproj' -c Release
   if($LASTEXITCODE -ne 0) { throw 'Tests failed' }
  }
- $taskPublish = if($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path $taskRoot 'artifacts\windows-0.7.12' }
+ $taskPublish = if($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path $taskRoot 'artifacts\windows-0.7.13' }
  $taskRunning = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($taskPublish+'\',[StringComparison]::OrdinalIgnoreCase) }
  if($taskRunning) { throw 'The target release is running. Close it when the competition and recording are idle before updating.' }
  $taskSelfContained = if($FrameworkDependent) {'false'} else {'true'}

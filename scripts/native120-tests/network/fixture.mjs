@@ -10,7 +10,8 @@ writeFileSync(`${folder}/openssl.cnf`,'[req]\ndistinguished_name=dn\nx509_extens
 execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',`${folder}/key.pem`,'-out',`${folder}/root.pem`,'-days','1','-config',`${folder}/openssl.cnf`],{stdio:'ignore'});
 execFileSync('openssl',['x509','-in',`${folder}/root.pem`,'-outform','DER','-out',`${folder}/root.der`]);
 const now=()=>Number(process.hrtime.bigint()/1000n)+2000000,base=now();
-let session='fixture-session-1',sequence=0,textSyncs=0,binarySyncs=0;
+let session='fixture-session-1',sequence=0,textSyncs=0,binarySyncs=0,restartRevision=1;
+const fixtureToken='a'.repeat(64);
 let previewFrames=0,failedVideoAck=false;const uploads=new Map(),manifests=new Map();
 let captureStates=0,failedCaptureAck=false;const captures=new Map();
 const clients=new Set();
@@ -27,11 +28,11 @@ const server=https.createServer({key:readFileSync(`${folder}/key.pem`),cert:read
   res.setHeader('Content-Type','application/json');
   if(req.url==='/api/pair'){
    if(JSON.parse(body).secret!=='fixture-secret'){res.statusCode=403;return res.end(JSON.stringify({error:'fixture bad secret'}));}
-   return res.end(JSON.stringify({token:'fixture-token',sessionId:session,protocol:4}));
+   return res.end(JSON.stringify({token:fixtureToken,sessionId:session,protocol:4}));
   }
-  if(req.url==='/test/restart'){session='fixture-session-2';for(const socket of clients)send(socket,'state',state());return res.end('{}');}
+  if(req.url==='/test/restart'){session='fixture-session-'+(++restartRevision);for(const socket of clients)send(socket,'state',state());return res.end('{}');}
   if(req.url==='/test/stats')return res.end(JSON.stringify({textSyncs,binarySyncs,previewFrames,captureStates,failedCaptureAck:failedCaptureAck?1:0,uploadCompleteCount:[...uploads.values()].filter(x=>x.complete).length,failedVideoAck:failedVideoAck?1:0}));
-  if(req.headers.authorization!=='Bearer fixture-token'){res.statusCode=401;return res.end('{}');}
+  if(req.headers.authorization!==`Bearer ${fixtureToken}`){res.statusCode=401;return res.end('{}');}
   if(req.url==='/api/native/session')return res.end(JSON.stringify({protocol:1,nativeApiVersion:2,stopRequests:[],sessionId:session,transport:{kind:'other',label:'local fixture transport'},previewWanted:true}));
   if(req.url==='/api/native/capture-state'){
    const value=JSON.parse(body),old=captures.get(value.captureId);
@@ -61,7 +62,7 @@ const server=https.createServer({key:readFileSync(`${folder}/key.pem`),cert:read
  });
 });
 server.on('upgrade',(req,socket)=>{
- if(req.url!=='/api/ws'||req.headers.authorization!=='Bearer fixture-token'){socket.end('HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n');return;}
+ if(req.url!=='/api/ws'||req.headers.authorization!==`Bearer ${fixtureToken}`){socket.end('HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n');return;}
  const key=createHash('sha1').update(req.headers['sec-websocket-key']+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
  socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${key}\r\n\r\n`);
  clients.add(socket);send(socket,'state',state());

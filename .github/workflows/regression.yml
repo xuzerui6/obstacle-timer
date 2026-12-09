@@ -33,6 +33,8 @@ jobs:
         run: ./scripts/build-web.ps1
       - name: Measured accuracy report safety checks
         run: python -m unittest discover -s tests -p test_accuracy_report.py
+      - name: Trusted USB courier metadata safety
+        run: python -m unittest discover -s tests -p test_usb_auto_pair.py
       - name: Core, SQLite and HTTP regression (simulation)
         run: dotnet run --project tests/ObstacleTimer.Tests -c Release
       - name: Native WPF interaction regression
@@ -88,4 +90,19 @@ jobs:
         with:
           name: software-regression-screenshots
           path: artifacts/ci-browser/
+          retention-days: 14
+  usb-helper:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Build and smoke-test standalone USB courier
+        run: ./scripts/build-usb-helper.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ObstacleTimer-USB-helper
+          path: artifacts/usb-helper/
           retention-days: 14

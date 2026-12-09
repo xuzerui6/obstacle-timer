@@ -13,6 +13,13 @@ void Reject(Action action, string name) { try { action(); } catch (DomainExcepti
 const long now = 1_000_000_000;
 TimingImpulse Impulse(string raw = "0001 c0 23:59:59.9999 00", long time = now + 1_000_000) => TimyParser.Parse(raw, "usb", "connection", time)!;
 var parsed = Impulse();
+var usbLease=new UsbConnectionLease("phone","https://172.20.10.3:8766",now);
+Check(usbLease.Allows(now+1,true)&&!usbLease.Allows(now+1,false),"automatic USB credentials require the USB endpoint even while both network interfaces are available");
+Check(!usbLease.Allows(now+UsbConnectionLease.LifetimeUs,true)&&!usbLease.Allows(now-1,true),"physical USB presence expires and cannot survive a reversed monotonic clock");
+usbLease.Seen(now+1_000_000);usbLease.Seen(now-1);
+Check(usbLease.Allows(now+UsbConnectionLease.LifetimeUs,true)&&!usbLease.Allows(now+1_000_000+UsbConnectionLease.LifetimeUs,true),"only a fresh physical USB observation renews the connection lease");
+var newUsbLease=new UsbConnectionLease("phone",usbLease.Server,now);
+Check(newUsbLease.Token!=usbLease.Token&&newUsbLease.Id!=usbLease.Id&&newUsbLease.Token.Length==64,"restart issues fresh unpredictable USB credentials without modifying race records");
 Check(parsed.Channel == "C0" && parsed.DeviceTimeUs == 86_399_999_900 && !parsed.Manual, "hardware C0 and 100us precision");
 Check(Impulse("0015 c0M 15:43:55,62 00").Manual, "manual marker retained");
 Check(Impulse("?0001 C0M 12:34:54.09   00").DeviceTimeUs == 45_294_090_000, "actual captured Timy3 question-mark C0M row");
