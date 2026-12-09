@@ -22,7 +22,7 @@ test('gaps, decoder overload and new sessions require key frames; late callbacks
  let emitted=0,closed=false;const d=new HfrDecoder({Decoder,Chunk,output:()=>emitted++,error:()=>{}});
  d.push(packet(1,true));const old=d.decoder;d.push(packet(3));assert.equal(d.missing,1);assert.equal(d.decoder.frames.length,0);
  old.callbacks.output({close:()=>{closed=true;}});assert.ok(closed);assert.equal(emitted,1);
- d.push(packet(4,true));assert.equal(d.decoder.frames.length,1);d.decoder.decodeQueueSize=24;d.push(packet(5));assert.equal(d.overload,1);assert.equal(d.decoder.frames.length,0);
+ d.push(packet(4,true));assert.equal(d.decoder.frames.length,1);d.decoder.decodeQueueSize=30;d.push(packet(5));assert.equal(d.overload,1);assert.equal(d.decoder.frames.length,0);
  d.push(packet(1,false,'new'));assert.equal(d.decoder.frames.length,0);d.push(packet(2,true,'new'));assert.equal(d.decoder.frames.length,1);
  assert.throws(()=>d.push(packet(2,true,'new')),/重复/);d.close();
 });
