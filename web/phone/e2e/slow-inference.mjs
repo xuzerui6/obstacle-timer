@@ -1,10 +1,11 @@
+import {freePortPair} from './test-host-port.mjs';
 import {chromium} from 'playwright';
 import {fileURLToPath} from 'node:url';import {tmpdir} from 'node:os';
 import {spawn} from 'node:child_process';
 import {existsSync,readFileSync,writeFileSync,mkdirSync} from 'node:fs';
 import {join} from 'node:path';import assert from 'node:assert/strict';
 const root=fileURLToPath(new URL('../../../',import.meta.url)),output=process.env.E2E_OUTPUT??join(tmpdir(),'obstacle-e2e-'+Date.now());mkdirSync(output,{recursive:true});
-const dotnet=process.env.DOTNET_PATH??(existsSync(join(root,'.tools/dotnet/dotnet.exe'))?join(root,'.tools/dotnet/dotnet.exe'):'dotnet'),port=process.env.E2E_PORT??String(30000+Math.floor(Math.random()*25000));
+const dotnet=process.env.DOTNET_PATH??(existsSync(join(root,'.tools/dotnet/dotnet.exe'))?join(root,'.tools/dotnet/dotnet.exe'):'dotnet'),port=process.env.E2E_PORT??String(await freePortPair());
 const mode=process.env.FORCE_WEBM==='1'?'webm':'mp4',data=join(tmpdir(),'obstacle-qa-'+mode+'-'+Date.now());mkdirSync(data,{recursive:true});
 const host=spawn(process.env.E2E_EXECUTABLE??dotnet,[...(process.env.E2E_EXECUTABLE?[]:[join(root,'src/ObstacleTimer.Desktop/bin/Release/net10.0-windows/ObstacleTimer.dll')]),'--headless','--simulate','--data',data,'--port',port],{stdio:['pipe','pipe','pipe'],windowsHide:true});
 let incoming='',counter=0;const pending=new Map(),checks=[],errors=[],uploads=[];

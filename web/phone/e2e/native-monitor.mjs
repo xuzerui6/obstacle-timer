@@ -1,3 +1,4 @@
+import {freePortPair} from './test-host-port.mjs';
 import {chromium} from 'playwright';
 import {spawn} from 'node:child_process';
 import {mkdtempSync,existsSync,readFileSync,mkdirSync,writeFileSync} from 'node:fs';
@@ -7,18 +8,20 @@ import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
 import {createFile} from 'mp4box';
 import assert from 'node:assert/strict';
-const root=fileURLToPath(new URL('../../../',import.meta.url)),data=mkdtempSync(join(tmpdir(),'native-monitor-')),port=30000+Math.floor(Math.random()*20000);
+const root=fileURLToPath(new URL('../../../',import.meta.url)),data=mkdtempSync(join(tmpdir(),'native-monitor-')),port=await freePortPair();
 const output=process.env.E2E_OUTPUT??join(root,'artifacts/native-monitor');mkdirSync(output,{recursive:true});
 const dotnet=process.env.DOTNET_PATH??(existsSync(join(root,'.tools/dotnet/dotnet.exe'))?join(root,'.tools/dotnet/dotnet.exe'):'dotnet');
 const host=spawn(dotnet,[join(root,'src/ObstacleTimer.Desktop/bin/Release/net10.0-windows/ObstacleTimer.dll'),'--headless','--simulate','--data',data,'--port',String(port)],{stdio:['pipe','pipe','pipe'],windowsHide:true});host.stderr.on('data',x=>process.stderr.write(x));
 let incoming='',counter=0;const pending=new Map();
 host.stdout.setEncoding('utf8');host.stdout.on('data',text=>{incoming+=text;while(incoming.includes('\n')){const end=incoming.indexOf('\n'),line=incoming.slice(0,end);incoming=incoming.slice(end+1);try{const r=JSON.parse(line),p=pending.get(r.id);if(p){pending.delete(r.id);r.ok?p.resolve(r.result):p.reject(Error(r.error));}}catch{}}});
 function command(type,body={}){return new Promise((resolve,reject)=>{const id='native-'+(++counter);pending.set(id,{resolve,reject});host.stdin.write(JSON.stringify({id,type,...body})+'\n');setTimeout(()=>{if(pending.delete(id))reject(Error('Command timeout '+type));},10000).unref();});}
+let hostError;host.on('error',error=>{hostError=error;});
 let browser;const checks=[],pageErrors=[],unexpectedConsole=[];
 async function until(fn,label,timeout=15000){const end=Date.now()+timeout;while(Date.now()<end){if(await fn())return;await new Promise(r=>setTimeout(r,100));}throw Error('Timeout '+label);}
 function pass(x){checks.push(x);console.log('PASS '+x);}
 try{
- await until(()=>existsSync(join(data,'headless-pair.json')),'host',60000);
+ console.log('Native monitor test host ports:',port,port+1);
+ await until(()=>{if(hostError)throw hostError;if(host.exitCode!=null)throw Error('Test host exited before ready: '+host.exitCode+' on '+port);return existsSync(join(data,'headless-pair.json'));},'host on '+port,60000);
  const pair=JSON.parse(readFileSync(join(data,'headless-pair.json'),'utf8')),base=`http://127.0.0.1:${port}`;
  const response=await fetch(base+'/api/pair',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({secret:pair.secret,deviceId:'native-fixture'})});assert.ok(response.ok);const {token}=await response.json();
  const headers={Authorization:`Bearer ${token}`};
