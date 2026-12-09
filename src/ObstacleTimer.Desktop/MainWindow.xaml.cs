@@ -152,7 +152,7 @@ public partial class MainWindow : Window
             HeatLabel.Text = h == null ? "勾选多人，准备共同起跑" : $"{h.Name} · {h.RunIds.Count} 人 · {HeatNameOf(h.State)}";
             RunStatus.Text = h == null ? "先连接手机；核对 Timy3 的小数位和取整方式后创建组次" :
                 $"起跑：{(h.Start == null ? "等待 START" : TimeOfDay(h.Start.DeviceTimeUs) + " [设备号" + h.Start.DeviceNumber + "]")} · 待匹配 {h.Finishes.Count(f => !f.Ignored && f.RunId == null)} · {h.Profile.UnitUs / 1_000_000m} 秒 / {RoundingName(h.Profile.Rounding)}" +
-                (h.ClosedWithPending ? " · 已结束，未处理记录保留待复核" : "") + (h.EvidenceIncomplete ? " · 录像证据不完整" : "") + (h.Warning.Length > 0 ? "\n" + h.Warning : "");
+                (h.State==HeatState.Closed ? " · 已结束，可继续匹配备份和复核成绩" : "") + (h.EvidenceIncomplete ? " · 录像证据不完整" : "") + (h.Warning.Length > 0 ? "\n" + h.Warning : "");
             ArmButton.Content = h?.RequireRecordingBeforeStart == true ? "旧组：录像就绪 → 待发令" : "进入待发令（无需先录像）";
             QualityLabel.Text = hub.Simulation ? "模拟模式 · 模拟数据不进入排名" : "选择撞线画面并确认成绩后计入排名 · 视频计时精度待检验 · 光电门可作备份";
             var members = h == null ? [] : runs.Where(r => r.HeatId == h.Id).ToArray();
@@ -266,7 +266,7 @@ public partial class MainWindow : Window
     private void ActionSelectionChanged(object sender,SelectionChangedEventArgs e){if(!refreshing)UpdateActionButtons();}
     private void UpdateActionButtons(){
         if(UseCameraButton==null)return;
-        var h=Current;bool editable=h!=null&&h.State!=HeatState.Closed;
+        var h=Current;bool reviewable=h is {Deleted:false};bool editable=reviewable&&h!.State!=HeatState.Closed;
         var member=runs.FirstOrDefault(r=>r.Id==(MemberGrid.SelectedItem as ResultRow)?.Id);
         var runner=runs.FirstOrDefault(r=>r.Id==(VisionRunner.SelectedItem as ResultRow)?.Id);
         var finish=h?.Finishes.FirstOrDefault(f=>f.Id==(FinishGrid.SelectedItem as FinishRow)?.Id);
@@ -278,16 +278,15 @@ public partial class MainWindow : Window
         BindVisionButton.IsEnabled=editable&&available&&visual is {Ignored:false,RunId:null}&&runner!.VisionEventId==null;
         UndoVisionButton.IsEnabled=editable&&visual?.RunId!=null;
         IgnoreVisionButton.IsEnabled=editable&&visual is {Ignored:false};
-        UseBackupButton.IsEnabled=editable&&available&&runner!.BackupElapsedUs.HasValue;
-        UseCameraButton.IsEnabled=editable&&available&&runner!.VisionEventId is {} id&&h!.VisionEvents.Any(v=>v.Id==id&&v.Eligible);
-        AssignFinishButton.IsEnabled=editable&&finish is {Ignored:false,RunId:null}&&member!=null&&member.FinishEventId==null&&member.State is not (RunState.Dns or RunState.Dnf or RunState.Dsq or RunState.Cancelled);
-        UndoFinishButton.IsEnabled=editable&&finish?.RunId!=null;
-        IgnoreFinishButton.IsEnabled=editable&&finish is {RunId:null};
-        ReviewFinishButton.IsEnabled=editable&&finish is {RunId:null,Ignored:false};
-        DnsButton.IsEnabled=DnfButton.IsEnabled=editable&&member!=null;
-        DsqButton.IsEnabled=member!=null&&(editable||member.State==RunState.Confirmed);
-        RestoreButton.IsEnabled=editable&&member!=null&&member.State is RunState.Dns or RunState.Dnf or RunState.Dsq or RunState.Cancelled;
-        SwapButton.IsEnabled=editable&&MemberGrid.SelectedItems.Count==2;
+        UseBackupButton.IsEnabled=reviewable&&available&&runner!.BackupElapsedUs.HasValue;
+        UseCameraButton.IsEnabled=reviewable&&available&&runner!.VisionEventId is {} id&&h!.VisionEvents.Any(v=>v.Id==id&&v.Eligible);
+        AssignFinishButton.IsEnabled=reviewable&&finish is {Ignored:false,RunId:null}&&member!=null&&member.FinishEventId==null&&member.State is not (RunState.Dns or RunState.Dnf or RunState.Dsq or RunState.Cancelled);
+        UndoFinishButton.IsEnabled=reviewable&&finish?.RunId!=null;
+        IgnoreFinishButton.IsEnabled=reviewable&&finish is {RunId:null};
+        ReviewFinishButton.IsEnabled=reviewable&&finish is {RunId:null,Ignored:false};
+        DnsButton.IsEnabled=DnfButton.IsEnabled=DsqButton.IsEnabled=reviewable&&member!=null;
+        RestoreButton.IsEnabled=reviewable&&member!=null&&member.State is RunState.Dns or RunState.Dnf or RunState.Dsq or RunState.Cancelled;
+        SwapButton.IsEnabled=reviewable&&MemberGrid.SelectedItems.Count==2;
         ReopenButton.IsEnabled=h?.State==HeatState.Closed&&fieldStatus?.ActiveHeatId == null;
         RecordingLostButton.IsEnabled=editable;
     }

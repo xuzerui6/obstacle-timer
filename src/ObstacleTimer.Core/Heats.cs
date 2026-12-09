@@ -261,7 +261,8 @@ public sealed partial class RaceEngine
     public void AssignFinish(string heatId, string eventId, string runId, int version, string note)
     {
         var h = EditableHeat(heatId, version); var f = FindFinish(h, eventId); var r = Get(runId);
-        if (h.State == HeatState.Closed) throw new DomainException("请先重新打开组次再匹配");
+        // Closing stops hardware capture; saved events remain reviewable without
+        // reopening this group or taking ownership away from the next group.
         if (r.HeatId != h.Id || h.Start == null) throw new DomainException("选手不属于本组或尚未起跑");
         if (r.State is RunState.Dns or RunState.Dnf or RunState.Dsq or RunState.Cancelled) throw new DomainException("请先恢复选手再匹配");
         if (f.Ignored || f.RunId != null || r.FinishEventId != null) throw new DomainException("事件或选手已匹配，请先撤销或使用交换");
@@ -285,7 +286,6 @@ public sealed partial class RaceEngine
     public void UnassignFinish(string heatId, string eventId, int version, string note)
     {
         var h = EditableHeat(heatId, version); var f = FindFinish(h, eventId); note=OperationNote(note,"裁判撤销终点匹配");
-        if (h.State == HeatState.Closed) throw new DomainException("请先重新打开组次再撤销");
         if (f.RunId == null) throw new DomainException("事件尚未匹配");
         var r = Get(f.RunId);
         if (h.FinishAuthority == "camera-primary")
@@ -299,10 +299,12 @@ public sealed partial class RaceEngine
     public void SwapFinishes(string heatId, string firstRunId, string secondRunId, int version, string note)
     {
         var h = EditableHeat(heatId, version); note=OperationNote(note,"裁判交换终点匹配");
-        if(h.State==HeatState.Closed)throw new DomainException("请先重新打开组次再交换");
         var a = Get(firstRunId); var b = Get(secondRunId);
         if (a.Id == b.Id || a.HeatId != h.Id || b.HeatId != h.Id || a.FinishEventId == null || b.FinishEventId == null)
             throw new DomainException("请选择本组两个已匹配的选手");
+        if(a.State is RunState.Dns or RunState.Dnf or RunState.Dsq or RunState.Cancelled||
+            b.State is RunState.Dns or RunState.Dnf or RunState.Dsq or RunState.Cancelled)
+            throw new DomainException("请先明确恢复选手状态，再交换终点匹配");
         var fa = FindFinish(h, a.FinishEventId); var fb = FindFinish(h, b.FinishEventId);
         long ea = DeviceElapsed(h, fb), eb = DeviceElapsed(h, fa);
         if (h.FinishAuthority == "camera-primary" && (a.OfficialSource == "photocell-backup" || b.OfficialSource == "photocell-backup"))
@@ -316,15 +318,13 @@ public sealed partial class RaceEngine
     {
         var h = EditableHeat(heatId, version); var f = FindFinish(h, eventId); note=OperationNote(note,ignore?"裁判标记误按事件":"裁判恢复终点事件");
         if (f.RunId != null) throw new DomainException("先撤销匹配，才能处理误按事件");
-        if (h.State == HeatState.Closed && !ignore) throw new DomainException("请先重新打开组次再恢复误按事件");
         f.Ignored = ignore; h.Version++; Audit(h, ignore ? "ignored" : "restored", note);
     }
     private void SetHeatRunStatus(RaceRun run, RunState state, string note)
     {
         note=OperationNote(note,$"裁判设置选手状态：{state}"); var h = GetHeat(run.HeatId!);
         if(run.State==state&&run.FinishEventId==null&&run.VisionEventId==null)return;
-        if (h.State == HeatState.Closed && run.State == RunState.Confirmed && state == RunState.Dsq) { }
-        else if (h.State == HeatState.Closed) throw new DomainException("请先重新打开组次再改选手状态");
+        if(h.Deleted)throw new DomainException("本组已删除，请先在管理组次中恢复");
         if (run.FinishEventId != null)
         {
             var f = FindFinish(h, run.FinishEventId); f.RunId = null; run.FinishEventId = null;
@@ -338,8 +338,8 @@ public sealed partial class RaceEngine
     public void RestoreRunner(string heatId, string runId, int version, string note)
     {
         var h = EditableHeat(heatId, version); note=OperationNote(note,"裁判恢复选手"); var r = Get(runId);
-        if (r.HeatId != h.Id || h.State == HeatState.Closed || r.State == RunState.Confirmed || r.FinishEventId != null) throw new DomainException("请先打开组次并撤销匹配");
-        ClearBinding(r, note); h.Version++; Audit(h, "runnerRestored", note);
+        if (r.HeatId != h.Id || r.State == RunState.Confirmed || r.FinishEventId != null) throw new DomainException("请先核对选手并撤销匹配");
+        ClearBinding(r, note); r.Start=h.Start; h.Version++; Audit(h, "runnerRestored", note);
     }
     public void CloseHeat(string id, int version)
     {

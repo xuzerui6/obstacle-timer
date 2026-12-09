@@ -219,10 +219,13 @@ public sealed partial class RaceEngine
     public void SelectOfficialSource(string heatId,string runId,int version,string source,string note)
     {
         var h=EditableHeat(heatId,version);var r=Get(runId);note=OperationNote(note,source=="photocell-backup"?"裁判启用光电门备份":"裁判采用已核验视频");
-        if(h.State==HeatState.Closed||r.HeatId!=h.Id||h.FinishAuthority!="camera-primary"||r.State is RunState.Dns or RunState.Dnf or RunState.Dsq or RunState.Cancelled)throw new DomainException("选手或计时来源不符");
+        if(r.HeatId!=h.Id||h.FinishAuthority!="camera-primary"||r.State is RunState.Dns or RunState.Dnf or RunState.Dsq or RunState.Cancelled)throw new DomainException("选手或计时来源不符");
         if(source=="photocell-backup")
         {
             if(r.BackupElapsedUs==null||r.FinishEventId==null)throw new DomainException("请先匹配并核验光电门备份事件");
+            var finish=FindFinish(h,r.FinishEventId);
+            if(finish.RunId!=r.Id||finish.Ignored||DeviceElapsed(h,finish)!=r.BackupElapsedUs)
+                throw new DomainException("备份绑定或设备时刻已改变，请重新核对");
             if(r.State==RunState.Confirmed && r.OfficialSource==source && r.ElapsedUs==r.BackupElapsedUs)return;
             r.Revisions.Add(new ResultRevision(r.Revision+1,Wire.Id(),"confirmed",r.BackupElapsedUs,null,null,null,note,DateTimeOffset.UtcNow,"","photocell-backup"));
             r.State=RunState.Confirmed;r.OfficialSource="photocell-backup";

@@ -191,6 +191,7 @@ ManualResultTests.Run(Check,Reject);
 OptionalNotesTests.Run(Check);
 await NativeWorkflowTests.Run(Check);
 NativeAutoSyncTests.Run(Check);
+await ClosedFinishReviewTests.Run(Check,Reject);
 await NativeWorkflowTests.Run(Check, automatic: true);
 await HighFrameRateTests.Run(Check);
 await HeatManagementTests.Run(Check, Reject);

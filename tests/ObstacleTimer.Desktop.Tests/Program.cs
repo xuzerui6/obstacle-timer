@@ -89,6 +89,23 @@ internal static class Program
             var bmp=new RenderTargetBitmap((int)window.ActualWidth,(int)window.ActualHeight,96,96,PixelFormats.Pbgra32);bmp.Render(window);var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bmp));using(var file=File.Create(Path.Combine(output,"windows-live-clock.png")))png.Save(file);
             hub.CloseHeatForReview(h.Id,h.Version,"明确保留待复核");Refresh();
             Check(!Find<Button>("CloseGroupButton").IsEnabled&&!Find<Button>("BindVisionButton").IsEnabled&&Find<Button>("ReopenButton").IsEnabled,"closed group disables timing changes and enables explicit reopening");
+            members.SelectedIndex=0;finishes.SelectedIndex=1;Refresh();
+            Check(Find<Button>("AssignFinishButton").IsEnabled&&Find<Button>("ReviewFinishButton").IsEnabled&&Find<Button>("IgnoreFinishButton").IsEnabled,
+                "closed group keeps backup matching, event checks and mistake correction available without reopening");
+            Find<Button>("AssignFinishButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Refresh();
+            Check(e.Members(h).First().FinishEventId==h.Finishes[1].Id&&e.Members(h).First().ElapsedUs==null&&Find<Button>("UndoFinishButton").IsEnabled,
+                "actual post-race match click saves the backup with a receipt and no automatic score");
+            Find<ComboBox>("VisionRunner").SelectedIndex=0;Refresh();
+            Check(Find<Button>("UseBackupButton").IsEnabled,"explicit backup adoption remains available after closure");
+            Find<Button>("UseBackupButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Refresh();
+            Check(e.Members(h).First().OfficialSource=="photocell-backup"&&h.State==HeatState.Closed&&!h.AcceptingFinishes,
+                "actual closed-group backup adoption never reopens event capture");
+            Find<Button>("UndoFinishButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Refresh();
+            Check(e.Members(h).First().FinishEventId==null&&e.Members(h).First().ElapsedUs==null&&h.State==HeatState.Closed,
+                "actual closed-group undo retains history and clears only the adopted backup");
+            members.SelectedIndex=1;Refresh();
+            Check(Find<Button>("RestoreButton").IsEnabled&&!Find<Button>("AssignFinishButton").IsEnabled,
+                "closed DNF runner requires explicit restoration before matching");
             Check(Find<TextBlock>("FieldStatusText").Text.Contains("等待手机保存确认"),"stop request is visibly distinct from phone save acknowledgment");
             Check(window.Title.Contains(Wire.AppVersion),"Windows title uses shared release version");
             var monitor=Find<EmbeddedMonitor>("PhoneMonitor");
