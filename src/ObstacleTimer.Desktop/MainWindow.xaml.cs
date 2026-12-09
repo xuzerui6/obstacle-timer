@@ -106,7 +106,7 @@ public partial class MainWindow : Window
         enlargedPanel=restore?null:target;
         foreach(UIElement child in FieldPanels.Children)child.Visibility=enlargedPanel==null||ReferenceEquals(child,enlargedPanel)?Visibility.Visible:Visibility.Collapsed;
         foreach(var panel in panels)if(panel.Header is StackPanel header)
-            foreach(var toggle in header.Children.OfType<Button>())toggle.Content=ReferenceEquals(panel,enlargedPanel)?"还原四块":"放大列表";
+            foreach(var toggle in header.Children.OfType<Button>().Where(b=>b.Tag?.ToString()==panel.Name))toggle.Content=ReferenceEquals(panel,enlargedPanel)?"还原四块":"放大列表";
         if(enlargedPanel!=null){Grid.SetRow(target,0);Grid.SetColumn(target,0);Grid.SetRowSpan(target,3);Grid.SetColumnSpan(target,3);}
     }
     private void UpdateLiveClock()
@@ -346,7 +346,31 @@ public partial class MainWindow : Window
         catch (Exception ex) { MessageLabel.Text = "已保存，界面刷新失败：" + ex.Message; }
     }
     private void ManageGroups(object sender,RoutedEventArgs e) => new HeatManagementWindow(hub,selectedHeat,id=>{selectedHeat=id;Refresh();}) { Owner=this }.ShowDialog();
-    private void AddAthlete(object s, RoutedEventArgs e) => Act(() => { hub.AddAthlete(BibInput.Text, NameInput.Text, TeamInput.Text); NameInput.Clear(); if (int.TryParse(BibInput.Text, out int bib)) BibInput.Text = (bib + 1).ToString(); });
+    private void OpenAthleteEntry(object sender,RoutedEventArgs e)
+    {
+        if(string.IsNullOrWhiteSpace(BibInput.Text)||picks.Any(p=>p.Athlete.Bib==BibInput.Text))
+        {int next=1;var used=picks.Select(p=>p.Athlete.Bib).ToHashSet();while(used.Contains(next.ToString()))next++;BibInput.Text=next.ToString();}
+        AthleteEntryPopup.IsOpen=true;NameInput.Focus();
+    }
+    private void AthleteEntryOpened(object sender,EventArgs e)=>NameInput.Focus();
+    private void CloseAthleteEntry(object sender,RoutedEventArgs e)=>AthleteEntryPopup.IsOpen=false;
+    private void AthleteEntryKeyDown(object sender,System.Windows.Input.KeyEventArgs e)
+    {
+        if(e.Key==System.Windows.Input.Key.Escape){AthleteEntryPopup.IsOpen=false;e.Handled=true;}
+        else if(e.Key==System.Windows.Input.Key.Enter){AddAthlete(sender,e);e.Handled=true;}
+    }
+    private void AddAthlete(object sender,RoutedEventArgs e) => Act(() =>
+    {
+        try
+        {
+            var athlete=hub.AddAthlete(BibInput.Text,NameInput.Text,TeamInput.Text);
+            AthleteEntryStatus.Text=$"{athlete.Bib}号 · {athlete.Name} 已添加，请在左侧勾选。";
+            AthleteEntryStatus.Foreground=System.Windows.Media.Brushes.LightGreen;
+            NameInput.Clear();int next=1;var used=hub.Snapshot().GetProperty("athletes").Deserialize<List<Athlete>>(Wire.Json)!.Select(a=>a.Bib).ToHashSet();
+            while(used.Contains(next.ToString()))next++;BibInput.Text=next.ToString();NameInput.Focus();
+        }
+        catch(Exception error){AthleteEntryStatus.Text=error.Message;AthleteEntryStatus.Foreground=System.Windows.Media.Brushes.Orange;throw;}
+    });
     private void PrepareGroup(object s, RoutedEventArgs e) => Act(() => { selectedHeat = hub.PrepareHeat(picks.Where(p => p.Selected).Select(p => p.Athlete.Id).ToArray(), HeatName.Text,
         new TimingProfile(((PrecisionChoice)PrecisionList.SelectedItem).Unit, ((RoundingChoice)RoundingList.SelectedItem).Mode, ProfileConfirmed.IsChecked == true)).Id; });
     private void HeatSelected(object s, SelectionChangedEventArgs e) { if (!refreshing && HeatList.SelectedItem is Heat h) { selectedHeat = h.Id; Refresh(); } }

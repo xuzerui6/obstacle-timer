@@ -64,7 +64,7 @@ public sealed partial class RaceEngine
         var heat = GetHeat(id);
         if (heat.Deleted) return;
         _ = EditableHeat(id, version);
-        if (heat.RecordingLive || heat.State is HeatState.Armed or HeatState.Running || heat.AcceptingFinishes)
+        if (heat.RecordingLive || heat.State is HeatState.Armed or HeatState.Running || heat.AcceptingFinishes && !heat.Interrupted)
             throw new DomainException("本组正在发令、计时或录像，请先结束本组并停止手机录像，再删除");
         heat.State = HeatState.Closed; heat.AcceptingFinishes = false;
         heat.StopRecordingRequested = true; heat.RecordingStopped = true;

@@ -134,7 +134,7 @@ internal static class Program
         T Find<T>(string name)where T:FrameworkElement=>(T)window.FindName(name);
         void Settle(){Pump();window.UpdateLayout();Pump();}
         void Click(Button button){button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Settle();}
-        Button Toggle(string panel)=>((StackPanel)Find<GroupBox>(panel).Header).Children.OfType<Button>().Single();
+        Button Toggle(string panel)=>((StackPanel)Find<GroupBox>(panel).Header).Children.OfType<Button>().Single(b=>b.Tag?.ToString()==panel);
         void Capture(string name){var bmp=new RenderTargetBitmap((int)window.ActualWidth,(int)window.ActualHeight,96,96,PixelFormats.Pbgra32);bmp.Render(window);var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bmp));using var file=File.Create(Path.Combine(output,name+".png"));png.Save(file);}
         var geometry=new List<object>();
         var names=new[]{"AthleteGrid","MemberGrid","FinishGrid","GroupResults"};
@@ -178,6 +178,16 @@ internal static class Program
             search.Text="99";hub.AddAthlete("101","新增测试选手","乙队");
             typeof(MainWindow).GetMethod("Refresh",BindingFlags.NonPublic|BindingFlags.Instance)!.Invoke(window,null);Settle();
             Check(roster.Items.Count==1&&Find<TextBlock>("SelectedAthleteCount").Text=="已选 1 人","adding an athlete preserves checks and active search");
+            var add=(Button)window.FindName("AddAthleteButton");
+            Check(add.IsVisible,"add-athlete entry is always visible beside the roster heading");
+            Click(add);var popup=(System.Windows.Controls.Primitives.Popup)window.FindName("AthleteEntryPopup");
+            var bib=(TextBox)window.FindName("BibInput");var athleteName=(TextBox)window.FindName("NameInput");
+            Check(popup.IsOpen&&bib.IsVisible&&athleteName.IsVisible,"add-athlete button reveals visible bib and name inputs");
+            string freshBib=bib.Text;athleteName.Text="新增模拟选手";Click((Button)window.FindName("SaveAthleteButton"));
+            Check(hub.Engine.Athletes.Any(a=>a.Bib==freshBib&&a.Name=="新增模拟选手")&&athleteName.Text.Length==0&&((TextBlock)window.FindName("AthleteEntryStatus")).Text.Contains("已添加"),"popup adds the athlete and acknowledges the entry without changing group membership");
+            int people=hub.Engine.Athletes.Count;bib.Text=freshBib;athleteName.Text="重复号码";Click((Button)window.FindName("SaveAthleteButton"));
+            Check(hub.Engine.Athletes.Count==people&&athleteName.Text=="重复号码"&&((TextBlock)window.FindName("AthleteEntryStatus")).Text.Length>0,"invalid athlete entry preserves inputs and displays the error inside the popup");
+            popup.IsOpen=false;
             File.WriteAllText(Path.Combine(output,"field-layout-geometry.json"),System.Text.Json.JsonSerializer.Serialize(geometry,new System.Text.Json.JsonSerializerOptions{WriteIndented=true}));
         }
         finally{window.Close();hub.DisposeAsync().AsTask().GetAwaiter().GetResult();}
@@ -205,6 +215,16 @@ internal static class Program
             Check(hub.Engine.GetHeat(heat.Id) is {Deleted:false,Name:"第 8 组"}&&changes==3,"restore accepts a new group number and notifies the main screen");
             dialog.DeletedOnly.IsChecked=false;Pump();
             Check(dialog.Groups.Items.Count==1&&dialog.GroupName.Text=="第 8 组","restored group is selectable again");
+            var second=hub.PrepareHeat([athlete.Id],"9",new(10000,RoundingMode.Cut,true));hub.CloseHeatForReview(second.Id,second.Version,"fixture");
+            var third=hub.PrepareHeat([athlete.Id],"10",new(10000,RoundingMode.Cut,true));hub.ArmHeat(third.Id);
+            Click(Descendants<Button>(dialog).Single(b=>b.Content?.ToString()=="刷新列表"));Click(dialog.SelectAll);
+            Check(dialog.Delete.Content.ToString()=="删除所选（3组）","select-all marks every visible group for batch deletion");
+            Click(dialog.ClearAll);Check(dialog.Delete.Content.ToString()=="删除本组","cancel-select-all clears batch marks");
+            Click(dialog.SelectAll);Click(dialog.Delete);
+            Check(hub.ManagedHeats().All(h=>!h.Deleted)&&dialog.Status.Text.Contains("都未删除"),"batch deletion rolls back every group when one is armed");
+            var live=hub.Engine.GetHeat(third.Id);hub.CloseHeatForReview(live.Id,live.Version,"fixture");
+            Click(Descendants<Button>(dialog).Single(b=>b.Content?.ToString()=="刷新列表"));Click(dialog.Delete);
+            Check(dialog.Groups.Items.Count==0&&hub.ManagedHeats().All(h=>h.Deleted)&&hub.Engine.Runs.Count==3,"batch deletion removes all marked groups together and keeps their runs");
             var bmp=new RenderTargetBitmap((int)dialog.ActualWidth,(int)dialog.ActualHeight,96,96,PixelFormats.Pbgra32);bmp.Render(dialog);var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bmp));using var file=File.Create(Path.Combine(output,"group-management.png"));png.Save(file);
         }
         finally{dialog.Close();hub.DisposeAsync().AsTask().GetAwaiter().GetResult();}

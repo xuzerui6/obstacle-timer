@@ -61,6 +61,22 @@ internal static class HeatManagementTests
         check(RaceEngine.RankOf(scored, engine.Runs) == null && !engine.Ranking().Contains(scored) && scored.ElapsedUs == 1234567,
             "deleted scores leave ranking while retaining their unrounded value");
 
+        var recovered=new RaceEngine("recovered-group"){OnlinePhone="phone",TimyOnline=true};
+        recovered.Athletes.Add(new("a","1","恢复测试",""));var recoveredHeat=recovered.PrepareHeat(["a"],"1",profile);recovered.ArmHeat(recoveredHeat.Id);
+        recovered.OnImpulse(TimyParser.Parse("0001 C0 12:00:00.00 00","device","connection",1000000)!);
+        var originalStart=recoveredHeat.Start;recovered.RecoverAfterRestart();recovered.DeleteHeat(recoveredHeat.Id,recoveredHeat.Version);
+        check(recoveredHeat.Deleted&&recoveredHeat.Start==originalStart,"historical interrupted groups can be archived without pretending a race is still live");
+        await using(var batch=new TimingHub(Path.Combine(Path.GetTempPath(),"bulk-groups-"+Wire.Id()),TestPorts.Pair(),true))
+        {
+            batch.Engine.OnlinePhone="batch-phone";batch.Engine.TimyOnline=true;
+            var a=batch.AddAthlete("1","批量测试","");var old=batch.PrepareHeat([a.Id],"1",profile);batch.CloseHeatForReview(old.Id,old.Version,"fixture");
+            var live=batch.PrepareHeat([a.Id],"2",profile);batch.ArmHeat(live.Id);
+            reject(()=>batch.DeleteHeats([new(old.Id,old.Version),new(live.Id,live.Version)]),"batch deletion refuses an armed group");
+            check(batch.ManagedHeats().All(h=>!h.Deleted)&&batch.Engine.Runs.All(r=>!r.HeatDeleted),"an error after the first batch item rolls back all groups and ranking flags");
+            live=batch.Engine.GetHeat(live.Id);batch.CloseHeatForReview(live.Id,live.Version,"fixture");old=batch.Engine.GetHeat(old.Id);
+            batch.DeleteHeats([new(old.Id,old.Version),new(live.Id,live.Version)]);
+            check(batch.ManagedHeats().All(h=>h.Deleted)&&batch.Engine.Runs.Count==2,"bulk deletion commits all selected groups while retaining raw runs");
+        }
         string directory = Path.Combine(Path.GetTempPath(), "group-management-" + Wire.Id());
         string heatId, recording = "managed-original";
         int port = TestPorts.Pair();

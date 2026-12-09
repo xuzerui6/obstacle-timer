@@ -13,11 +13,23 @@ public sealed partial class TimingHub
     }
 
     public void RenameHeat(string id, int version, string name) => Mutate("heatRenamed", () => { Engine.RenameHeat(id, version, name); return true; });
-    public void DeleteHeat(string id, int version) => Mutate("heatDeleted", () =>
+    public sealed record HeatSelection(string Id,int ExpectedVersion);
+    public void DeleteHeat(string id,int version)=>DeleteHeats([new(id,version)]);
+    public void DeleteHeats(IReadOnlyList<HeatSelection> selected)=>Mutate("heatsDeleted",()=>
     {
-        if (NativeCaptureStates().Any(s => s.HeatId == id && s.SessionId == Engine.SessionId && s.State is "starting" or "recording" or "stopping"))
-            throw new DomainException("手机尚未确认停止录像，请先在手机停录，再删除本组");
-        Engine.DeleteHeat(id, version); return true;
+        if(selected.Count==0||selected.Select(s=>s.Id).Distinct().Count()!=selected.Count)
+            throw new DomainException("请勾选要删除的组次");
+        var captures=NativeCaptureStates();
+        foreach(var item in selected)
+        {
+            var heat=Engine.GetHeat(item.Id);
+            if(heat.Deleted)continue;
+            if(captures.Any(s=>s.HeatId==item.Id&&s.SessionId==Engine.SessionId&&s.State is "starting" or "recording" or "stopping"))
+                throw new DomainException($"“{heat.Name}”手机尚未确认停录；本次所选组次都未删除");
+            try{Engine.DeleteHeat(item.Id,item.ExpectedVersion);}
+            catch(DomainException error){throw new DomainException($"“{heat.Name}”：{error.Message}；本次所选组次都未删除");}
+        }
+        return true;
     });
     public void RestoreHeat(string id, int version, string name) => Mutate("heatRestored", () => { Engine.RestoreHeat(id, version, name); return true; });
 
