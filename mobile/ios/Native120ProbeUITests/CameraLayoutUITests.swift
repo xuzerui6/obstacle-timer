@@ -73,7 +73,7 @@ final class CameraLayoutUITests: XCTestCase {
                     wait({ toggle.label.contains("退出全屏") }, "fullscreen stays accessible with the guard active")
                 }
                 XCTAssertEqual(state.label, waiting ? "已配对，等待同步" : "未配对")
-                XCTAssertEqual(guardReason.label, waiting ? "等待有效的Timy3 USB锚点" : "请扫描电脑当前二维码")
+                XCTAssertEqual(guardReason.label, waiting ? "等待有效的Timy3 USB锚点" : "打开电脑0.7.13或更新版本，插入USB线后自动连接")
                 XCTAssertTrue(action.exists); XCTAssertFalse(action.isEnabled)
                 XCTAssertTrue(scanner.isHittable)
                 scanner.tap()
