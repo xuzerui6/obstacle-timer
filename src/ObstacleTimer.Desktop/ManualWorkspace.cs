@@ -13,13 +13,14 @@ public sealed partial class TimingHub
     private object ManualRunView(RaceRun r, Heat? heat, NativeRecording? recording)
     {
         var (latest, adopted) = ManualReviewProgress(r);
+        var photocell=heat!=null&&recording?.SessionId==heat.SessionId?Engine.ReviewPhotocellNavigation(heat,r):
+            new RaceEngine.PhotocellNavigation(null,"录像未关联同组起跑，请先核对组次。");
         return new { runId = r.Id, bib = r.Athlete.Bib, name = r.Athlete.Name, state = r.State,
             revision = r.Revision, source = r.OfficialSource, elapsedUs = r.ElapsedUs,
             display = r.ElapsedUs is long us ? r.Profile?.Format(us) : null,
             backupElapsedUs = r.BackupElapsedUs, rank = RaceEngine.RankOf(r, Engine.Runs.Where(x => x.HeatId == r.HeatId)),
             quality = r.Quality, adopted, latestReview = latest,
-            photocellDeviceUs = heat != null && recording?.SessionId == heat.SessionId
-                ? Engine.ReviewPhotocellDeviceUs(heat, r) : null };
+            photocellDeviceUs=photocell.DeviceUs,photocellBlockReason=photocell.BlockReason };
     }
 
     private (string? Latest, ManualVideoProof? Adopted) ManualReviewProgress(RaceRun run) =>

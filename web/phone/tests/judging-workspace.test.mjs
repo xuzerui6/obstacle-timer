@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {requestGeneration,retainedRunner,matchingRunner,judgingRoster,nextRunnerAfterAdoption,closingSections} from '../src/judging-workspace.mjs';
-import {stepFrame,framePresentation,photocellFrame} from '../src/judging-frames.mjs';
+import {stepFrame,framePresentation,photocellFrame,photocellLocation} from '../src/judging-frames.mjs';
+import {videoZeroTime} from '../src/video-zero-time.mjs';
 
 const members=[{runId:'first',bib:'07',name:'甲'},{runId:'second',bib:'7',name:'乙'},{runId:'third',bib:'17',name:'丙'}];
 const proof={reviewId:'review-1',recordingId:'original'};
@@ -87,11 +88,54 @@ test('optical seek uses the fixed origin and requires covered, continuous and ma
  const timing={evidenceHash:'known',frames:{framePtsUs:[0,100_000,200_000,300_000,2_000_000],
   frameClientUs:[800_000,900_000,1_000_000,1_100_000,2_800_000],cameraMappingVerified:true}};
  assert.equal(photocellFrame(timing,zero,5_102_000),200_000);
- for(const deviceUs of [undefined,4_900_000,5_900_000,7_000_000]){
+ assert.equal(photocellFrame(timing,zero,4_900_000),0);
+ assert.equal(photocellLocation(timing,zero,4_900_000).beforeZero,true);
+ assert.equal(videoZeroTime(timing,zero,0).elapsedUs,null,'navigation before zero cannot create a pre-zero score');
+ for(const deviceUs of [undefined,5_900_000,7_000_000]){
   assert.equal(photocellFrame(timing,zero,deviceUs),undefined);
  }
  assert.equal(photocellFrame({...timing,evidenceHash:'different'},zero,5_100_000),undefined);
  assert.equal(photocellFrame({...timing,alignment:{invalidFromClientUs:1_000_000}},zero,5_100_000),undefined);
+});
+
+function opticalArchive(){
+ const start={eventId:'start',deviceTimeUs:4_000_000,hostUs:500_000,deviceId:'timy',connectionId:'usb',source:'timy'};
+ return {evidenceHash:'known',frames:{cameraMappingVerified:true,
+  framePtsUs:Array.from({length:121},(_,i)=>Math.round(i*1e6/120)),
+  frameClientUs:Array.from({length:121},(_,i)=>1_000_000+Math.round(i*1e6/120))},
+  alignment:{version:3,sessionId:'s',start,maps:[{sessionId:'s',sampledClientUs:1_500_000,offsetUs:100_000,rttUs:2000,jitterUs:0,samples:[1,2,3,4,5]}],
+   anchors:[{sessionId:'s',hostUs:1_100_000,deviceTimeUs:5_000_000,deviceId:'timy',connectionId:'usb',source:'timy'}]}};
+}
+test('optical navigation works before any zero is saved and does not manufacture a timing origin',()=>{
+ const timing=opticalArchive(),before=JSON.stringify(timing);
+ const found=photocellLocation(timing,undefined,5_500_000);
+ assert.equal(found.ptsUs,500_000);assert.equal(found.method,'archived-clock');
+ assert.equal(JSON.stringify(timing),before);
+ assert.equal(videoZeroTime(timing,undefined,.5).elapsedUs,null);
+});
+test('optical navigation explains unmatched, out-of-clip and interrupted records without clamping to an edge',()=>{
+ const timing=opticalArchive();
+ assert.match(photocellLocation(timing,undefined,undefined).reason,/匹配/);
+ assert.match(photocellLocation(timing,undefined,6_500_000).reason,/不在这段录像/);
+ assert.match(photocellLocation({...timing,alignment:{...timing.alignment,invalidFromClientUs:1_400_000}},undefined,5_500_000).reason,/不在这段录像|中断/);
+ const wrong=opticalArchive();wrong.alignment.anchors[0].connectionId='different';
+ assert.equal(photocellLocation(wrong,undefined,5_500_000).ptsUs,undefined);
+ const missing=opticalArchive();missing.frames.cameraMappingVerified=false;
+ assert.match(photocellLocation(missing,undefined,5_500_000).reason,/逐帧时间/);
+});
+test('optical navigation uses the archived clock drift and variable PTS, not nominal frame count',()=>{
+ const timing=opticalArchive();Object.assign(timing.alignment.maps[0],{algorithm:'auto-clock-offset-drift-v1',driftPpm:100});
+ timing.frames.framePtsUs=[0,120_000,330_000,510_000,780_000,1_000_000];
+ timing.frames.frameClientUs=timing.frames.framePtsUs.map(p=>1_000_000+p);
+ assert.equal(photocellLocation(timing,undefined,5_500_000).ptsUs,510_000);
+ timing.alignment.maps[0].algorithm='unknown';
+ assert.equal(photocellLocation(timing,undefined,5_500_000).ptsUs,undefined);
+});
+test('optical navigation freezes existing origin and rejects stale evidence even when raw maps exist',()=>{
+ const timing=opticalArchive();const zero={framePtsUs:750_000,deviceUs:5_750_000,startDeviceUs:4_000_000,proof:{start:timing.alignment.start},timingEvidenceHash:'known'};
+ const snapshot=JSON.stringify(zero),location=photocellLocation(timing,zero,5_500_000);
+ assert.equal(location.ptsUs,500_000);assert.equal(location.beforeZero,true);assert.equal(JSON.stringify(zero),snapshot);
+ assert.equal(photocellLocation({...timing,evidenceHash:'changed'},zero,5_500_000).ptsUs,undefined);
 });
 
 test('closing check renders every read-only category including empty categories',()=>{

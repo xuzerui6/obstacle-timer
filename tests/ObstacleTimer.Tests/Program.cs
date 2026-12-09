@@ -32,6 +32,8 @@ reviewHeat.Finishes.Add(reviewFinishEvent);
 var reviewEngine = new RaceEngine("review-session");
 Check(reviewEngine.ReviewPhotocellDeviceUs(reviewHeat, reviewRun) == reviewFinish.DeviceTimeUs,
     "review navigation exposes the bound raw photocell time");
+Check(reviewEngine.ReviewPhotocellNavigation(reviewHeat,reviewRun).BlockReason==null,
+    "usable photocell navigation has no spurious blocker");
 reviewFinishEvent.RunId = "other-run";
 Check(reviewEngine.ReviewPhotocellDeviceUs(reviewHeat, reviewRun) == null,
     "review navigation refuses contradictory runner ownership");
@@ -42,10 +44,15 @@ Check(reviewEngine.ReviewPhotocellDeviceUs(reviewHeat, reviewRun) == null,
 reviewFinishEvent.Impulse = reviewFinish with { Manual = true };
 Check(reviewEngine.ReviewPhotocellDeviceUs(reviewHeat, reviewRun) == null,
     "review navigation refuses manual triggers");
+Check(reviewEngine.ReviewPhotocellNavigation(reviewHeat,reviewRun).BlockReason!.Contains("手动STOP"),
+    "manual backup navigation explains the trigger source instead of silently refusing to move");
 reviewFinishEvent.Impulse = reviewFinish;
 reviewRun.SessionId = "old-session";
 Check(reviewEngine.ReviewPhotocellDeviceUs(reviewHeat, reviewRun) == null,
     "review navigation refuses a run from another heat session");
+reviewRun.SessionId=reviewHeat.SessionId;reviewRun.FinishEventId=null;
+Check(reviewEngine.ReviewPhotocellNavigation(reviewHeat,reviewRun).BlockReason!.Contains("匹配"),
+    "missing backup binding provides an actionable navigation reason");
 var samples = Enumerable.Range(0, 20).Select(i => new SyncSample(1_000_000 + i * 1000, 1_005_100 + i * 1000, 1_005_200 + i * 1000, 1_000_300 + i * 1000));
 var estimate = SyncEstimator.Estimate("s", samples);
 Check(estimate.OffsetUs == 5000 && estimate.RttUs == 200, "four timestamp offset and RTT");

@@ -5,7 +5,7 @@
 **Timy3 共同起跑 · iPhone 120fps 录像 · 电脑人工逐帧判读**
 
 [![自动化检查](https://github.com/xuzerui6/obstacle-timer/actions/workflows/regression.yml/badge.svg)](https://github.com/xuzerui6/obstacle-timer/actions/workflows/regression.yml)
-![Windows 0.7.11](https://img.shields.io/badge/Windows-0.7.11-C0F069?labelColor=14202B)
+![Windows 0.7.12](https://img.shields.io/badge/Windows-0.7.12-C0F069?labelColor=14202B)
 ![iPhone 0.5.4](https://img.shields.io/badge/iPhone-0.5.4-ADBFCC?labelColor=14202B)
 
 [开始使用](docs/操作指南.md) · [安装与构建](docs/安装与构建.md) · [全部文档](docs/README.md) · [版本记录](CHANGELOG.md) · [反馈问题](https://github.com/xuzerui6/obstacle-timer/issues/new/choose)
@@ -20,7 +20,7 @@
 
 *界面预览使用100名虚构测试选手，无真实比赛记录。*
 
-0.7.11支持结束整组后直接匹配、撤销及交换光电门备份，同时准备下一组，无需重新打开历史组次。匹配只整理备份，采用为成绩仍由裁判确认，详见[赛后匹配说明](docs/赛后光电门备份匹配-0.7.11.md)。配合手机0.5.4可自动估计对时偏移与走时变化；未知USB和相机固定延迟仍未校准，未宣称达到10ms，详见[精度说明](docs/自动对时与精度改进-0.7.10.md)。人员名单可直接添加选手，组次支持改号、改名、全选删除及恢复，四个列表可显示多行并放大操作。旧手机继续兼容；新自动对时需要覆盖安装0.5.4。
+0.7.12修复光电定位：不必先保存开始画面，也能查找已匹配光电门附近的录像；位于开始画面之前的画面和进度条也可正常定位，详见[定位说明](docs/光电定位修复-0.7.12.md)。支持结束整组后直接匹配、撤销及交换备份，同时准备下一组，采用成绩仍由裁判确认，详见[赛后匹配](docs/赛后光电门备份匹配-0.7.11.md)。配合手机0.5.4可自动估计对时偏移与走时变化；未知USB和相机固定延迟仍未校准，未宣称达到10ms，详见[精度说明](docs/自动对时与精度改进-0.7.10.md)。组次管理、批量删除恢复和多行选人继续保留。旧手机继续兼容，新自动对时需要覆盖安装0.5.4。
 
 ## 能做什么
 

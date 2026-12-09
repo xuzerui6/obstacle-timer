@@ -134,7 +134,8 @@ try{
   await page.locator('#next-frame').click();
   await until(()=>page.locator('#original').evaluate((e,t)=>!e.seeking&&e.currentTime>t,beforeFullscreenStep),'fullscreen next frame changes actual video');
   const timelineBox=await page.locator('#original-position').boundingBox();
-  await page.mouse.move(timelineBox.x+timelineBox.width*.8,timelineBox.y+timelineBox.height/2);await page.mouse.down();await page.mouse.move(timelineBox.x+timelineBox.width*.3,timelineBox.y+timelineBox.height/2,{steps:6});await page.mouse.up();
+  const zeroFraction=await page.locator('#original-position').evaluate(e=>(-Number(e.min))/(Number(e.max)-Number(e.min)));
+  await page.mouse.move(timelineBox.x+timelineBox.width*(zeroFraction+(1-zeroFraction)*.8),timelineBox.y+timelineBox.height/2);await page.mouse.down();await page.mouse.move(timelineBox.x+timelineBox.width*(zeroFraction+(1-zeroFraction)*.3),timelineBox.y+timelineBox.height/2,{steps:6});await page.mouse.up();
   await until(()=>page.locator('#original-clock').innerText().then(t=>t.includes('12:00:00.')&&!t.includes('正在定位')),'fullscreen timeline updates Timy3 and elapsed');
   assert.match(await page.locator('#original-clock').innerText(),/本组用时：\d/);
   assert.ok(await page.locator('#video-stage').evaluate(e=>e.clientHeight/innerHeight>=.7),'fullscreen reserves at least 70% height for video');
@@ -164,7 +165,7 @@ try{
   await page.locator('#playback-rate').selectOption('1');
   const positionBeforeG=await page.locator('#original').evaluate(e=>e.currentTime);
   await page.locator('#photocell-frame').click();
-  await until(()=>page.locator('#runner-status').textContent().then(t=>t.includes('没有可定位')),'missing photocell keeps playback position');
+  await until(()=>page.locator('#runner-status').textContent().then(t=>t.includes('匹配')||t.includes('同组起跑')),'missing photocell keeps playback position');
   assert.equal(await page.locator('#original').evaluate(e=>e.currentTime),positionBeforeG);
   const lineBox=await page.locator('#original-finish-line').boundingBox(),surfaceBox=await page.locator('#original-surface').boundingBox();
   await page.mouse.move(lineBox.x+lineBox.width/2,lineBox.y+lineBox.height/2);await page.mouse.down();await page.mouse.move(surfaceBox.x+surfaceBox.width*.6,lineBox.y+lineBox.height/2,{steps:6});await page.mouse.up();
@@ -325,9 +326,40 @@ try{
   assert.equal(await mode.getAttribute('aria-pressed'),'false');
   assert.equal(await oneKey.isVisible(),false);
   await page.locator('#judging-roster button').filter({hasText:/^17 ·/}).click();
+  const navigationMembers=(await api(signedReviews)).members;
+  const finishSnapshot=await command('impulse',{raw:'0001 C1 12:00:10.5000 00'});
+  await command('assign',{heatId:heat.id,eventId:finishSnapshot.currentHeat.heat.finishes[0].impulse.eventId,runId:navigationMembers[0].runId});
+  let delayedNavigation=false;
+  await page.route('**'+signedReviews,async route=>{
+   if(route.request().method()==='GET'&&!delayedNavigation&&await page.locator('#photocell-frame').isDisabled()){delayedNavigation=true;await new Promise(resolve=>setTimeout(resolve,3500));}
+   await route.continue();
+  });
+  await page.locator('#photocell-frame').click();
+  await until(()=>page.locator('#runner-status').innerText().then(t=>t.includes('正在查找')),'optical navigation acknowledges immediately');
+  assert.equal(await page.locator('#photocell-frame').isDisabled(),true);
+  await until(()=>page.locator('#runner-status').innerText().then(t=>t.includes('按录像时钟定位')),'optical navigation works before a zero and survives heartbeat-length delay');
+  await until(()=>page.locator('#original').evaluate(e=>!e.seeking&&e.currentTime>.4&&e.currentTime<.65),'optical navigation moves the actual video');
+  assert.equal((await api(`/api/native-view/recordings/${signedId}/zeros`)).length,0);
+  assert.equal((await api(signedReviews)).results[0].revision,0);
+  assert.equal(await page.locator('#manual-save').isDisabled(),true);
+  await page.unroute('**'+signedReviews);
+  pass('matched photocell moves video before any origin is saved, with immediate feedback and no heartbeat cancellation or invented score');
+  await page.locator('#original-position').evaluate(e=>{e.value='.8';e.dispatchEvent(new Event('input'));});
+  await until(()=>page.locator('#original').evaluate(e=>!e.seeking&&e.currentTime>.75),'late zero test frame');
+  await page.locator('#set-video-zero').click();
+  await until(()=>page.locator('#manual-save').isEnabled(),'late origin saved');
+  const lateZero=(await api(`/api/native-view/recordings/${signedId}/zeros`)).at(-1);
+  await page.locator('#photocell-frame').click();
+  await until(()=>page.locator('#runner-status').innerText().then(t=>t.includes('开始画面之前')),'optical navigation can go before the chosen origin');
+  await until(()=>page.locator('#original-position').inputValue().then(t=>Number(t)<0),'timeline also follows pre-zero optical location');
+  assert.equal(await page.locator('#manual-save').isDisabled(),true);
+  assert.deepEqual((await api(`/api/native-view/recordings/${signedId}/zeros`)).at(-1),lateZero);
+  await page.locator('#original-position').evaluate((e,base)=>{e.value=String(-base/1e6);e.dispatchEvent(new Event('input'));},lateZero.framePtsUs);
+  await until(()=>page.locator('#original').evaluate(e=>!e.seeking&&e.currentTime<.1),'restore first frame after optical navigation');
+  pass('optical location before zero moves both picture and timeline without changing zero or permitting an invalid score');
   await page.locator('#set-video-zero').click();
   await until(()=>page.locator('#manual-save').isEnabled(),'signed zero ready for judgment');
-  const [zero]=await api(`/api/native-view/recordings/${signedId}/zeros`);
+  const zero=(await api(`/api/native-view/recordings/${signedId}/zeros`)).at(-1);
   assert.equal(zero.proof.map.samples.length,5);
   const {members:[first,second]}=await api(signedReviews);
   const seed=await otherJudge.request.post(base+signedReviews,{data:{
