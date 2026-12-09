@@ -94,7 +94,10 @@ final class FixtureTrust: NSObject, URLSessionDelegate {
         let (data, _) = try await transport.data(from: URL(string: server + "/test/stats")!)
         let stats = try JSONSerialization.jsonObject(with: data) as! [String: Int]
         precondition(stats["textSyncs"]! >= 5 && stats["binarySyncs"] == 0)
-        precondition(stats["previewFrames"]! >= 1 && stats["uploadCompleteCount"]! >= 3 && stats["failedVideoAck"] == 1)
+        print("fixture stats: \(stats)")
+        precondition(stats["previewFrames"]! >= 1, "previewFrames=\(stats["previewFrames"]!)")
+        precondition(stats["uploadCompleteCount"]! >= 3, "uploadCompleteCount=\(stats["uploadCompleteCount"]!)")
+        precondition(stats["failedVideoAck"] == 1, "failedVideoAck=\(stats["failedVideoAck"]!)")
         precondition(stats["captureStates"]! >= 2 && stats["failedCaptureAck"] == 1)
         print("PASS native preview and hash-checked resumable original upload share the authenticated wired-capable connection")
         print("PASS native requests use the actual desktop v4 text-message format")
