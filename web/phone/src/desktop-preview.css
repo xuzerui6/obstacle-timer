@@ -39,3 +39,12 @@
 #replay-player.is-fullscreen .frame-tools{grid-template-columns:minmax(0,1fr)}
 #replay-player.is-fullscreen .player-time-row{grid-column:1}
 .judging-roster{contain:size}
+
+/* Fullscreen chrome must stay compact so the video keeps >=70% of screen
+   height (Monitor test): empty status lines take no space, the frame
+   tools keep the two-column layout, and the judge row stays on one line. */
+.player-messages p:empty{display:none}
+#replay-player.is-fullscreen .frame-tools{grid-template-columns:minmax(0,1fr) auto}
+#replay-player.is-fullscreen .player-time-row{grid-column:2}
+#replay-player.is-fullscreen .quick-judge{flex-wrap:nowrap;overflow-x:auto}
+#replay-player.is-fullscreen #bib-search{width:96px;flex:none}
