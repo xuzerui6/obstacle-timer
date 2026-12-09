@@ -301,6 +301,10 @@ async function submitManual(retry?:any){
     const option=document.querySelector<HTMLSelectElement>('#adoption-review')!;
     if([...option.options].some(row=>row.value===result.receipt.requestId))option.value=result.receipt.requestId;
    }
+   // The save receipt must be visible without the judge scrolling for it.
+   // Fullscreen already shows the operation area, so only reveal it in
+   // the normal layout, with the smallest possible scroll.
+   if(!document.querySelector('#replay-player')!.classList.contains('is-fullscreen'))manualStatus.scrollIntoView({block:'nearest'});
   }
   else{if(result.request)pendingCaptures.set(captureKey(id,runId),result.request);manualStatus.textContent=`${runnerLabel(runId)} · 保存失败：${result.error}；${result.queued?'本次截图保留在待发送记录，可点击重试':result.request?'截图仍保留在此页面，尚未确认写入待发送记录，请勿关闭页面':'未生成截图，请按提示重新选帧或重试'}`;if(result.queued)await loadManual(id,true,true);}
  }catch(error){manualStatus.textContent=`保存未完成：${(error as Error).message}；录像与已有判读保留`;}
