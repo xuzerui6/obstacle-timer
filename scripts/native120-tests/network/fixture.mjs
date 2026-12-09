@@ -10,7 +10,7 @@ writeFileSync(`${folder}/openssl.cnf`,'[req]\ndistinguished_name=dn\nx509_extens
 execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',`${folder}/key.pem`,'-out',`${folder}/root.pem`,'-days','1','-config',`${folder}/openssl.cnf`],{stdio:'ignore'});
 execFileSync('openssl',['x509','-in',`${folder}/root.pem`,'-outform','DER','-out',`${folder}/root.der`]);
 const now=()=>Number(process.hrtime.bigint()/1000n)+2000000,base=now();
-let session='fixture-session-1',sequence=0,textSyncs=0,binarySyncs=0,restartRevision=1;
+let session='fixture-session-1',sequence=0,textSyncs=0,binarySyncs=0,restartRevision=1,syncOffset=null;
 const computerId="fixture-usb-computer";
 const fixtureToken='a'.repeat(64);
 let previewFrames=0,failedVideoAck=false;const uploads=new Map(),manifests=new Map();
@@ -83,7 +83,7 @@ server.on('upgrade',(req,socket)=>{
    if(opcode===9){socket.write(Buffer.concat([Buffer.from([0x8a,body.length]),body]));continue;}
    if(opcode!==1&&opcode!==2)continue;
    if(opcode===1)textSyncs++;else binarySyncs++;
-   const {type,data}=JSON.parse(body.toString());if(type==='sync')send(socket,'sync',{...data,t2:now(),t3:now(),sessionId:session,proof:'synthetic-proof'});
+   const {type,data}=JSON.parse(body.toString());if(type==='sync'){if(syncOffset===null)syncOffset=now()-data.t1;const t2=data.t1+syncOffset+400;send(socket,'sync',{...data,t2,t3:t2+50,sessionId:session,proof:'synthetic-proof'});}
   }
  });
 });
