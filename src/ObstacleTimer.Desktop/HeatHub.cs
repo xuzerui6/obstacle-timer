@@ -7,7 +7,8 @@ namespace ObstacleTimer.Desktop;
 
 public sealed partial class TimingHub
 {
-    private object? HeatView(Heat? h) => h == null ? null : new { heat = h, runs = Engine.Members(h).ToArray() };
+    private JsonElement? HeatView(Heat? h) => h == null ? null : JsonSerializer.SerializeToElement(
+        new { heat = h, runs = Engine.Members(h).ToArray() }, Wire.Json);
     public Heat PrepareHeat(string[] athletes, string name, TimingProfile profile, string authority = "camera-primary") => Mutate("heatPrepared", () => Engine.PrepareHeat(athletes, name, profile, false, authority));
     public void ArmHeat(string id) => Mutate("heatArmed", () => { Engine.ArmHeat(id); return true; });
     public void AssignFinish(string heat, string finish, string run, int version, string note) => Mutate("finishAssigned", () => { Engine.AssignFinish(heat, finish, run, version, note); return true; });

@@ -14,10 +14,14 @@ private struct NativeSyncReply: Decodable {
 }
 private struct NativeClockPacket: Decodable { let sessionId: String; let reading: NativeDeviceClock }
 private struct NativeEnvelope: Decodable { let type: String }
-private struct NativeCredentials: Codable { let server: URL, token: String }
+private struct NativeCredentials: Codable, Equatable { let server: URL, token: String }
 struct NativeHTTPError: LocalizedError {
     let status: Int, message: String
     var errorDescription: String? { message }
+}
+
+struct NativeQueueEntry: Codable, Equatable {
+    let captureId: String, sessionId: String, state: String
 }
 
 @MainActor final class NativeTimyLink: ObservableObject {
@@ -39,7 +43,24 @@ struct NativeHTTPError: LocalizedError {
     private var credentials: NativeCredentials?
     private var socket: URLSessionWebSocketTask?
     private var receiving: Task<Void, Never>?, maintenance: Task<Void, Never>?, burst: Task<Void, Never>?
-    private var polling: Task<Void, Never>?
+    private var polling: Task<Void, Never>?, evidenceTimer: Task<Void, Never>?
+    private var supportsNativeStatus = false
+    private let checkpointQueue = DispatchQueue(label: "native.timy.alignment-checkpoint", qos: .utility)
+    private var lastCheckpointUs: Int64 = 0
+    private var checkpointInFlight = false, checkpointNeedsFlush = false, savedFrozenEvidence = false
+    private var lastStatusUs: Int64 = 0
+    // Run A expires sync at 8s and queue at 15s using server receipt time.
+    // Provisional reporting interval. Revisit with bench and device data.
+    private static let statusIntervalUs: Int64 = 2_000_000
+    var uploadQueue: [NativeQueueEntry]? {
+        didSet {
+            if uploadQueue != oldValue { lastStatusUs = 0 }
+        }
+    }
+    @Published private(set) var readiness: NativeRecordingReadiness = .unpaired
+    @Published private(set) var pairingRevision = 0
+    @Published private(set) var evidenceWarning: String?
+    private var lastTimyHostUs: Int64 = 0
     private var samples: [NativeSyncSample] = [], maps: [NativeClockMap] = [], anchors: [NativeDeviceClock] = []
     private var pending: [String: Int64] = [:]
     private var connecting = false, needsPair = false
@@ -53,7 +74,7 @@ struct NativeHTTPError: LocalizedError {
     private var streamQueue: [(bytes: Data, queuedUs: Int64)] = []
     private var streamBytes = 0, streamWaitingForKey = true
     private var streamRetryUs: Int64 = 0
-    @Published private(set) var streamStatus = "电脑120fps监看：等待开启相机"
+    @Published private(set) var streamStatus = "电脑监看：等待开启相机"
 
     init(persistent: Bool = true, transport: URLSession = .shared) {
         self.persistent = persistent
@@ -63,31 +84,55 @@ struct NativeHTTPError: LocalizedError {
             UserDefaults.standard.set(deviceID, forKey: "native-timy-device-id")
             credentials = Self.loadCredentials()
         }
+        updateReadiness(now: monoUs())
+        evidenceTimer = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                guard let self, !Task.isCancelled else { return }
+                let now = monoUs()
+                if self.connected {
+                    if now - self.lastReceivedUs > NativeSyncLimits.connectionAgeUs {
+                        self.disconnected("连接超时，原片继续保存；正在重连")
+                    }
+                } else if self.connecting {
+                    if now - self.lastReceivedUs > 12_000_000 { self.disconnected("握手超时，正在重连") }
+                } else if !self.needsPair { self.connect() }
+                self.updateReadiness(now: now)
+                self.checkpointIfDue(now: now)
+            }
+        }
         maintenance = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 500_000_000)
                 guard let self, !Task.isCancelled else { return }
                 if self.connected {
-                    if monoUs() - self.lastReceivedUs > 8_000_000 { self.disconnected("连接超时，原片继续保存；正在重连") }
-                    else { await self.sync() }
-                } else if self.connecting && monoUs() - self.lastReceivedUs > 12_000_000 { self.disconnected("握手超时，正在重连") }
-                else if !self.connecting && !self.needsPair { self.connect() }
+                    await self.sync()
+                    await self.reportNativeStatus()
+                }
             }
         }
         polling = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
                 guard let self, !Task.isCancelled else { return }
-                if self.connected, let info = try? await self.request("/api/native/session"), let transport = info["transport"] as? [String: Any] {
+                if self.connected, let ws = self.socket, let info = try? await self.request("/api/native/session"),
+                   self.socket === ws, (info["sessionId"] as? String).map({ $0 == self.sessionID }) ?? true {
+                    self.supportsNativeStatus = (info["features"] as? [String])?.contains("native-status-v1") == true
+                    let transport = info["transport"] as? [String: Any]
                     let apiVersion = info["nativeApiVersion"] as? Int ?? 1
                     if self.nativeApiVersion != apiVersion { self.nativeApiVersion = apiVersion }
                     let stops = (info["stopRequests"] as? [[String: Any]] ?? []).compactMap { $0["captureId"] as? String }
                     if self.stopCaptureIds != stops { self.stopCaptureIds = stops }
-                    self.transportLabel = transport["label"] as? String ?? "传输接口未确认"
+                    self.transportLabel = transport?["label"] as? String ?? "传输接口未确认"
                     self.previewWanted = info["previewWanted"] as? Bool ?? false
                 }
             }
         }
+    }
+    deinit {
+        receiving?.cancel(); maintenance?.cancel(); burst?.cancel()
+        polling?.cancel(); evidenceTimer?.cancel(); streamSending?.cancel()
+        socket?.cancel(); streamSocket?.cancel()
     }
     func pair(_ text: String) async {
         guard !pairing else { return }
@@ -108,7 +153,8 @@ struct NativeHTTPError: LocalizedError {
             let value = NativeCredentials(server: target.server, token: token)
             if persistent { try Self.saveCredentials(value) }
             disconnected("已配对，正在建立时间连接")
-            credentials = value; needsPair = false; resetSession(""); connect()
+            credentials = value; needsPair = false; resetSession("")
+            updateReadiness(now: monoUs()); pairingRevision += 1; connect()
         } catch {
             if (error as NSError).domain == NSURLErrorDomain && [-1200, -1202].contains((error as NSError).code) {
                 status = "电脑HTTPS证书尚未被系统信任，请先按电脑“设备与配对”页面完成证书信任，再扫码；不跳过证书校验"
@@ -131,6 +177,7 @@ struct NativeHTTPError: LocalizedError {
                     guard let self, self.socket === ws else { return }
                     let bytes: Data
                     switch message { case .string(let text): bytes = Data(text.utf8); case .data(let data): bytes = data; @unknown default: continue }
+                    self.updateReadiness(now: received)
                     self.lastReceivedUs = received
                     try self.receive(bytes, received: received)
                 }
@@ -149,60 +196,164 @@ struct NativeHTTPError: LocalizedError {
         let envelope = try decoder.decode(NativeEnvelope.self, from: bytes)
         guard let object = try JSONSerialization.jsonObject(with: bytes) as? [String: Any], let body = object["data"] else { return }
         let data = try JSONSerialization.data(withJSONObject: body)
+        defer { updateReadiness(now: received) }
         switch envelope.type {
         case "state":
             let state = try decoder.decode(NativeState.self, from: data)
             guard state.protocol == 4 else { needsPair = true; disconnected("电脑协议不匹配，需要v4"); return }
-            if state.sessionId != sessionID { resetSession(state.sessionId); startBurst() }
+            let restartSync = !connected || state.sessionId != sessionID
+            if state.sessionId != sessionID { resetSession(state.sessionId) }
             connecting = false; connected = true; timyOnline = state.timyOnline
+            if restartSync { startBurst() }
             currentHeat = state.currentHeat?.heat
-            if let archive, archive.heatId == currentHeat?.id, archive.sessionId == currentHeat?.sessionId {
+            if let archive, archive.invalidFromClientUs == nil, archive.heatId == currentHeat?.id, archive.sessionId == currentHeat?.sessionId {
                 self.archive?.start = currentHeat?.start
             }
-            if !state.timyOnline { archive?.invalidate(at: 0, reason: "录像期间Timy3离线，需要重新核验") }
-            if let clock = state.deviceClock { acceptClock(clock, received: received) }
+            if !state.timyOnline {
+                interruptEvidence("录像期间Timy3离线，需要重新核验")
+                latestClock = nil; anchors = []
+            } else if let clock = state.deviceClock { acceptClock(clock) }
             status = state.timyOnline ? "电脑已连接；持续采样对齐中" : "电脑已连接，等待Timy3在线"
         case "deviceClock":
             let packet = try decoder.decode(NativeClockPacket.self, from: data)
-            guard packet.sessionId == sessionID else { return }
-            acceptClock(packet.reading, received: received)
+            guard connected, timyOnline, packet.sessionId == sessionID else { return }
+            acceptClock(packet.reading)
         case "sync":
             let reply = try decoder.decode(NativeSyncReply.self, from: data)
-            guard reply.sessionId == sessionID, let sent = pending.removeValue(forKey: reply.id), sent == reply.t1 else { return }
+            guard connected, reply.sessionId == sessionID, let sent = pending.removeValue(forKey: reply.id), sent == reply.t1 else { return }
             let sample = NativeSyncSample(id: reply.id, proof: reply.proof, t1: sent, t2: reply.t2, t3: reply.t3, t4: received)
             guard sample.valid else { return }
-            samples.append(sample); samples = Array(samples.filter { received - $0.t4 <= 10_000_000 }.suffix(120))
+            samples.append(sample); samples = Array(samples.filter { received - $0.t4 <= NativeSyncLimits.mapAgeUs }.suffix(120))
             if let map = NativeClockMap.make(session: sessionID, samples: samples, now: received) {
                 latestMap = map; maps.append(map); maps = Array(maps.suffix(120))
-                if archive?.sessionId == sessionID { archive?.maps.append(map) }
+                if archive?.sessionId == sessionID, archive?.invalidFromClientUs == nil, map.usable { archive?.maps.append(map) }
             }
         case "error":
             status = (body as? [String: Any])?["message"] as? String ?? "电脑拒绝操作"
         default: break
         }
     }
-    private func acceptClock(_ clock: NativeDeviceClock, received: Int64) {
-        guard clock.sessionId == sessionID, clock.id != latestClock?.id, clock.hostUs > 0,
-              clock.deviceTimeUs >= 0, clock.deviceTimeUs < 86_400_000_000 else { return }
+    private func acceptClock(_ clock: NativeDeviceClock) {
+        guard clock.sessionId == sessionID, clock.id != latestClock?.id, clock.hostUs > lastTimyHostUs,
+              !clock.connectionId.isEmpty, !clock.deviceId.isEmpty,
+              clock.source == "timy" || (!persistent && clock.source == "simulation"),
+              (0..<86_400_000_000).contains(clock.deviceTimeUs) else { return }
         if let last = latestClock {
             if last.connectionId != clock.connectionId || last.deviceId != clock.deviceId || last.source != clock.source {
-                archive?.invalidate(at: 0, reason: "Timy3连接已改变，需要新录像重新对齐")
-            } else if clock.hostUs <= last.hostUs { return }
-            else if clock.deviceTimeUs < last.deviceTimeUs || abs(Double(clock.deviceTimeUs - last.deviceTimeUs) - Double(clock.hostUs - last.hostUs)) > 250_000 {
-                archive?.invalidate(at: 0, reason: "Timy3时钟回拨、跨午夜或USB延迟异常，需要人工核验")
+                interruptEvidence("Timy3连接已改变，需要新录像重新对齐")
+                anchors = []
+            } else if clock.deviceTimeUs < last.deviceTimeUs ||
+                        abs(Double(clock.deviceTimeUs - last.deviceTimeUs) - Double(clock.hostUs - last.hostUs)) > NativeSyncLimits.clockJumpUs {
+                interruptEvidence("Timy3时钟回拨、跨午夜或USB延迟异常，需要人工核验")
+                anchors = []
             }
         }
+        lastTimyHostUs = clock.hostUs
         latestClock = clock; anchors.append(clock); anchors = Array(anchors.suffix(30))
-        if archive?.sessionId == sessionID { archive?.anchors.append(clock) }
+        if archive?.sessionId == sessionID, archive?.invalidFromClientUs == nil { archive?.anchors.append(clock) }
     }
     private func resetSession(_ session: String) {
-        if !sessionID.isEmpty && session != sessionID { archive?.invalidate(at: 0, reason: "电脑已重启或同步会话改变，需要新录像重新对齐") }
+        if session != sessionID {
+            interruptEvidence("电脑已重启或同步会话改变，需要新录像重新对齐")
+            lastTimyHostUs = 0; supportsNativeStatus = false; lastStatusUs = 0
+        }
         sessionID = session; samples = []; pending = [:]; maps = []; anchors = []; latestClock = nil; latestMap = nil; currentHeat = nil
     }
     private func disconnected(_ reason: String) {
+        interruptEvidence(reason)
         receiving?.cancel(); burst?.cancel(); socket?.cancel(with: .goingAway, reason: nil); socket = nil
-        closeStream(); connecting = false; connected = false; previewWanted = false; status = reason
+        closeStream(); connecting = false; connected = false; timyOnline = false; previewWanted = false; status = reason
+        stopCaptureIds = []; nativeApiVersion = 0; supportsNativeStatus = false; lastStatusUs = 0
+        // A reconnect, including one to the same session, needs new sync samples.
+        // Keep the highest seen USB timestamp so a replayed state cannot re-arm.
+        resetSession(sessionID)
+        updateReadiness(now: monoUs())
     }
+    func recordingReadiness(now: Int64 = monoUs()) -> NativeRecordingReadiness {
+        NativeRecordingReadiness.evaluate(paired: credentials != nil && !needsPair, authenticated: connected && socket != nil &&
+            now >= lastReceivedUs && now - lastReceivedUs <= NativeSyncLimits.connectionAgeUs,
+            session: sessionID, timyOnline: timyOnline, map: latestMap, anchor: latestClock, now: now,
+            allowSimulation: !persistent)
+    }
+    private func updateReadiness(now: Int64) {
+        let state = recordingReadiness(now: now)
+        if readiness != state { readiness = state }
+        guard archive != nil, archive?.invalidFromClientUs == nil else { return }
+        guard state == .ready else {
+            interruptEvidence(state.reason ?? "录像同步证据已中断")
+            return
+        }
+        trackEvidence(now: now)
+    }
+    private func trackEvidence(now: Int64) {
+        guard let map = latestMap, let stamp = latestClock?.clientTime(using: map),
+              let started = archive?.recordingStartedClientUs else { return }
+        // The newest USB reading and network map jointly bound this prefix.
+        let through = min(stamp, map.sampledClientUs, now)
+        let previous = archive?.evidenceThroughClientUs ?? 0
+        if through >= started { archive?.evidenceThroughClientUs = max(previous, through) }
+    }
+    private func interruptEvidence(_ reason: String) {
+        guard archive != nil, archive?.invalidFromClientUs == nil else { return }
+        archive?.interrupt(reason: reason)
+        evidenceWarning = "同步证据已中断：\(reason)；原片继续保存"
+        checkpointIfDue(now: monoUs(), force: true)
+    }
+    private func checkpointIfDue(now: Int64, force: Bool = false) {
+        guard let archive, let archiveFolder, !savedFrozenEvidence,
+              force || now - lastCheckpointUs >= NativeSyncLimits.checkpointUs else { return }
+        if checkpointInFlight {
+            checkpointNeedsFlush = checkpointNeedsFlush || force
+            return
+        }
+        checkpointInFlight = true; lastCheckpointUs = now
+        checkpointQueue.async { [weak self] in
+            let file = archiveFolder.appendingPathComponent("alignment-checkpoint.json")
+            let errorText: String?
+            do {
+                try JSONEncoder().encode(archive).write(to: file, options: .atomic)
+                errorText = nil
+            } catch { errorText = error.localizedDescription }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.checkpointInFlight = false
+                if self.archiveFolder == archiveFolder {
+                    if let errorText {
+                        self.evidenceWarning = "时间证据周期保存失败：\(errorText)；原片继续保存"
+                    } else {
+                        self.savedFrozenEvidence = archive.invalidFromClientUs != nil
+                        if self.archive?.invalidFromClientUs == nil { self.evidenceWarning = nil }
+                    }
+                }
+                if self.checkpointNeedsFlush {
+                    self.checkpointNeedsFlush = false
+                    self.checkpointIfDue(now: monoUs(), force: true)
+                }
+            }
+        }
+    }
+    private func reportNativeStatus() async {
+        let now = monoUs()
+        guard connected, supportsNativeStatus, let ws = socket, !sessionID.isEmpty,
+              lastStatusUs == 0 || now - lastStatusUs >= Self.statusIntervalUs else { return }
+        lastStatusUs = now
+        guard let bytes = try? nativeStatusBytes(now: now) else { return }
+        try? await ws.send(.string(String(decoding: bytes, as: UTF8.self)))
+    }
+    func nativeStatusBytes(now: Int64) throws -> Data {
+        var sync: [String: Any] = ["quality": recordingReadiness(now: now).quality]
+        if let map = latestMap, map.isFresh(session: sessionID, now: now) {
+            if map.rttUs.isFinite, map.rttUs >= 0 { sync["rttUs"] = map.rttUs }
+            if map.jitterUs.isFinite, map.jitterUs >= 0 { sync["jitterUs"] = map.jitterUs }
+        }
+        var body: [String: Any] = ["sessionId": sessionID, "sync": sync]
+        if let uploadQueue, let data = try? JSONEncoder().encode(uploadQueue),
+           let queue = try? JSONSerialization.jsonObject(with: data) { body["queue"] = queue }
+        return try JSONSerialization.data(withJSONObject: ["type": "nativeStatus", "data": body])
+    }
+    #if NATIVE_BATCH1_TESTS
+    func injectDisconnect() { disconnected("测试：录像中连接中断") }
+    #endif
     private func startBurst() {
         burst?.cancel()
         burst = Task { [weak self] in
@@ -215,7 +366,7 @@ struct NativeHTTPError: LocalizedError {
     private func sync() async {
         guard socket != nil, !sessionID.isEmpty else { return }
         let id = UUID().uuidString, sent = monoUs(); pending[id] = sent
-        pending = pending.filter { sent - $0.value <= 5_000_000 }
+        pending = pending.filter { sent - $0.value <= NativeSyncLimits.mapAgeUs }
         do {
             let data = try JSONSerialization.data(withJSONObject: ["type": "sync", "data": ["id": id, "t1": sent]])
             // The v4 server accepts JSON text WebSocket messages, not binary.
@@ -225,23 +376,32 @@ struct NativeHTTPError: LocalizedError {
     func reportLifecycleIssue(_ text: String) { status = text }
     func beginRecording(folder: URL) throws {
         guard !pairing else { throw failure("请等待电脑配对结束，再开始录像") }
+        let now = monoUs()
+        if let reason = recordingReadiness(now: now).reason { throw failure(reason) }
         guard archive == nil else { throw failure("上次录像时间记录尚未保存，请先停止并检查原片") }
         let heat = currentHeat?.state != "closed" ? currentHeat : nil
-        archive = NativeAlignmentArchive(session: sessionID, heat: heat, maps: maps, anchors: anchors)
-        archive?.clientDeviceId = deviceID
-        archiveFolder = folder
-        do { try JSONEncoder().encode(archive!).write(to: folder.appendingPathComponent("alignment-initial.json"), options: .atomic) }
-        catch { archive = nil; archiveFolder = nil; throw error }
+        var initial = NativeAlignmentArchive(session: sessionID, heat: heat, maps: maps, anchors: anchors)
+        initial.clientDeviceId = deviceID; initial.recordingStartedClientUs = now
+        try JSONEncoder().encode(initial).write(to: folder.appendingPathComponent("alignment-initial.json"), options: .atomic)
+        archive = initial; archiveFolder = folder
+        evidenceWarning = nil; lastCheckpointUs = now
+        checkpointNeedsFlush = false; savedFrozenEvidence = false
+    }
+    func recordingStartBlock() -> String? {
+        guard let archive, archive.sessionId == sessionID else { return "同步会话已改变，请重新开录" }
+        return archive.invalidReason ?? recordingReadiness().reason
     }
     func finishRecording() throws -> URL? {
-        guard let archive, let folder = archiveFolder else { return nil }
+        updateReadiness(now: monoUs())
+        guard var archive, let folder = archiveFolder else { return nil }
+        if archive.evidenceCompleteness == nil { archive.evidenceCompleteness = "finalized" }
         defer { self.archive = nil; archiveFolder = nil }
         let file = folder.appendingPathComponent("timy-alignment.json")
         try JSONEncoder().encode(archive).write(to: file, options: .atomic)
         return file
     }
     func liveTime() -> NativeAlignedTime? {
-        guard connected, timyOnline else { return nil }
+        guard recordingReadiness() == .ready else { return nil }
         return NativeAlignmentArchive(session: sessionID, heat: currentHeat, maps: maps, anchors: anchors).align(clientUs: monoUs(), frameClockVerified: true)
     }
     func request(_ path: String, method: String = "GET", body: Data? = nil, contentType: String = "application/json") async throws -> [String: Any] {
@@ -256,7 +416,7 @@ struct NativeHTTPError: LocalizedError {
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         let value = (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any] ?? [:]
         guard (200..<300).contains(code) else {
-            if [401, 403].contains(code) { needsPair = true; disconnected("配对已失效，请重新扫码；本机文件保留") }
+            if self.credentials == credentials, [401, 403].contains(code) { needsPair = true; disconnected("配对已失效，请重新扫码；本机文件保留") }
             throw NativeHTTPError(status: code, message: value["error"] as? String ?? "电脑请求失败（\(code)）")
         }
         return value
@@ -296,7 +456,7 @@ struct NativeHTTPError: LocalizedError {
                     let packet = self.streamQueue.removeFirst(); self.streamBytes -= packet.bytes.count
                     let stamped = try NativeStreamTiming.stamp(packet.bytes, queuedUs: packet.queuedUs, sentUs: monoUs(), map: self.latestMap, session: self.sessionID)
                     try await ws.send(.data(stamped))
-                    let status = "120fps编码流通过有线/当前接口发送 · 实收帧率见电脑"
+                    let status = "电脑监看：已发送编码流 · 接收帧率见电脑"
                     if self.streamStatus != status { self.streamStatus = status }
                 }
                 if self.streamSocket === ws { self.streamSending = nil }
@@ -336,9 +496,7 @@ enum NativeStreamTiming {
         guard length > 0, length <= 16384, packet.count > 4 + length,
               var header = try JSONSerialization.jsonObject(with: packet.subdata(in: 4..<(4+length))) as? [String: Any] else { throw failure("视频帧头无效") }
         header["queuedClientUs"] = queuedUs; header["sentClientUs"] = sentUs
-        if let map, map.sessionId == session, map.samples.count >= 5,
-           sentUs >= map.sampledClientUs, sentUs - map.sampledClientUs <= 5_000_000,
-           map.rttUs >= 0, map.rttUs <= 100_000, map.jitterUs >= 0, map.jitterUs <= 20_000 {
+        if let map, map.isFresh(session: session, now: sentUs), map.usable {
             header["clockSessionId"] = session; header["clockOffsetUs"] = map.offsetUs
             header["clockRttUs"] = map.rttUs; header["clockJitterUs"] = map.jitterUs; header["clockSampledClientUs"] = map.sampledClientUs
         }

@@ -29,14 +29,15 @@ public sealed partial class TimingHub
         return Path.Combine(NativeRoot,id);
     }
     private static string NativeFile(string folder,string kind) => Path.Combine(folder,kind+(kind=="video"?".mp4":kind.StartsWith("image-")?".jpg":".json"));
-    private NativeRecording ReadNative(string id,string? owner=null,bool effective=true)
+    private NativeRecording ReadNative(string id, string? owner = null)
     {
-        string file=Path.Combine(NativeFolder(id),"manifest.json");
-        if(!File.Exists(file))throw new DomainException("原片尚未登记");
-        var item=JsonSerializer.Deserialize<NativeRecording>(File.ReadAllText(file),Wire.Json)??throw new DomainException("原片登记损坏");
-        if(owner!=null&&owner!=item.DeviceId)throw new DomainException("录像不属于当前手机");
-        if(effective&&item.HeatId==null){lock(gate)if(store.NativeLink<NativeRecordingLink>(id) is {} link)item=item with{HeatId=link.HeatId};}
-        return item;
+        if (!SafeId(id)) throw new DomainException("录像标识无效");
+        lock (gate)
+        {
+            var item = store.NativeRecording(id) ?? throw new DomainException("原片尚未登记或清单待处理");
+            if (owner != null && owner != item.DeviceId) throw new DomainException("录像不属于当前手机");
+            return item;
+        }
     }
     private static bool NativeViewer(HttpContext c) => LocalViewer(c,false)&&
         c.Request.Headers["Sec-Fetch-Site"].ToString()!="cross-site"&&
@@ -55,7 +56,7 @@ public sealed partial class TimingHub
     private void MapNativePhone(WebApplication app)
     {
         MapNativeLifecycle(app);
-        app.MapGet("/api/native/session",(HttpContext c)=>Results.Json(new{protocol=1,nativeApiVersion=2,appVersion=Wire.AppVersion,features=new[]{"capture-state-v1","fixed-zero-pts-v1","manual-video-adoption-v1"},sessionId=Engine.SessionId,
+        app.MapGet("/api/native/session",(HttpContext c)=>Results.Json(new{protocol=1,nativeApiVersion=2,appVersion=Wire.AppVersion,features=new[]{"capture-state-v1","fixed-zero-pts-v1","manual-video-adoption-v1","native-status-v1"},sessionId=Engine.SessionId,
             stopRequests=NativeStopRequests(Device(c)),transport=NativeTransport(c),previewWanted=liveViewer?.PhoneId==Device(c)||hfrViewer!=null},Wire.Json));
         app.MapPost("/api/native/preview",async(HttpContext c)=>{
             string device=Device(c),session=c.Request.Query["sessionId"].ToString();
@@ -79,37 +80,42 @@ public sealed partial class TimingHub
         });
         app.MapPost("/api/native/recordings",async(HttpContext c)=>{
             var item=await JsonSerializer.DeserializeAsync<NativeRecording>(c.Request.Body,Wire.Json,c.RequestAborted)??throw new DomainException("缺少原片登记");
-            if(item.DeviceId!=Device(c)||!SafeId(item.RecordingId)||!SafeId(item.SessionId)||!DateTimeOffset.TryParse(item.CreatedUtc,out _))throw new DomainException("录像身份或时间无效");
+            if(item.DeviceId!=Device(c)||!Store.ValidNativeManifest(item,item.RecordingId))throw new DomainException("录像身份或时间无效");
             lock(gate){if(!string.IsNullOrEmpty(item.HeatId)){
                 var heat=Engine.GetHeat(item.HeatId);if(heat.DeviceId!=item.DeviceId||heat.SessionId!=item.SessionId)throw new DomainException("录像不属于该组次/原会话");}}
             string folder=NativeFolder(item.RecordingId);var semaphore=uploadLocks.GetOrAdd("native-manifest-"+item.RecordingId,_=>new(1));
             await semaphore.WaitAsync(c.RequestAborted);
             try{
                 Directory.CreateDirectory(folder);string file=Path.Combine(folder,"manifest.json");
-                if(File.Exists(file)){if(ReadNative(item.RecordingId,effective:false)!=item)throw new DomainException("录像标识已登记为其他内容，原记录保留");}
+                if(File.Exists(file)){if(Store.ReadNativeManifest(file)!=item)throw new DomainException("录像标识已登记为其他内容，原记录保留");}
                 else{await NativeJsonFile(file,item,c.RequestAborted);lock(gate)store.Log("nativeRecordingRegistered",item);}
                 lock(gate)store.IndexRecording(item);
             }finally{semaphore.Release();}
             await c.Response.WriteAsJsonAsync(new{accepted=true},Wire.Json);
         });
         app.MapMethods("/api/native/recordings/{id}/{kind}",["GET","POST"],UploadNativeFile);
+        app.MapGet("/api/native-view/manifest-issues", (HttpContext c) =>
+        {
+            if (!NativeViewer(c)) return Results.StatusCode(403);
+            lock (gate) return Results.Json(store.NativeManifestIssues(), Wire.Json);
+        });
         app.MapGet("/api/native-view/recordings",(HttpContext c)=>{
             if(!NativeViewer(c))return Results.StatusCode(403);
-            var rows=new List<object>();
-            int limit=int.TryParse(c.Request.Query["limit"],out var wanted)?Math.Clamp(wanted,1,10000):1000;string? heat=string.IsNullOrEmpty(c.Request.Query["heatId"])?null:c.Request.Query["heatId"].ToString();
-            NativeRecording[] known;lock(gate)known=store.NativeRecordings<NativeRecording>(heat,limit).ToArray();
-            foreach(var knownItem in known){
-                try{var item=ReadNative(knownItem.RecordingId);string name;
-                    bool video,frames,alignment;
-                    lock(gate){name=Engine.Heats.FirstOrDefault(h=>h.Id==item.HeatId)?.Name??"未关联组次";
-                        video=store.HasEvidence("native-"+item.RecordingId,"video",item.RecordingId);
-                        frames=store.HasEvidence("native-"+item.RecordingId,"frames",item.RecordingId);
-                        alignment=store.HasEvidence("native-"+item.RecordingId,"alignment",item.RecordingId);}
-                    rows.Add(new{item.RecordingId,item.CreatedUtc,item.HeatId,name,videoComplete=video,timeEvidenceComplete=frames&&alignment,
-                        url=video?$"/api/native-view/recordings/{item.RecordingId}/video":null});
-                }catch(IOException){}catch(JsonException){}catch(DomainException){}
+            int limit = int.TryParse(c.Request.Query["limit"], out var wanted) ? Math.Clamp(wanted, 1, 10000) : 1000;
+            string? heat = string.IsNullOrEmpty(c.Request.Query["heatId"]) ? null : c.Request.Query["heatId"].ToString();
+            lock (gate)
+            {
+                var rows = store.NativeRecordings(heat, limit).Select(item =>
+                {
+                    string name = Engine.Heats.FirstOrDefault(h => h.Id == item.HeatId)?.Name ?? "未关联组次";
+                    var upload = NativeUploadView(item.RecordingId, item.DeviceId, item.SessionId);
+                    bool video = upload.ConfirmedFiles.Contains("video");
+                    return new { item.RecordingId, item.CreatedUtc, item.HeatId, name, videoComplete = video,
+                        timeEvidenceComplete = upload.ConfirmedFiles.Contains("frames") && upload.ConfirmedFiles.Contains("alignment"),
+                        url = video ? $"/api/native-view/recordings/{item.RecordingId}/video" : null, upload };
+                }).ToArray();
+                return Results.Json(rows, Wire.Json);
             }
-            return Results.Json(rows.OrderByDescending(r=>JsonSerializer.SerializeToElement(r,Wire.Json).GetProperty("createdUtc").GetString()).Take(limit),Wire.Json);
         });
         app.MapGet("/api/native-view/recordings/{id}/video",(string id,HttpContext c)=>{
             if(!NativeViewer(c))return Results.StatusCode(403);
@@ -132,29 +138,65 @@ public sealed partial class TimingHub
         if(!NativeKind(kind))throw new DomainException("不支持的原片文件类型");
         _=ReadNative(id,Device(c));string folder=NativeFolder(id),file=NativeFile(folder,kind),partial=file+".part",specFile=file+".upload.json";
         var semaphore=uploadLocks.GetOrAdd("native-file-"+id+"-"+kind,_=>new(1));await semaphore.WaitAsync(c.RequestAborted);
-        try{
-            NativeFileSpec? spec=File.Exists(specFile)?JsonSerializer.Deserialize<NativeFileSpec>(await File.ReadAllTextAsync(specFile,c.RequestAborted),Wire.Json):null;
-            bool complete;lock(gate)complete=store.HasEvidence("native-"+id,kind,id);
-            // Recover the rename-before-receipt crash window by rehashing the
-            // immutable final file, rather than trusting its name or reuploading.
-            if(!complete&&spec!=null&&File.Exists(file)){
-                if(new FileInfo(file).Length!=spec.Length)throw new DomainException("电脑已有不同长度原片，拒绝覆盖");
-                string existingHash;await using(var existing=File.OpenRead(file))existingHash=Convert.ToHexString(await SHA256.HashDataAsync(existing,c.RequestAborted)).ToLowerInvariant();
-                if(existingHash!=spec.Sha256)throw new DomainException("电脑已有不同原片，拒绝覆盖");
-                lock(gate)store.AddEvidence("native-"+id,kind,id,spec.Sha256,spec.Length,file);complete=true;
+        bool completedNow = false;
+        try
+        {
+            NativeFileSpec? spec = File.Exists(specFile)
+                ? JsonSerializer.Deserialize<NativeFileSpec>(await File.ReadAllTextAsync(specFile, c.RequestAborted), Wire.Json)
+                : null;
+            long receiptLength;
+            string receiptHash;
+            lock (gate)
+            {
+                receiptLength = store.EvidenceLength("native-" + id, kind, id);
+                receiptHash = receiptLength > 0 ? store.EvidenceHash("native-" + id, kind, id) : "";
             }
-            if(HttpMethods.IsGet(c.Request.Method)){
-                await c.Response.WriteAsJsonAsync(new{complete,offset=complete?new FileInfo(file).Length:File.Exists(partial)?new FileInfo(partial).Length:0,
-                    length=spec?.Length,sha256=spec?.Sha256},Wire.Json);return;
+            bool complete = receiptLength > 0;
+            if (complete)
+            {
+                if (NativeLength(file) != receiptLength) throw new DomainException("电脑已确认的文件缺失或长度改变，请核对原片");
+                spec ??= new NativeFileSpec(receiptLength, receiptHash);
             }
-            if(!long.TryParse(c.Request.Query["length"],out long length)||length<=0||length>40L*1024*1024*1024||
-                !long.TryParse(c.Request.Query["offset"],out long offset)||offset<0||offset>length||c.Request.ContentLength is not (>0 and <=1048576))throw new DomainException("原片分片大小或偏移无效");
-            string hash=c.Request.Query["sha256"].ToString();if(hash.Length!=64||!hash.All(char.IsAsciiHexDigit))throw new DomainException("缺少原片校验值");
-            var requested=new NativeFileSpec(length,hash.ToLowerInvariant());
-            if(spec!=null&&spec!=requested)throw new DomainException("原片版本/校验冲突，本机和电脑文件均保留");
-            if(spec==null)await NativeJsonFile(specFile,requested,c.RequestAborted);
-            if(complete){await c.Response.WriteAsJsonAsync(new{complete=true,offset=length},Wire.Json);return;}
-            long current=File.Exists(partial)?new FileInfo(partial).Length:0;
+
+            bool checkpoint = HttpMethods.IsGet(c.Request.Method);
+            long offset = 0;
+            NativeFileSpec? requested = null;
+            if (!checkpoint)
+            {
+                if (!long.TryParse(c.Request.Query["length"], out long requestedLength) || requestedLength <= 0 || requestedLength > 40L * 1024 * 1024 * 1024 ||
+                    !long.TryParse(c.Request.Query["offset"], out offset) || offset < 0 || offset > requestedLength ||
+                    c.Request.ContentLength is not (>0 and <=1048576))
+                    throw new DomainException("原片分片大小或偏移无效");
+                string hash = c.Request.Query["sha256"].ToString();
+                if (hash.Length != 64 || !hash.All(char.IsAsciiHexDigit)) throw new DomainException("缺少原片校验值");
+                requested = new NativeFileSpec(requestedLength, hash.ToLowerInvariant());
+                if (spec != null && spec != requested) throw new DomainException("原片版本/校验冲突，本机和电脑文件均保留");
+            }
+
+            if (!complete && spec != null && (File.Exists(file) || NativeLength(partial) == spec.Length))
+            {
+                if (!await ConfirmNativeFile(id, kind, file, partial, spec, c)) return;
+                complete = completedNow = true;
+            }
+            if (checkpoint)
+            {
+                await c.Response.WriteAsJsonAsync(new
+                {
+                    complete, offset = complete ? spec!.Length : NativeLength(partial), length = spec?.Length, sha256 = spec?.Sha256
+                }, Wire.Json);
+                return;
+            }
+            if (complete)
+            {
+                await c.Response.WriteAsJsonAsync(new { complete = true, offset = spec!.Length }, Wire.Json);
+                return;
+            }
+
+            // A non-checkpoint request was validated before entering the write path.
+            long length = requested!.Length;
+            if(spec==null)await NativeJsonFile(specFile,requested!,c.RequestAborted);
+            NoteNativeTransfer(id, kind, false);
+            long current=NativeLength(partial);
             if(current!=offset)throw new DomainException("分片偏移已改变，请重新读取断点");
             if(current+c.Request.ContentLength>length)throw new DomainException("分片超出原片长度");
             await using(var output=new FileStream(partial,FileMode.Append,FileAccess.Write,FileShare.None,65536,true)){
@@ -164,16 +206,81 @@ public sealed partial class TimingHub
                 if(read!=c.Request.ContentLength){output.SetLength(current);throw new DomainException("分片传输中断");}
             }
             current=new FileInfo(partial).Length;
-            if(current==length){
-                string incomingHash;await using(var input=File.OpenRead(partial))incomingHash=Convert.ToHexString(await SHA256.HashDataAsync(input,c.RequestAborted)).ToLowerInvariant();
-                if(incomingHash!=requested.Sha256){File.Move(partial,partial+".corrupt-"+Wire.Id());c.Response.StatusCode=422;await c.Response.WriteAsJsonAsync(new{error="原片校验失败，损坏分片另存，需重传",offset=0},Wire.Json);return;}
-                if(File.Exists(file)){
-                    await using var existing=File.OpenRead(file);string actual=Convert.ToHexString(await SHA256.HashDataAsync(existing,c.RequestAborted)).ToLowerInvariant();
-                    if(actual!=requested.Sha256)throw new DomainException("电脑已有不同原片，拒绝覆盖");
-                }else File.Move(partial,file);
-                lock(gate){store.AddEvidence("native-"+id,kind,id,requested.Sha256,length,file);store.Log("nativeFileReceived",new{id,kind,length,sha256=requested.Sha256});}
+            if (current == length)
+            {
+                NoteNativeTransfer(id, kind, true);
+                if (!await ConfirmNativeFile(id, kind, file, partial, requested!, c)) return;
+                completedNow = true;
             }
-            await c.Response.WriteAsJsonAsync(new{complete=current==length,offset=current},Wire.Json);
-        }finally{semaphore.Release();}
+            await c.Response.WriteAsJsonAsync(new { complete = completedNow, offset = current }, Wire.Json);
+        }
+        finally
+        {
+            semaphore.Release();
+            if (completedNow) NotifyChanged();
+        }
     }
+    private static long NativeLength(string path) => new FileInfo(path) is { Exists: true } file ? file.Length : 0;
+
+    // Both a checkpoint query and the last POST can finish a previous attempt.
+    // The per-file semaphore covers verification, rename and receipt recording.
+    private async Task<bool> ConfirmNativeFile(string id, string kind, string file, string partial,
+        NativeFileSpec spec, HttpContext context)
+    {
+        bool renamed = File.Exists(file);
+        string candidate = renamed ? file : partial;
+        if (NativeLength(candidate) != spec.Length)
+            throw new DomainException("电脑已有不同长度原片，拒绝覆盖");
+
+        NoteNativeTransfer(id, kind, true);
+        string actual;
+        await using (var input = File.OpenRead(candidate))
+            actual = Convert.ToHexString(await SHA256.HashDataAsync(input, context.RequestAborted)).ToLowerInvariant();
+
+        if (actual != spec.Sha256)
+        {
+            if (renamed) throw new DomainException("电脑已有不同原片，拒绝覆盖");
+            File.Move(partial, partial + ".corrupt-" + Wire.Id());
+            NoteNativeTransfer(id, kind, false);
+            context.Response.StatusCode = 422;
+            await context.Response.WriteAsJsonAsync(new { error = "原片校验失败，损坏分片另存，需重传", offset = 0 }, Wire.Json);
+            return false;
+        }
+
+        if (!renamed) File.Move(partial, file);
+        lock (gate) store.ConfirmNativeFile(id, kind, spec.Sha256, spec.Length, file);
+        return true;
+    }
+
+    private static readonly string[] RequiredNativeFiles = ["video", "frames", "alignment", "cadence", "session"];
+    private readonly Dictionary<(string RecordingId, string Kind), bool> nativeTransfers = [];
+
+    private void NoteNativeTransfer(string id, string kind, bool received)
+    {
+        if (!RequiredNativeFiles.Contains(kind)) return;
+        lock (gate) nativeTransfers[(id, kind)] = received;
+    }
+
+    private void LoadNativeTransferCheckpoints()
+    {
+        foreach (var recording in store.NativeRecordings(limit: int.MaxValue))
+        foreach (var kind in RequiredNativeFiles)
+        {
+            string path = NativeFile(NativeFolder(recording.RecordingId), kind);
+            try
+            {
+                string specPath = path + ".upload.json";
+                if (!File.Exists(specPath)) continue;
+                var spec = JsonSerializer.Deserialize<NativeFileSpec>(File.ReadAllText(specPath), Wire.Json);
+                if (spec is { Length: > 0 })
+                    NoteNativeTransfer(recording.RecordingId, kind,
+                        NativeLength(path) == spec.Length || NativeLength(path + ".part") == spec.Length);
+            }
+            catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+            {
+                System.Diagnostics.Trace.TraceWarning("Native upload checkpoint {0}: {1}", path, ex.Message);
+            }
+        }
+    }
+
 }

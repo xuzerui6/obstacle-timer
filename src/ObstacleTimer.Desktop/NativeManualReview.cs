@@ -64,29 +64,106 @@ public sealed partial class TimingHub
             // Preserve hashes of all previously queued request shapes.
             byte[] hashBytes=request.FinishLine!=null?JsonSerializer.SerializeToUtf8Bytes(request,Wire.Json):request.DisplayRotation!=null?JsonSerializer.SerializeToUtf8Bytes(new{request.RequestId,request.RunId,request.FramePtsUs,request.ExpectedVersion,request.Note,request.ImageBase64,request.ZeroId,request.ZeroVersion,request.DisplayRotation},Wire.Json):request.ZeroId==null?JsonSerializer.SerializeToUtf8Bytes(new{request.RequestId,request.RunId,request.FramePtsUs,request.ExpectedVersion,request.Note,request.ImageBase64},Wire.Json):JsonSerializer.SerializeToUtf8Bytes(new{request.RequestId,request.RunId,request.FramePtsUs,request.ExpectedVersion,request.Note,request.ImageBase64,request.ZeroId,request.ZeroVersion},Wire.Json);
             string requestHash=Convert.ToHexString(SHA256.HashData(hashBytes)).ToLowerInvariant();
-            lock(gate){
-                var replay=store.NativeRows<NativeManualReview>("nativeManualReview",id:request.RequestId).SingleOrDefault();
-                if(replay!=null){if(replay.RecordingId!=id||replay.RequestHash!=requestHash)throw new DomainException("判读请求内容冲突，旧记录保留");return Results.Json(replay,Wire.Json);}
-                var heat=Engine.Heats.FirstOrDefault(h=>h.Id==item.HeatId)??throw new DomainException("原片未关联组次，请先核对组次");
-                if(!Engine.Members(heat).Any(r=>r.Id==request.RunId))throw new DomainException("选手不属于该录像组次");
-                int version=store.NativeRows<NativeManualReview>("nativeManualReview",id).Where(r=>r.RunId==request.RunId).Select(r=>r.Version).DefaultIfEmpty(0).Max();
-                if(request.ExpectedVersion!=version)throw new DomainException("判读版本已改变，请刷新后核对；本次选帧仍保留");
-                if(!store.HasEvidence("native-"+id,"video",id)||!store.HasEvidence("native-"+id,"frames",id))throw new DomainException("请等待原片和帧索引完整接收");
-                var clock=ReadNativeClock(id);
-                NativeVideoZero? zero=null;
-                if(request.ZeroId!=null){zero=store.NativeRows<NativeVideoZero>("nativeVideoZero",id,request.ZeroId).FirstOrDefault(z=>z.Version==request.ZeroVersion)??throw new DomainException("找不到该原片的指定基准版本，请核对后重试");}
-                NativeFrameTime time;try{time=zero==null?CalculateNativeFrame(clock.Index.Frames,clock.Index.Alignment,request.FramePtsUs):clock.Index.FromZero(zero,request.FramePtsUs);}catch(Exception ex)when(ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException){throw new DomainException("原片时间索引无效，原文件保留");}
-                string imageHash=Convert.ToHexString(SHA256.HashData(image)).ToLowerInvariant();
-                var row=new NativeManualReview(request.RequestId,id,request.RunId,request.FramePtsUs,version+1,request.Note,imageHash,requestHash,time.DeviceUs,time.ElapsedUs,time.Reason,DateTimeOffset.UtcNow.ToString("O"),zero?.RequestId,zero?.Version,zero?.FramePtsUs,zero?.DeviceUs,zero==null?null:request.FramePtsUs-zero.FramePtsUs,zero==null?"archived-frame-map-v1":"fixed-zero-pts-v1",request.DisplayRotation,request.FinishLine);
-                string folder=Path.Combine(NativeFolder(id),"desktop-reviews");Directory.CreateDirectory(folder);
-                string path=Path.Combine(folder,request.RequestId+".jpg");
-                if(File.Exists(path)&&!File.ReadAllBytes(path).SequenceEqual(image))throw new DomainException("已有不同截图，拒绝覆盖");
-                if(!File.Exists(path))File.WriteAllBytes(path,image);
-                store.Log("nativeManualReview",row,eventId:"native-manual-"+request.RequestId);
-                Notify();
-                // Evidence only: never reset DNS/DNF/DSQ or bypass source approval.
-                return Results.Json(row,Wire.Json);
+            string imageHash = Convert.ToHexString(SHA256.HashData(image)).ToLowerInvariant();
+            string folder = Path.Combine(NativeFolder(id), "desktop-reviews");
+            string path = Path.Combine(folder, request.RequestId + ".jpg");
+            var writer = uploadLocks.GetOrAdd("native-manual-review-" + id, _ => new SemaphoreSlim(1));
+            await writer.WaitAsync(c.RequestAborted);
+            NativeManualReview row;
+            try
+            {
+                NativeManualReview? replay;
+                int version;
+                NativeVideoZero? zero;
+                lock (gate)
+                {
+                    replay = store.NativeRows<NativeManualReview>("nativeManualReview", id: request.RequestId).SingleOrDefault();
+                    if (replay != null && (replay.RecordingId != id || replay.RequestHash != requestHash))
+                        throw new DomainException("判读请求内容冲突，旧记录保留");
+                    version = 0;
+                    zero = null;
+                    if (replay == null)
+                    {
+                        var heat = Engine.Heats.FirstOrDefault(h => h.Id == item.HeatId)
+                            ?? throw new DomainException("原片未关联组次，请先核对组次");
+                        if (!Engine.Members(heat).Any(r => r.Id == request.RunId))
+                            throw new DomainException("选手不属于该录像组次");
+                        version = store.NativeRows<NativeManualReview>("nativeManualReview", id).Where(r => r.RunId == request.RunId)
+                            .Select(r => r.Version).DefaultIfEmpty(0).Max();
+                        if (request.ExpectedVersion != version)
+                            throw new DomainException("判读版本已改变，请刷新后核对；本次选帧仍保留");
+                        if (!store.HasEvidence("native-" + id, "video", id) || !store.HasEvidence("native-" + id, "frames", id))
+                            throw new DomainException("请等待原片和帧索引完整接收");
+                        if (request.ZeroId != null)
+                            zero = store.NativeRows<NativeVideoZero>("nativeVideoZero", id, request.ZeroId)
+                                .FirstOrDefault(z => z.Version == request.ZeroVersion)
+                                ?? throw new DomainException("找不到该原片的指定基准版本，请核对后重试");
+                    }
+                }
+
+                if (replay != null)
+                {
+                    byte[] existing = File.Exists(path) ? await File.ReadAllBytesAsync(path, c.RequestAborted) : [];
+                    if (!image.SequenceEqual(existing))
+                        throw new DomainException("判读已保存，但审计截图缺失或损坏；原证据保留，请复核");
+                    return Results.Json(replay, Wire.Json);
+                }
+
+                NativeFrameTime time;
+                try
+                {
+                    var clock = ReadNativeClock(id);
+                    time = zero == null ? CalculateNativeFrame(clock.Index.Frames, clock.Index.Alignment, request.FramePtsUs)
+                        : clock.Index.FromZero(zero, request.FramePtsUs);
+                }
+                catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
+                {
+                    throw new DomainException("原片时间索引无效，原文件保留");
+                }
+                row = new NativeManualReview(request.RequestId, id, request.RunId, request.FramePtsUs, version + 1,
+                    request.Note, imageHash, requestHash, time.DeviceUs, time.ElapsedUs, time.Reason, DateTimeOffset.UtcNow.ToString("O"),
+                    zero?.RequestId, zero?.Version, zero?.FramePtsUs, zero?.DeviceUs, zero == null ? null : request.FramePtsUs - zero.FramePtsUs,
+                    zero == null ? "archived-frame-map-v1" : "fixed-zero-pts-v1", request.DisplayRotation, request.FinishLine);
+                await WriteReviewImageAsync(path, image, c.RequestAborted);
+                lock (gate)
+                {
+                    // A different original can race for the global request ID.
+                    if (store.NativeRows<NativeManualReview>("nativeManualReview", id: request.RequestId).Count != 0)
+                        throw new DomainException("判读请求内容冲突，旧记录保留");
+                    store.Log("nativeManualReview", row, eventId: "native-manual-" + request.RequestId);
+                }
+
             }
+            finally { writer.Release(); }
+            Notify();
+            return Results.Json(row, Wire.Json);
         });
+    }
+
+    private static async Task WriteReviewImageAsync(string path, byte[] image, CancellationToken cancel)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        if (File.Exists(path))
+        {
+            byte[] old = await File.ReadAllBytesAsync(path, cancel);
+            if (old.SequenceEqual(image)) return; // Rename completed before the database commit.
+            if (old is [255, 216, .., 255, 217]) throw new DomainException("已有不同截图，拒绝覆盖");
+            // Only an unreferenced, incomplete screenshot can be replaced.
+            File.Move(path, path + ".incomplete-" + Wire.Id());
+        }
+
+        string temporary = path + ".writing-" + Wire.Id();
+        try
+        {
+            await using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true))
+            {
+                await output.WriteAsync(image, cancel);
+                await output.FlushAsync(cancel);
+                output.Flush(flushToDisk: true);
+            }
+            cancel.ThrowIfCancellationRequested();
+            File.Move(temporary, path);
+        }
+        finally { File.Delete(temporary); }
     }
 }

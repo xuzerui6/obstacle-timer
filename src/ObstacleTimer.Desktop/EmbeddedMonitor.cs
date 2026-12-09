@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
@@ -13,6 +14,27 @@ namespace ObstacleTimer.Desktop;
 public sealed class EmbeddedMonitor : UserControl, IDisposable
 {
     private readonly Grid layout=new();
+    private readonly DockPanel summary = new() { LastChildFill = true, Background = Brushes.DarkSlateGray, Visibility = Visibility.Collapsed };
+    private readonly TextBlock summaryText = new()
+    {
+        Foreground = Brushes.White, TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis,
+        Margin = new Thickness(8, 2, 0, 2), VerticalAlignment = VerticalAlignment.Center
+    };
+    private readonly Button summaryTodo = new()
+    {
+        Margin = new Thickness(8, 2, 8, 2), Padding = new Thickness(8, 2, 8, 2), VerticalAlignment = VerticalAlignment.Center
+    };
+    public string? ViewedRecordingId { get; private set; }
+    public event Action? ReplayChanged;
+    public event Action? ReviewTodoRequested;
+
+    public void SetFieldSummary(string text, string tooltip, string todo, bool hasTodo)
+    {
+        if (summaryText.Text != text) summaryText.Text = text;
+        if (!Equals(summaryText.ToolTip, tooltip)) summaryText.ToolTip = tooltip;
+        if (!Equals(summaryTodo.Content, todo)) summaryTodo.Content = todo;
+        summaryTodo.IsEnabled = hasTodo;
+    }
     private readonly TextBlock status=new(){Text="正在准备手机画面…",Margin=new Thickness(16),TextWrapping=TextWrapping.Wrap};
     private WebView2? browser;
     private Uri? address;
@@ -33,7 +55,16 @@ public sealed class EmbeddedMonitor : UserControl, IDisposable
     public bool BrowserCreated=>browser!=null;
     public EmbeddedMonitor()
     {
-        Content=layout;layout.Children.Add(status);
+        Content = layout;
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        layout.RowDefinitions.Add(new RowDefinition());
+        DockPanel.SetDock(summaryTodo, Dock.Right);
+        summaryTodo.Click += (_, _) => ReviewTodoRequested?.Invoke();
+        summary.Children.Add(summaryTodo);
+        summary.Children.Add(summaryText);
+        layout.Children.Add(summary);
+        Grid.SetRow(status, 1);
+        layout.Children.Add(status);
         Loaded+=async(_,_)=>{if(active)await OpenAsync();};
         Unloaded+=async(_,_)=>{if(!PresentationFullscreen)await PauseAsync();};
     }
@@ -57,7 +88,7 @@ public sealed class EmbeddedMonitor : UserControl, IDisposable
     {
         if(address==null||browser!=null||!IsLoaded||!active)return;
         int ticket=++generation;
-        var current=new WebView2();browser=current;layout.Children.Insert(0,current);
+        var current=new WebView2();browser=current;Grid.SetRow(current,1);layout.Children.Insert(0,current);
         status.Text="正在连接本机监看…";status.Visibility=Visibility.Visible;
         try{
             var environment=await CoreWebView2Environment.CreateAsync(userDataFolder:profile);
@@ -70,8 +101,17 @@ public sealed class EmbeddedMonitor : UserControl, IDisposable
                 if(ticket!=generation||!Uri.TryCreate(e.Source,UriKind.Absolute,out var source)||
                     source.GetLeftPart(UriPartial.Authority)!=address.GetLeftPart(UriPartial.Authority)||source.AbsolutePath!="/phone/desktop.html")return;
                 try{using var message=JsonDocument.Parse(e.WebMessageAsJson);var value=message.RootElement;
-                    if(value.ValueKind==JsonValueKind.Object&&value.TryGetProperty("type",out var type)&&type.ValueKind==JsonValueKind.String&&type.GetString()=="replayFullscreen"&&value.TryGetProperty("open",out var open)&&open.ValueKind is JsonValueKind.True or JsonValueKind.False)
-                        SetPresentationFullscreen(open.GetBoolean());
+                    if (value.ValueKind != JsonValueKind.Object || !value.TryGetProperty("type", out var type) || type.ValueKind != JsonValueKind.String) return;
+                    if (type.GetString() == "replayFullscreen" && value.TryGetProperty("open", out var open) &&
+                        open.ValueKind is JsonValueKind.True or JsonValueKind.False) SetPresentationFullscreen(open.GetBoolean());
+                    if (type.GetString() == "viewedRecording" && value.TryGetProperty("recordingId", out var id))
+                    {
+                        string? viewed = id.ValueKind == JsonValueKind.String ? id.GetString() : null;
+                        if (viewed != null && !TimingHub.SafeId(viewed)) return;
+                        if (ViewedRecordingId == viewed) return;
+                        ViewedRecordingId = viewed;
+                        ReplayChanged?.Invoke();
+                    }
                 }catch(JsonException){}
             };
             core.Settings.IsPasswordAutosaveEnabled=false;core.Settings.IsGeneralAutofillEnabled=false;
@@ -105,6 +145,7 @@ public sealed class EmbeddedMonitor : UserControl, IDisposable
         if(open==PresentationFullscreen)return;
         if(open){
             if(Parent is not Grid parent||Window.GetWindow(this) is not {} window||window.Content is not Grid root)return;
+            summary.Visibility = Visibility.Visible;
             PresentationFullscreen=true;presentationWindow=window;presentationRoot=root;previousParent=parent;
             previousIndex=parent.Children.IndexOf(this);previousRow=Grid.GetRow(this);previousColumn=Grid.GetColumn(this);previousRowSpan=Grid.GetRowSpan(this);previousColumnSpan=Grid.GetColumnSpan(this);
             rootMargin=root.Margin;monitorMargin=Margin;previousWindowStyle=window.WindowStyle;previousResizeMode=window.ResizeMode;previousWindowState=window.WindowState;previousWindowBounds=window.RestoreBounds;
@@ -120,11 +161,12 @@ public sealed class EmbeddedMonitor : UserControl, IDisposable
             if(previousParent!=null)previousParent.Children.Insert(Math.Min(previousIndex,previousParent.Children.Count),this);
             if(window!=null){window.PreviewKeyDown-=PresentationKeyDown;if(window.IsVisible){window.WindowState=WindowState.Normal;window.WindowStyle=previousWindowStyle;window.ResizeMode=previousResizeMode;
                 if(!previousWindowBounds.IsEmpty){window.Left=previousWindowBounds.Left;window.Top=previousWindowBounds.Top;window.Width=previousWindowBounds.Width;window.Height=previousWindowBounds.Height;}window.WindowState=previousWindowState;}}
+            summary.Visibility = Visibility.Collapsed;
             PresentationFullscreen=false;presentationWindow=null;presentationRoot=null;previousParent=null;hiddenChrome=null;
         }
     }
     private async void PresentationKeyDown(object sender,KeyEventArgs e){if(e.Key!=Key.Escape||!PresentationFullscreen)return;e.Handled=true;
         try{if(browser?.CoreWebView2!=null)await browser.ExecuteScriptAsync("window.obstacleMonitor?.exitFullscreen()");}catch{}finally{SetPresentationFullscreen(false);}}
-    public void Suspend(){SetPresentationFullscreen(false);generation++;var old=browser;browser=null;if(old!=null){layout.Children.Remove(old);old.Dispose();}}
+    public void Suspend(){SetPresentationFullscreen(false);if(ViewedRecordingId!=null){ViewedRecordingId=null;ReplayChanged?.Invoke();}generation++;var old=browser;browser=null;if(old!=null){layout.Children.Remove(old);old.Dispose();}}
     public void Dispose()=>Suspend();
 }

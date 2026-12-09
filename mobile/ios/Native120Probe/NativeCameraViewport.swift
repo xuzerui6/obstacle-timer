@@ -60,11 +60,11 @@ struct NativeCameraViewport: View {
                 }
             } else {
                 Native120Preview(session: model.capture.session, finishLine: $model.finishLine)
-                if !model.recording && !model.preparing {
+                if !model.captureInProgress && !model.preparing {
                     VStack(spacing: 12) {
                         Image(systemName: "camera").font(.largeTitle)
                         Text("相机尚未开启").font(.headline)
-                        Text("点击下方“开启相机并录像”").font(.callout)
+                        if model.controlBlock == nil { Text("点击下方“开启相机并录像”").font(.callout) }
                     }.foregroundStyle(.white.opacity(0.8)).allowsHitTesting(false)
                 }
             }

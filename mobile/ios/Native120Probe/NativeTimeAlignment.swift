@@ -13,7 +13,7 @@ struct NativeClockMap: Codable {
     let offsetUs: Double, rttUs: Double, jitterUs: Double
     let samples: [NativeSyncSample]
     static func make(session: String, samples: [NativeSyncSample], now: Int64) -> NativeClockMap? {
-        let recent = samples.filter { $0.valid && $0.t4 <= now && Double(now) - Double($0.t4) <= 10_000_000 }
+        let recent = samples.filter { $0.valid && $0.t4 <= now && Double(now) - Double($0.t4) <= Double(NativeSyncLimits.mapAgeUs) }
         guard !session.isEmpty, recent.count >= 5 else { return nil }
         let best = Array(recent.sorted { $0.rtt < $1.rtt }.prefix(5))
         let offsets = best.map(\.offset).sorted()
@@ -25,6 +25,78 @@ struct NativeDeviceClock: Codable {
     let id: String, sessionId: String, deviceId: String, connectionId: String, source: String, raw: String
     let deviceTimeUs: Int64, hostUs: Int64
 }
+enum NativeSyncLimits {
+    // Provisional windows and quality limits. Revisit with bench and device data.
+    static let mapAgeUs: Int64 = 5_000_000
+    static let anchorAgeUs: Int64 = 10_000_000
+    static let connectionAgeUs: Int64 = 8_000_000
+    static let clockJumpUs: Double = 250_000
+    static let maxRttUs: Double = 100_000
+    static let maxJitterUs: Double = 20_000
+    static let checkpointUs: Int64 = 2_000_000
+}
+
+enum NativeRecordingReadiness: Equatable {
+    case unpaired, connecting, waitingForTimy, waitingForMap, poorMap, waitingForAnchor, ready
+
+    var reason: String? {
+        switch self {
+        case .unpaired: return "请扫描电脑当前二维码"
+        case .connecting: return "等待电脑时间连接"
+        case .waitingForTimy: return "等待Timy3在线"
+        case .waitingForMap: return "等待当前会话的时间映射"
+        case .poorMap: return "同步质量下降，等待网络恢复"
+        case .waitingForAnchor: return "等待有效的Timy3 USB锚点"
+        case .ready: return nil
+        }
+    }
+
+    var quality: String {
+        switch self {
+        case .ready: return "ready"
+        case .poorMap: return "degraded"
+        default: return "waiting"
+        }
+    }
+
+    static func evaluate(paired: Bool, authenticated: Bool, session: String, timyOnline: Bool,
+                         map: NativeClockMap?, anchor: NativeDeviceClock?, now: Int64,
+                         allowSimulation: Bool = false) -> Self {
+        guard paired else { return .unpaired }
+        guard authenticated, !session.isEmpty else { return .connecting }
+        guard timyOnline else { return .waitingForTimy }
+        guard let map, map.isFresh(session: session, now: now) else { return .waitingForMap }
+        guard map.usable else { return .poorMap }
+        guard let anchor, anchor.sessionId == session, anchor.hostUs > 0,
+              !anchor.deviceId.isEmpty, !anchor.connectionId.isEmpty,
+              anchor.source == "timy" || (allowSimulation && anchor.source == "simulation"),
+              (0..<86_400_000_000).contains(anchor.deviceTimeUs),
+              anchor.clientTime(using: map).map({
+                  Double(now) - Double($0) >= -NativeSyncLimits.maxRttUs &&
+                  Double(now) - Double($0) <= Double(NativeSyncLimits.anchorAgeUs)
+              }) == true else { return .waitingForAnchor }
+        return .ready
+    }
+}
+
+extension NativeClockMap {
+    func isFresh(session: String, now: Int64) -> Bool {
+        sessionId == session && sampledClientUs > 0 && sampledClientUs <= now &&
+            Double(now) - Double(sampledClientUs) <= Double(NativeSyncLimits.mapAgeUs)
+    }
+    var usable: Bool {
+        samples.count >= 5 && offsetUs.isFinite &&
+            (0...NativeSyncLimits.maxRttUs).contains(rttUs) &&
+            (0...NativeSyncLimits.maxJitterUs).contains(jitterUs)
+    }
+}
+
+extension NativeDeviceClock {
+    func clientTime(using map: NativeClockMap) -> Int64? {
+        Int64(exactly: (Double(hostUs) - map.offsetUs).rounded())
+    }
+}
+
 struct NativeRaceStart: Codable {
     let eventId: String, deviceId: String, connectionId: String, source: String, raw: String
     let deviceTimeUs: Int64, hostUs: Int64
@@ -52,6 +124,10 @@ struct NativeAlignmentArchive: Codable {
     var anchors: [NativeDeviceClock]
     var invalidFromClientUs: Int64?
     var invalidReason: String?
+    var recordingStartedClientUs: Int64?
+    var evidenceThroughClientUs: Int64?
+    // Optional local provenance. Desktop uses the existing exclusive cutoff.
+    var evidenceCompleteness: String?
     // No measured delay is available yet. Never infer one-way USB/network
     // latency from RTT or silently fit the video result to a photocell result.
     let delayCorrectionUs: Int64
@@ -66,7 +142,16 @@ struct NativeAlignmentArchive: Codable {
         delayCorrectionUs = 0
     }
     mutating func invalidate(at clientUs: Int64, reason: String) {
-        if invalidFromClientUs == nil { invalidFromClientUs = clientUs; invalidReason = reason }
+        if invalidFromClientUs.map({ clientUs < $0 }) ?? true {
+            invalidFromClientUs = clientUs; invalidReason = reason
+        }
+    }
+    mutating func interrupt(reason: String) {
+        // The first microsecond after the last corroborated observation is the
+        // exclusive boundary. With no observation in the take, no frame qualifies.
+        let through = evidenceThroughClientUs ?? 0
+        invalidate(at: through < Int64.max ? through + 1 : through, reason: reason)
+        if evidenceCompleteness == nil { evidenceCompleteness = "interrupted" }
     }
     func align(clientUs: Int64, frameClockVerified: Bool) -> NativeAlignedTime {
         func missing(_ reason: String) -> NativeAlignedTime {
@@ -74,13 +159,11 @@ struct NativeAlignmentArchive: Codable {
                 mapId: nil, deviceClockId: nil, reasons: [reason])
         }
         guard frameClockVerified else { return missing("原片帧与CoreMedia采集时钟尚未核验；不按帧数或录像按钮时间补算") }
-        guard clientUs > 0, invalidFromClientUs.map({ clientUs < $0 }) ?? true else {
+        guard clientUs > 0, recordingStartedClientUs.map({ clientUs >= $0 }) ?? true, invalidFromClientUs.map({ clientUs < $0 }) ?? true else {
             return missing(invalidReason ?? "录像时钟会话已中断")
         }
-        let eligible = maps.filter { $0.sessionId == sessionId && $0.samples.count >= 5 &&
-            abs(Double(clientUs) - Double($0.sampledClientUs)) <= 5_000_000 &&
-            $0.rttUs.isFinite && $0.rttUs >= 0 && $0.rttUs <= 100_000 &&
-            $0.jitterUs.isFinite && $0.jitterUs <= 20_000 && $0.offsetUs.isFinite }
+        let eligible = maps.filter { $0.sessionId == sessionId && $0.usable &&
+            abs(Double(clientUs) - Double($0.sampledClientUs)) <= Double(NativeSyncLimits.mapAgeUs) }
         guard let map = eligible.min(by: { abs(Double(clientUs) - Double($0.sampledClientUs)) < abs(Double(clientUs) - Double($1.sampledClientUs)) }) else {
             return missing("缺少所选帧附近的有效网络同步，或RTT/抖动过大")
         }

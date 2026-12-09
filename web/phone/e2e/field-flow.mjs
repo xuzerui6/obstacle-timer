@@ -75,7 +75,7 @@ try{
   pass(`heat ${number}: one manual click opens and records after C0 without resetting race`);
   if(viewer){
    const visible=()=>viewer.evaluate(()=>{const v=document.querySelector('video');return !!v.srcObject&&v.videoWidth>0&&v.currentTime>0;});
-   await until(visible,'real WebRTC preview frames',30000);assert.match(await viewer.title(),/手机实时画面/);
+   await until(visible,'real WebRTC preview frames',30000);assert.match(await viewer.title(),/手机画面与录像回放/);
    assert.equal(await viewer.locator('vite-error-overlay').count(),0);assert.equal(await viewer.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
    await viewer.screenshot({path:join(output,`desktop-live-heat-${number}.png`),fullPage:true});pass('real peer-to-peer video renders in the local desktop viewer');
    if(number===1){

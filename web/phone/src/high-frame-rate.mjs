@@ -19,7 +19,9 @@ export class HfrDecoder {
   if(h.sequence<=this.sequence||h.ptsUs<=this.pts)throw Error('重复或回拨帧');
   if(this.sequence&&h.sequence!==this.sequence+1){this.missing+=h.sequence-this.sequence-1;this.reset();}
   this.sequence=h.sequence;this.pts=h.ptsUs;
-  if(this.decoder.decodeQueueSize>=6||this.pending.size>=12){this.overload++;this.reset();}
+  // Reset only on sustained overload (about 250ms of decode lag at 120fps);
+  // tighter bounds reset on transient stalls and lose up to a second of live frames.
+  if(this.decoder.decodeQueueSize>=30||this.pending.size>=60){this.overload++;this.reset();}
   if(this.waitKey){if(!h.key)return h;
    if(!h.description||!/^avc1\.[0-9a-f]{6}$/i.test(h.codec))throw Error('缺少编码配置');
    this.decoder.configure({codec:h.codec,codedWidth:h.width,codedHeight:h.height,description:Uint8Array.from(atob(h.description),c=>c.charCodeAt(0)),optimizeForLatency:true});this.waitKey=false;

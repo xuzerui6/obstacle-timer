@@ -27,26 +27,78 @@ public sealed partial class TimingHub
             lock(gate)return Results.Json(store.NativeRows<NativeVideoZero>("nativeVideoZero",id).ToArray(),Wire.Json);
         });
         app.MapPost("/api/native-view/recordings/{id}/zeros",async(string id,HttpContext c)=>{
-            if(!NativeViewer(c))return Results.StatusCode(403);ReadNative(id);
-            if(c.Request.ContentLength is not (>0 and <=4096))return Results.StatusCode(413);
-            var request=await JsonSerializer.DeserializeAsync<NativeZeroSubmission>(c.Request.Body,Wire.Json,c.RequestAborted)??throw new DomainException("缺少片段基准");
-            if(!SafeId(request.RequestId)||request.ExpectedVersion<0)throw new DomainException("片段基准请求无效");
-            string hash=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(request,Wire.Json))).ToLowerInvariant();
-            lock(gate){
-                var replay=store.NativeRows<NativeVideoZero>("nativeVideoZero",id:request.RequestId).SingleOrDefault();
-                if(replay!=null){if(replay.RecordingId!=id||replay.RequestHash!=hash)throw new DomainException("片段基准请求内容冲突，旧基准保留");return Results.Json(replay,Wire.Json);}
-                int version=store.NativeRows<NativeVideoZero>("nativeVideoZero",id).Select(z=>z.Version).DefaultIfEmpty(0).Max();
-                if(request.ExpectedVersion!=version)throw new DomainException("片段基准已改变，请重新打开原片核对；旧判读保留原基准");
-                if(!store.HasEvidence("native-"+id,"video",id)||!store.HasEvidence("native-"+id,"frames",id))throw new DomainException("请等待原片和帧索引完整接收");
-                var clock=ReadNativeClock(id);
-                NativeFrameTime time;try{time=CalculateNativeFrame(clock.Index.Frames,AlignmentWithStart(clock.Index.Alignment,ReadNative(id).HeatId is {} heatId?Engine.GetHeat(heatId).Start:null),request.FramePtsUs);}
-                catch(Exception ex)when(ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException){throw new DomainException("原片时间索引无效，原文件保留");}
-                long? start=time.Proof?.Start is JsonElement s&&s.TryGetProperty("deviceTimeUs",out var startValue)&&startValue.TryGetInt64(out long value)&&value is >=0 and <86400000000?value:null;
-                string evidenceHash=clock.EvidenceHash;
-                var zero=new NativeVideoZero(request.RequestId,id,request.FramePtsUs,version+1,time.DeviceUs,start,time.Reason,time.Proof,evidenceHash,hash,DateTimeOffset.UtcNow.ToString("O"));
-                store.Log("nativeVideoZero",zero,eventId:"native-zero-"+request.RequestId);
-                return Results.Json(zero,Wire.Json);
+            if (!NativeViewer(c)) return Results.StatusCode(403);
+            _ = ReadNative(id);
+            if (c.Request.ContentLength is not (>0 and <=4096)) return Results.StatusCode(413);
+            var request = await JsonSerializer.DeserializeAsync<NativeZeroSubmission>(c.Request.Body, Wire.Json, c.RequestAborted)
+                ?? throw new DomainException("缺少片段基准");
+            if (!SafeId(request.RequestId) || request.ExpectedVersion < 0) throw new DomainException("片段基准请求无效");
+            string hash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(request, Wire.Json))).ToLowerInvariant();
+
+            IResult? Replay()
+            {
+                var row = store.NativeRows<NativeVideoZero>("nativeVideoZero", id: request.RequestId).SingleOrDefault();
+                if (row == null) return null;
+                return row.RecordingId == id && row.RequestHash == hash
+                    ? Results.Json(row, Wire.Json)
+                    : ZeroError(409, "request-content-conflict", "片段基准请求内容冲突，旧基准保留");
+            }
+
+            lock (gate)
+            {
+                if (Replay() is { } replay) return replay;
+                if (!store.HasEvidence("native-" + id, "video", id) || !store.HasEvidence("native-" + id, "frames", id))
+                    return ZeroError(412, "evidence-precondition", "请等待原片和帧索引完整接收");
+            }
+
+            CachedNativeClock clock;
+            try { clock = ReadNativeClock(id); }
+            catch (Exception ex) when (ex is DomainException or IOException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
+            {
+                return ZeroError(412, "evidence-precondition", "原片时间索引无效，原文件保留");
+            }
+
+            lock (gate)
+            {
+                if (Replay() is { } replay) return replay;
+                if (clock.FramesReceipt != store.EvidenceHash("native-" + id, "frames", id) ||
+                    clock.AlignmentReceipt != store.EvidenceHash("native-" + id, "alignment", id))
+                    return ZeroError(412, "evidence-precondition", "原片时间记录已更新，请重试原请求");
+                var recording = ReadNative(id);
+                var latest = store.NativeRows<NativeVideoZero>("nativeVideoZero", id).MaxBy(row => row.Version);
+                int version = latest?.Version ?? 0;
+                NativeFrameTime time;
+                try
+                {
+                    var startImpulse = recording.HeatId is { } heatId ? Engine.GetHeat(heatId).Start : null;
+                    time = CalculateNativeFrame(clock.Index.Frames, AlignmentWithStart(clock.Index.Alignment, startImpulse), request.FramePtsUs);
+                }
+                catch (Exception ex) when (ex is DomainException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
+                {
+                    return ZeroError(412, "evidence-precondition", ex is DomainException ? ex.Message : "原片时间索引无效，原文件保留");
+                }
+
+                long? start = time.Proof?.Start is JsonElement proofStart &&
+                    proofStart.TryGetProperty("deviceTimeUs", out var startValue) &&
+                    startValue.TryGetInt64(out long value) && value is >= 0 and < 86400000000 ? value : null;
+                var proposed = new NativeVideoZero(request.RequestId, id, request.FramePtsUs, version + 1,
+                    time.DeviceUs, start, time.Reason, time.Proof, clock.EvidenceHash, hash, DateTimeOffset.UtcNow.ToString("O"));
+
+                if (request.ExpectedVersion != version)
+                {
+                    bool sameBasis = latest != null && latest.FramePtsUs == proposed.FramePtsUs &&
+                        latest.TimingEvidenceHash == proposed.TimingEvidenceHash &&
+                        latest.DeviceUs == proposed.DeviceUs && latest.StartDeviceUs == proposed.StartDeviceUs &&
+                        JsonSerializer.Serialize(latest.Proof, Wire.Json) == JsonSerializer.Serialize(proposed.Proof, Wire.Json);
+                    return Results.Json(new { error = "片段基准已改变", reason = "version-stale", current = latest, sameBasis }, Wire.Json, statusCode: 409);
+                }
+
+                store.Log("nativeVideoZero", proposed, eventId: "native-zero-" + request.RequestId);
+                return Results.Json(proposed, Wire.Json);
             }
         });
     }
+
+    private static IResult ZeroError(int status, string reason, string error) =>
+        Results.Json(new { error, reason }, Wire.Json, statusCode: status);
 }

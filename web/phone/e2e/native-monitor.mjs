@@ -69,8 +69,27 @@ try{
   pass('missing index blocks save visibly; delayed metadata recovers the already-presented paused frame without a new seek');
   await page.locator('#original').evaluate(e=>{e.currentTime=.5;});await until(()=>page.locator('#original').evaluate(e=>Math.abs(e.currentTime-.5)<.1&&!e.seeking),'range seek');pass('computer plays and seeks the exact synchronized MP4 original');
   await until(()=>page.locator('#original-clock').innerText().then(t=>t.includes('12:00:00.')&&!t.includes('待核验')),'recorded device clock at displayed frame');
+  const zeroRoute='**/api/native-view/recordings/native-video-fixture/zeros';
+  const zeroEndpoint='/api/native-view/recordings/native-video-fixture/zeros';
+  const otherJudge=await browser.newContext();
+  const otherZero=async request=>{
+   const response=await otherJudge.request.post(base+zeroEndpoint,{data:request});
+   assert.equal(response.ok(),true,await response.text());
+  };
+  let sameFrameWrites=0;
+  await page.route(zeroRoute,async route=>{
+   if(route.request().method()==='POST'&&sameFrameWrites++===0){
+    const request=route.request().postDataJSON();
+    await otherZero({...request,requestId:'other-window-same'});
+   }
+   await route.continue();
+  });
   await page.locator('#set-video-zero').click();
-  await until(()=>page.locator('#video-zero-status').innerText().then(t=>t.includes('第2次')),'second zero version');
+  await until(()=>page.locator('#video-zero-status').innerText().then(t=>t.includes('第2次')),'same-frame competing zero version');
+  assert.equal(await page.locator('#accept-other-zero').isVisible(),false);
+  assert.equal(sameFrameWrites,1);
+  await page.unroute(zeroRoute);
+  pass('same frame and timing basis accepts the competing version without a choice or another POST');
   const chosenZero=(await api('/api/native-view/recordings/native-video-fixture/zeros'))[1];
   assert.ok(chosenZero.framePtsUs>300000);assert.ok(Number(await page.locator('#original-position').inputValue())<.001);
   const seekingHud=await page.locator('#original-position').evaluate(e=>new Promise(resolve=>{document.querySelector('#original').addEventListener('seeking',()=>resolve(document.querySelector('#replay-time-hud').textContent),{once:true});e.value='.3';e.dispatchEvent(new Event('input'));}));
@@ -179,6 +198,44 @@ try{
   await page.locator('#archive-adoption').click();
   await until(()=>page.locator('#adoption-status').innerText().then(t=>t.includes('原记录已保留')),'conflict retained for explicit recheck');
   pass('failed adoption remains durable across reload; historical unsigned fixture cannot become a valid result and conflicts are retained');
+  await until(()=>page.locator('#set-video-zero').isEnabled(),'ready to test conflicting zero');
+  const contested=[];
+  await page.route(zeroRoute,async route=>{
+   if(route.request().method()==='POST'){
+    const request=route.request().postDataJSON();
+    contested.push(request);
+    const otherFrame=pts.filter(frame=>frame!==request.framePtsUs)[contested.length-1];
+    await otherZero({...request,framePtsUs:otherFrame,requestId:'other-window-different-'+contested.length});
+   }
+   await route.continue();
+  });
+  await page.locator('#set-video-zero').click();
+  await page.locator('#accept-other-zero').waitFor();
+  assert.match(await page.locator('#video-zero-status').innerText(),/另一窗口.*第 .+ 帧/);
+  assert.equal(contested.length,1);
+  await page.getByRole('button',{name:'确认用原选帧覆盖'}).click();
+  await until(async()=>contested.length===2&&await page.locator('#accept-other-zero').isEnabled(),'second conflicting version requires an explicit choice');
+  assert.notEqual(contested[0].requestId,contested[1].requestId);
+  assert.equal(contested[0].framePtsUs,contested[1].framePtsUs);
+  await page.locator('#accept-other-zero').click();
+  await page.unroute(zeroRoute);
+  const retried=[];
+  await page.route(zeroRoute,async route=>{
+   if(route.request().method()!=='POST'){await route.continue();return;}
+   retried.push(route.request().postData());
+   if(retried.length===1){
+    const saved=await route.fetch();assert.ok(saved.ok());
+    await route.fulfill({status:503,contentType:'application/json',body:'{"error":"lost receipt"}'});
+   }else await route.continue();
+  });
+  await page.locator('#set-video-zero').click();
+  await until(()=>page.locator('#video-zero-status').innerText().then(t=>t.includes('第5次')),'immutable zero replay after a lost response');
+  assert.equal(retried.length,2);
+  assert.equal(retried[0],retried[1]);
+  assert.equal(await page.locator('#accept-other-zero').isVisible(),false);
+  assert.equal((await api(zeroEndpoint)).length,5);
+  await page.unroute(zeroRoute);await otherJudge.close();
+  pass('only different-frame conflicts require a choice and another race never overwrites silently; a lost receipt reuses the exact POST');
   assert.equal(await page.locator('vite-error-overlay').count(),0);assert.deepEqual(pageErrors,[]);assert.deepEqual(unexpectedConsole,[]);
   await page.screenshot({path:join(output,'native-monitor.png'),fullPage:true});
   await page.locator('#video-zero-status').scrollIntoViewIfNeeded();await page.screenshot({path:join(output,'video-zero-desktop.png')});

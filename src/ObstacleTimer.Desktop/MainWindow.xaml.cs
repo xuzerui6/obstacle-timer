@@ -19,7 +19,8 @@ public partial class MainWindow : Window
     private readonly LiveRaceClock liveClock = new(smoothDisplay:true);
     private readonly SmoothedDeviceClock deviceDisplay=new();
     private readonly Func<long> displayNow;
-    private readonly DispatcherTimer liveClockTimer;
+    private readonly DispatcherTimer liveClockTimer, fieldStatusTimer;
+    private TimingHub.FieldStatus? fieldStatus;
     private List<RaceRun> runs = [];
     private List<Heat> heats = [];
     private List<AthletePick> picks = [];
@@ -38,7 +39,7 @@ public partial class MainWindow : Window
     private async void ReloadMonitor(object sender,RoutedEventArgs e)=>await PhoneMonitor.ReloadAsync();
     private void MainTabChanged(object sender,SelectionChangedEventArgs e){if(!ReferenceEquals(e.OriginalSource,sender))return;
         bool replay=MonitorTab?.IsSelected==true;PhoneMonitor?.SetActive(replay);
-        if(TimingSummary!=null)TimingSummary.Visibility=replay?Visibility.Collapsed:Visibility.Visible;
+        if(TimingSummary!=null&&fieldStatus!=null)RefreshFieldStatus();
         if(HeaderBrand!=null)HeaderBrand.Visibility=Visibility.Collapsed;
         if(TitleHeading!=null){TitleHeading.FontSize=20;TitleHeading.Text=replay?"障碍计时 · 录像回放":"集体出发 · 人工视频判读";}
     }
@@ -46,6 +47,8 @@ public partial class MainWindow : Window
     {
         this.hub = hub; this.displayNow = displayNow ?? Wire.NowUs; InitializeComponent();Title="障碍竞速 · "+Wire.AppVersion;
         PhoneMonitor.Configure(hub.Port,hub.DataDirectory);
+        PhoneMonitor.ReplayChanged += RefreshFieldStatus;
+        PhoneMonitor.ReviewTodoRequested += () => ShowReviewTodo(this, new RoutedEventArgs());
         MinWidth=Math.Min(MinWidth,SystemParameters.WorkArea.Width);MinHeight=Math.Min(MinHeight,SystemParameters.WorkArea.Height);
         Width=Math.Min(Width,SystemParameters.WorkArea.Width);Height=Math.Min(Height,SystemParameters.WorkArea.Height);
         PrecisionList.ItemsSource = new[] { new PrecisionChoice("0.01 秒", 10_000), new PrecisionChoice("0.001 秒", 1000), new PrecisionChoice("0.0001 秒", 100), new PrecisionChoice("0.1 秒", 100_000), new PrecisionChoice("1 秒", 1_000_000) };
@@ -58,7 +61,12 @@ public partial class MainWindow : Window
             bool saved=await PhoneMonitor.SaveDraftAsync();
             if(!saved&&MessageBox.Show(this,"判读草稿尚未确认写入本机。原片与已保存判读仍保留。是否仍要关闭？","草稿保存未完成",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
             closingAfterDraft=true;Close();};
-        hub.Changed += OnChanged; Closed += (_, _) => { PhoneMonitor.Dispose();liveClockTimer.Stop(); hub.Changed -= OnChanged; }; Refresh();
+        fieldStatusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        fieldStatusTimer.Tick += (_, _) => RefreshFieldStatus();
+        hub.Changed += OnChanged;
+        Closed += (_, _) => { fieldStatusTimer.Stop(); liveClockTimer.Stop(); hub.Changed -= OnChanged; PhoneMonitor.Dispose(); };
+        Refresh();
+        fieldStatusTimer.Start();
         liveClockTimer.Start();
     }
     private void FilterAthletes(object sender, TextChangedEventArgs e) => ApplyAthleteFilter();
@@ -105,11 +113,12 @@ public partial class MainWindow : Window
     {
         long now = displayNow();
         var deviceClock = hub.GetDeviceClock(Current?.Start);
-        var value = liveClock.Read(Current, hub.Engine.SessionId, now, deviceClock,hub.Engine.TimyOnline);
+        if (fieldStatus is not { } state) return;
+        var value = liveClock.Read(Current, state.SessionId, now, deviceClock, state.TimyOnline);
         if (LiveClockText.Text != value.Text) LiveClockText.Text = value.Text;
         if (LiveClockStatus.Text != value.Status) LiveClockStatus.Text = value.Status;
         var currentDevice = hub.GetDeviceClock();
-        var smooth=deviceDisplay.Read(hub.Engine.SessionId,now,currentDevice,hub.Engine.TimyOnline);
+        var smooth=deviceDisplay.Read(state.SessionId,now,currentDevice,state.TimyOnline);
         string deviceText=smooth.DeviceUs.HasValue?LiveRaceClock.FormatDeviceTime(smooth.DeviceUs.Value):"—";
         string deviceStatus=smooth.Status;
         var rawDevice=currentDevice??smooth.Anchor;
@@ -124,7 +133,8 @@ public partial class MainWindow : Window
         if (refreshing) return; refreshing = true;
         try
         {
-            var snapshot = JsonSerializer.SerializeToElement(hub.Snapshot(), Wire.Json);
+            var (snapshot, state) = hub.DesktopRefresh(selectedHeat, ViewedRecordingId);
+            ApplyFieldStatus(state);
             runs = snapshot.GetProperty("runs").Deserialize<List<RaceRun>>(Wire.Json)!; heats = snapshot.GetProperty("heats").Deserialize<List<Heat>>(Wire.Json)!;
             var athletes = snapshot.GetProperty("athletes").Deserialize<List<Athlete>>(Wire.Json)!;
             if (athletes.Count != picks.Count)
@@ -135,8 +145,7 @@ public partial class MainWindow : Window
                 AthleteGrid.ItemsSource = picks; ApplyAthleteFilter();
             }
             selectedHeat ??= heats.LastOrDefault()?.Id; UpdateHeatList(HeatList);UpdateHeatList(VisionHeatList);
-            bool online = snapshot.GetProperty("timyOnline").GetBoolean(), phone = snapshot.GetProperty("phoneOnline").ValueKind != JsonValueKind.Null;
-            ConnectionLabel.Text = $"Timy3 {(online ? "● 已连接" : "○ 未连接")}     终点手机 {(phone ? "● 在线" : "○ 未连接")}";
+            bool online = state.TimyOnline;
             UsbStatus.Text = online ? "Timy3 USB · 已连接" : "Timy3 USB · 等待连接"; RawLine.Text = hub.LastDeviceLine;
             var h = Current;
             UpdateLiveClock();
@@ -144,8 +153,6 @@ public partial class MainWindow : Window
             RunStatus.Text = h == null ? "先连接手机；核对 Timy3 的小数位和取整方式后创建组次" :
                 $"起跑：{(h.Start == null ? "等待 START" : TimeOfDay(h.Start.DeviceTimeUs) + " [设备号" + h.Start.DeviceNumber + "]")} · 待匹配 {h.Finishes.Count(f => !f.Ignored && f.RunId == null)} · {h.Profile.UnitUs / 1_000_000m} 秒 / {RoundingName(h.Profile.Rounding)}" +
                 (h.ClosedWithPending ? " · 已结束，未处理记录保留待复核" : "") + (h.EvidenceIncomplete ? " · 录像证据不完整" : "") + (h.Warning.Length > 0 ? "\n" + h.Warning : "");
-            if (h != null) RunStatus.Text += " · 相机：" + (h.StopRecordingRequested&&!h.RecordingSaveConfirmed ? "已请求停止，等待手机保存确认" : h.RecordingStopped ? "已结束/缺失已记录" : h.RecordingLive ? "录像中" : h.RecordingId.Length == 0 ? "未开启（可先发令）" : "离线/状态未知");
-            ArmButton.IsEnabled = h != null && (h.State is HeatState.Preparing or HeatState.Ready) && online && (!h.RequireRecordingBeforeStart || h.RecordingLive && phone);
             ArmButton.Content = h?.RequireRecordingBeforeStart == true ? "旧组：录像就绪 → 待发令" : "进入待发令（无需先录像）";
             QualityLabel.Text = hub.Simulation ? "模拟模式 · 模拟数据不进入排名" : "选择撞线画面并确认成绩后计入排名 · 视频计时精度待检验 · 光电门可作备份";
             var members = h == null ? [] : runs.Where(r => r.HeatId == h.Id).ToArray();
@@ -164,7 +171,7 @@ public partial class MainWindow : Window
                 v.EstimatedElapsedUs.HasValue?(v.EstimatedElapsedUs.Value/1_000_000m).ToString("F4"):"—",v.Ignored?"已忽略":v.Eligible?"已通过核验":(v.Submission.Origin=="live"?"实时候选 · ":"原片/人工候选 · ")+string.Join("；",v.Reasons),v.Revision)).ToArray()??[];
             if(UpdateRows(VisionGrid,visionRows))VisionGrid.SelectedItem=visionRows.FirstOrDefault(v=>v.Id==chosenVision)??visionRows.FirstOrDefault();
             var diagnostic=snapshot.GetProperty("visionDiagnostics").Deserialize<List<VisionDiagnostic>>(Wire.Json)?.FirstOrDefault(d=>d.HeatId==h?.Id);
-            VisionPipelineStatus.Text=h==null?"尚无组次，请配对手机并创建组次":$"{h.Name} · {(h.ClosedWithPending?"已结束，保留待复核":HeatNameOf(h.State))} · {(h.StopRecordingRequested&&!h.RecordingSaveConfirmed?"已请求停录，等待保存确认":h.RecordingStopped?"相机已停止":h.RecordingLive?"整组录像中":h.RecordingId.Length==0?"尚未开启录像":"相机离线/状态未知")} · 电脑已收候选 {visionRows.Length}";
+            VisionPipelineStatus.Text=h==null?"尚无组次，请配对手机并创建组次":$"{h.Name} · {(h.ClosedWithPending?"已结束，保留待复核":HeatNameOf(h.State))} · 电脑已收候选 {visionRows.Length}";
             if(diagnostic!=null)VisionPipelineStatus.Text+=$"\n{diagnostic.Status} · 采集 {diagnostic.Captured} 帧 / 分析 {diagnostic.Analyzed} 帧 · 可见目标 {diagnostic.People} / 躯干像素 {diagnostic.TorsoPixels} · 本机候选 {diagnostic.Generated} / 已保存 {diagnostic.Saved} · 排队 {diagnostic.Queued}"+(diagnostic.LastError.Length>0?"\n检测错误："+diagnostic.LastError:"");
             VisionEmptyState.Visibility=visionRows.Length==0?Visibility.Visible:Visibility.Collapsed;
             VisionEmptyState.Text="手动复核无需检测躯干。点上方“打开原片手动复核”，选择已同步录像 → 拖动/逐帧 → 选择号码 → 保存人工判读。下方列表仅保留可选的自动检测候选；列表为空不影响手动复核。";
@@ -178,6 +185,80 @@ public partial class MainWindow : Window
         }
         finally { refreshing = false; }
     }
+    private string? ViewedRecordingId => MonitorTab?.IsSelected == true ? PhoneMonitor.ViewedRecordingId : null;
+
+    private void RefreshFieldStatus()
+    {
+        try { ApplyFieldStatus(hub.ReadFieldStatus(selectedHeat, ViewedRecordingId)); }
+        catch (Microsoft.Data.Sqlite.SqliteException ex) { MessageLabel.Text = "读取现场状态失败：" + ex.Message; }
+    }
+
+    private void ApplyFieldStatus(TimingHub.FieldStatus state)
+    {
+        fieldStatus = state;
+        string connections = $"Timy3 {(state.TimyOnline ? "在线" : "离线")} · 手机 {(state.PhoneOnline ? "在线" : "离线")}";
+        string active = state.ActiveHeatId == null ? "采集组 无" : $"采集组 {state.ActiveHeatName}";
+        bool showViewed = state.ViewedCapture != null && (state.ViewedHeatId != state.ActiveHeatId || ViewedRecordingId != null);
+        string viewed = $"查看 {state.ViewedHeatName ?? "未关联录像"}";
+        bool armed = state.ActiveHeatState == HeatState.Armed && state.TimyOnline;
+        string arm = armed ? "等待发令" : state.ActiveHeatState == HeatState.Running ? "已起跑"
+            : state.ArmBlock == null ? "可进入待发令" : "发令受限";
+        string capture = state.ActiveHeatId != null ? $" · {CaptureText(state.ActiveCapture, detailed: false)}"
+            : showViewed ? $" · {viewed} · {CaptureText(state.ViewedCapture, detailed: false)}" : "";
+        string text = $"{connections} · {arm} · {active}{capture}".ReplaceLineEndings(" ");
+
+        string queue = state.QueuedCaptures is int count ? $"{count} 段" : "未知";
+        string tooltip = $"{connections} · 配对凭据 {(state.Paired ? "已签发" : "未签发")}\n同步 {state.Sync} · 队列 {queue}\n{active}";
+        if (state.ActiveHeatId != null) tooltip += $" · {CaptureText(state.ActiveCapture, detailed: true)}";
+        if (showViewed) tooltip += $"\n{viewed} · {CaptureText(state.ViewedCapture, detailed: true)}";
+        string armDetail = state.ArmBlock ?? "可以进入待发令";
+        if (armed) armDetail = "已进入待发令";
+        tooltip += $"\n发令准备：{armDetail}\nTimy3 模式、小数位和取整请人工核对";
+
+        string todo = $"待判 {state.PendingReview} ／ 待采用 {state.PendingAdoption}";
+        if (FieldStatusText.Text != text) FieldStatusText.Text = text;
+        if (!Equals(FieldStatusText.ToolTip, tooltip)) FieldStatusText.ToolTip = tooltip;
+        if (!Equals(ReviewTodoButton.Content, todo)) ReviewTodoButton.Content = todo;
+        ReviewTodoButton.IsEnabled = state.ReviewList.Count > 0;
+        ArmButton.IsEnabled = state.SelectedArmBlock == null;
+        ArmButton.ToolTip = state.SelectedArmBlock;
+        PhoneMonitor.SetFieldSummary(text, tooltip, todo, ReviewTodoButton.IsEnabled);
+    }
+
+    private static string CaptureText(TimingHub.CaptureStatus? capture, bool detailed)
+    {
+        string label = capture?.State switch
+        {
+            "starting" => "启动录像", "recording" => "录制中", "stopping" => "手机正在保存",
+            "stop-requested" => "已请求停录，等待手机保存确认", "saved" => "手机已保存", "failed" => "录像失败",
+            _ => "录像状态未知"
+        };
+        if (capture?.Upload is not { } upload) return label;
+        string receipt = upload.State switch
+        {
+            "confirmed" => "电脑确认", "verifying" => "已收齐校验中",
+            "queued" => "电脑接收未齐", _ => "等待文件回执"
+        };
+        string? queue = upload.Queue switch { "queued" => "排队", "uploading" => "上传中", "paused" => "已暂停", _ => null };
+        if (detailed) return $"{label} · {receipt} {upload.ConfirmedFiles.Count}/{upload.RequiredFiles} · 上传队列 {queue ?? "未知"}";
+        return queue == null ? $"{label} · {receipt}" : $"{label} · {receipt} / {queue}";
+    }
+
+    private void ShowReviewTodo(object sender, RoutedEventArgs args)
+    {
+        if (fieldStatus is not { ReviewList.Count: > 0 } state) return;
+        var items = new ListBox
+        {
+            Margin = new Thickness(12),
+            ItemsSource = state.ReviewList.Select(row => $"{row.State} · {row.Bib} {row.Name}").ToArray()
+        };
+        new Window
+        {
+            Owner = this, Title = $"{state.ViewedHeatName} · 判读待办", Width = 420, Height = 360,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = items
+        }.ShowDialog();
+    }
+
     private static bool UpdateRows<T>(ItemsControl control,T[] rows){
         if(control.ItemsSource is IEnumerable<T> current&&current.SequenceEqual(rows))return false;
         control.ItemsSource=rows;return true;
@@ -191,7 +272,7 @@ public partial class MainWindow : Window
         var finish=h?.Finishes.FirstOrDefault(f=>f.Id==(FinishGrid.SelectedItem as FinishRow)?.Id);
         var visual=h?.VisionEvents.FirstOrDefault(v=>v.Id==(VisionGrid.SelectedItem as VisionRow)?.Id);
         bool available=runner!=null&&runner.State is not (RunState.Dns or RunState.Dnf or RunState.Dsq or RunState.Cancelled);
-        PrepareButton.IsEnabled=hub.Engine.ActiveHeat==null;
+        PrepareButton.IsEnabled=fieldStatus?.ActiveHeatId == null;
         CloseGroupButton.IsEnabled=CloseGroupButton2.IsEnabled=editable;
         CancelGroupButton.IsEnabled=editable&&h!.Start==null;
         BindVisionButton.IsEnabled=editable&&available&&visual is {Ignored:false,RunId:null}&&runner!.VisionEventId==null;
@@ -207,7 +288,7 @@ public partial class MainWindow : Window
         DsqButton.IsEnabled=member!=null&&(editable||member.State==RunState.Confirmed);
         RestoreButton.IsEnabled=editable&&member!=null&&member.State is RunState.Dns or RunState.Dnf or RunState.Dsq or RunState.Cancelled;
         SwapButton.IsEnabled=editable&&MemberGrid.SelectedItems.Count==2;
-        ReopenButton.IsEnabled=h?.State==HeatState.Closed&&hub.Engine.ActiveHeat==null;
+        ReopenButton.IsEnabled=h?.State==HeatState.Closed&&fieldStatus?.ActiveHeatId == null;
         RecordingLostButton.IsEnabled=editable;
     }
     private void UpdateHeatList(ComboBox box){
@@ -257,7 +338,13 @@ public partial class MainWindow : Window
     private Heat RequireHeat() => Current ?? throw new DomainException("请选择组次");
     private string RequireMember() => (MemberGrid.SelectedItem as ResultRow)?.Id ?? throw new DomainException("请在本组人员中选择选手");
     private string RequireFinish() => (FinishGrid.SelectedItem as FinishRow)?.Id ?? throw new DomainException("请选择终点事件");
-    private void Act(Action action) { try { action(); MessageLabel.Text = "已保存"; Refresh(); } catch (Exception ex) { MessageLabel.Text = ex.Message; } }
+    private void Act(Action action)
+    {
+        try { action(); }
+        catch (Exception ex) { MessageLabel.Text = ex.Message; return; }
+        try { Refresh(); MessageLabel.Text = "已保存"; }
+        catch (Exception ex) { MessageLabel.Text = "已保存，界面刷新失败：" + ex.Message; }
+    }
     private void AddAthlete(object s, RoutedEventArgs e) => Act(() => { hub.AddAthlete(BibInput.Text, NameInput.Text, TeamInput.Text); NameInput.Clear(); if (int.TryParse(BibInput.Text, out int bib)) BibInput.Text = (bib + 1).ToString(); });
     private void PrepareGroup(object s, RoutedEventArgs e) => Act(() => { selectedHeat = hub.PrepareHeat(picks.Where(p => p.Selected).Select(p => p.Athlete.Id).ToArray(), HeatName.Text,
         new TimingProfile(((PrecisionChoice)PrecisionList.SelectedItem).Unit, ((RoundingChoice)RoundingList.SelectedItem).Mode, ProfileConfirmed.IsChecked == true)).Id; });
@@ -276,7 +363,7 @@ public partial class MainWindow : Window
     {
         var h = RequireHeat(); if (h.Start != null) throw new DomainException("已经起跑，请逐人选择“未完成”等状态");
         foreach (var r in runs.Where(r => r.HeatId == h.Id && !r.IsTerminal)) hub.SetStatus(r.Id, RunState.Cancelled, StatusNote.Text);
-        var fresh = JsonSerializer.SerializeToElement(hub.Snapshot(), Wire.Json).GetProperty("heats").Deserialize<List<Heat>>(Wire.Json)!.First(x => x.Id == h.Id);
+        var fresh = hub.Snapshot().GetProperty("heats").Deserialize<List<Heat>>(Wire.Json)!.First(x => x.Id == h.Id);
         hub.DeclareRecordingLost(h.Id, fresh.Version, StatusNote.Text);
     });
     private void AssignEvent(object s, RoutedEventArgs e) => Act(() => { var h = RequireHeat(); hub.AssignFinish(h.Id, RequireFinish(), RequireMember(), h.Version, StatusNote.Text); });
