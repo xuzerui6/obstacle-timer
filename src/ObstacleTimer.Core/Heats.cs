@@ -320,11 +320,12 @@ public sealed partial class RaceEngine
         if (f.RunId != null) throw new DomainException("先撤销匹配，才能处理误按事件");
         f.Ignored = ignore; h.Version++; Audit(h, ignore ? "ignored" : "restored", note);
     }
-    private void SetHeatRunStatus(RaceRun run, RunState state, string note)
+    private void SetHeatRunStatus(RaceRun run, RunState state, string note, int? expectedHeatVersion, int? expectedRunRevision)
     {
         note=OperationNote(note,$"裁判设置选手状态：{state}"); var h = GetHeat(run.HeatId!);
-        if(run.State==state&&run.FinishEventId==null&&run.VisionEventId==null)return;
         if(h.Deleted)throw new DomainException("本组已删除，请先在管理组次中恢复");
+        GuardClosedRunVersion(h, run, expectedHeatVersion, expectedRunRevision);
+        if(run.State==state&&run.FinishEventId==null&&run.VisionEventId==null)return;
         if (run.FinishEventId != null)
         {
             var f = FindFinish(h, run.FinishEventId); f.RunId = null; run.FinishEventId = null;
@@ -335,10 +336,22 @@ public sealed partial class RaceEngine
         run.Revisions.Add(new ResultRevision(run.Revision + 1, Wire.Id(), state.ToString().ToLowerInvariant(), null, null, null, null, note, DateTimeOffset.UtcNow, "", run.TimingMethod));
         h.Version++; Audit(h, "status", note);
     }
-    public void RestoreRunner(string heatId, string runId, int version, string note)
+    private bool WasClosedForReview(Heat heat) =>
+        heat.State == HeatState.Closed ||
+        heat.State == HeatState.Pending && !heat.AcceptingFinishes &&
+        BindingHistory.Any(change => change.HeatId == heat.Id && change.Action == "reopened");
+
+    private void GuardClosedRunVersion(Heat heat, RaceRun run, int? expectedHeatVersion, int? expectedRunRevision)
+    {
+        if (WasClosedForReview(heat) && (heat.Version != expectedHeatVersion || run.Revision != expectedRunRevision))
+            throw new DomainException("已结束组次或选手成绩版本已改变，请刷新后操作");
+    }
+
+    public void RestoreRunner(string heatId, string runId, int version, string note, int? expectedRunRevision = null)
     {
         var h = EditableHeat(heatId, version); note=OperationNote(note,"裁判恢复选手"); var r = Get(runId);
         if (r.HeatId != h.Id || r.State == RunState.Confirmed || r.FinishEventId != null) throw new DomainException("请先核对选手并撤销匹配");
+        GuardClosedRunVersion(h, r, version, expectedRunRevision);
         ClearBinding(r, note); r.Start=h.Start; h.Version++; Audit(h, "runnerRestored", note);
     }
     public void CloseHeat(string id, int version)
@@ -393,6 +406,7 @@ public sealed partial class RaceEngine
     public VideoReview SubmitReview(ReviewSubmission s, ManualTimingResult? timing = null)
     {
         var h = GetHeat(s.HeatId); var r = Get(s.RunId);
+        if (h.Deleted) throw new DomainException("本组已删除，请先恢复后保存判读");
         if (h.DeviceId != s.DeviceId || r.HeatId != h.Id || s.RecordingId != h.RecordingId || h.RecordingId.Length == 0)
             throw new DomainException("录像或选手归属不符");
         var previous = Runs.SelectMany(run => run.Reviews).SingleOrDefault(v => v.Submission.RequestId == s.RequestId);

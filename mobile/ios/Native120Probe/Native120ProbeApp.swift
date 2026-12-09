@@ -236,7 +236,8 @@ private enum NativeCapturePhase: Equatable {
             record = nil; alignment = nil; generator = nil; frameImage = nil; alignedTime = nil; replayZero = nil; generation += 1
             decodedFrameIndex = nil; requestedFrameIndex = nil; seeker = NativeFrameSeek()
             status = "正在配置原生120fps相机…"
-            capture.start(folder: folder, mode: mode, orientation: NativeCameraOrientation.current) { [weak self] in
+            capture.start(folder: folder, mode: mode, orientation: NativeCameraOrientation.current,
+                          pcAppVersion: link.pcAppVersion, algorithmVersion: NativeClockPrecision.version + "+fixed-zero-pts-v1") { [weak self] in
                 guard let self, self.phase == .configuring, self.activeFolder == folder else { return "录像配置已取消" }
                 return self.link.recordingStartBlock()
             }
@@ -341,7 +342,7 @@ private enum NativeCapturePhase: Equatable {
             let alignmentFile = try link.finishRecording()
             let archive = try alignmentFile.map { try JSONDecoder().decode(NativeAlignmentArchive.self, from: Data(contentsOf: $0)) }
             try JSONEncoder().encode(result).write(to: file, options: .atomic)
-            exports = [record.video, record.folder.appendingPathComponent("frames.json"), file] + (alignmentFile.map { [$0] } ?? [])
+            exports = [record.video, record.folder.appendingPathComponent("frames.json"), record.folder.appendingPathComponent("capture-session.json"), file] + (alignmentFile.map { [$0] } ?? [])
             openReview(record, alignment: archive)
             status = captureFailure.map { $0 + "；已保存原片和逐帧索引" } ?? "原片和逐帧索引已保存；请选择撞线帧查看Timy3对应时间。"
             if let reason = archive?.invalidReason { status += "；" + reason }

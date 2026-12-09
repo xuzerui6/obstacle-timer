@@ -32,9 +32,18 @@ async def read_small(afc, path, maximum=MAXIMUM):
     info = await afc.stat(path)
     if info.get("st_ifmt") != "S_IFREG" or not 0 < int(info["st_size"]) <= maximum:
         raise ValueError("invalid-metadata-file")
-    data = await afc.get_file_contents(path)
-    if len(data) > maximum:
-        raise ValueError("metadata-grew")
+    handle = await afc.fopen(path, "r")
+    try:
+        await afc.fseek(handle, 0, os.SEEK_END)
+        size = await afc.ftell(handle)
+        if not 0 < size <= maximum or size != int(info["st_size"]):
+            raise ValueError("metadata-size-changed")
+        await afc.fseek(handle, 0, os.SEEK_SET)
+        data = await afc.fread(handle, maximum + 1)
+        if len(data) != size:
+            raise ValueError("metadata-size-changed")
+    finally:
+        await afc.fclose(handle)
     return data
 
 

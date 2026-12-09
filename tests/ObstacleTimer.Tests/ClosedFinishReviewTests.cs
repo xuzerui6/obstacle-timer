@@ -28,8 +28,8 @@ internal static class ClosedFinishReviewTests
             check(h.State==HeatState.Closed&&!h.AcceptingFinishes&&h.StopRecordingRequested&&
                 hub.Engine.ActiveHeat?.Id==next.Id&&next.Version==nextVersion&&next.State==HeatState.Running,
                 "post-race matching never reopens capture or alters the next live group");
-            var proof=new ManualVideoProof("original","manual-review","zero",1,0,43_200_000_000,12_000_000,
-                43_212_000_000,12_000_000,h.Start!.EventId,new('a',64),new('b',64));
+            var proof=new ManualVideoProof("original","manual-review","zero",1,0,43_208_000_000,4_000_000,
+                43_212_000_000,12_000_000,h.Start!.EventId,new('a',64),new('b',64),SyncBounds:ManualResultTests.FixtureBounds);
             hub.Engine.AdoptManualResult(new("manual-result",h.Id,r[0].Id,h.Version,r[0].Revision,"manual-review",""),proof);
             long? manual=r[0].ElapsedUs;
             hub.SwapFinishes(h.Id,r[0].Id,r[1].Id,h.Version,"");
@@ -46,8 +46,9 @@ internal static class ClosedFinishReviewTests
             check(!h.Finishes.Single(f=>f.Id==finishId).Ignored&&r[0].ElapsedUs==manual,
                 "restoring and checking a closed-group event retains video timing and original impulse");
             Rejected(()=>hub.AssignFinish(h.Id,finishId,r[1].Id,h.Version,""),"one-to-one finish ownership remains enforced after closure");
-            hub.SelectOfficial(h.Id,r[0].Id,h.Version,"photocell-backup","");int revision=r[0].Revision;
-            hub.SelectOfficial(h.Id,r[0].Id,h.Version,"photocell-backup","");
+            Rejected(()=>hub.SelectOfficial(h.Id,r[0].Id,h.Version,"camera","",r[0].Revision-1),"closed camera-source changes reject stale runner revisions");
+            hub.SelectOfficial(h.Id,r[0].Id,h.Version,"photocell-backup","",r[0].Revision);int revision=r[0].Revision;
+            hub.SelectOfficial(h.Id,r[0].Id,h.Version,"photocell-backup","",r[0].Revision);
             check(r[0].OfficialSource=="photocell-backup"&&r[0].ElapsedUs==10_000_000&&r[0].Revision==revision,
                 "explicit post-race backup adoption works once and keeps former video history");
             hub.UnassignFinish(h.Id,finishId,h.Version,"");
@@ -55,9 +56,9 @@ internal static class ClosedFinishReviewTests
                 "undoing an adopted backup appends pending history without silently selecting video");
             foreach(var state in new[]{RunState.Dns,RunState.Dnf,RunState.Dsq})
             {
-                hub.SetStatus(r[2].Id,state,"");
+                hub.SetStatus(r[2].Id,state,"",h.Version,r[2].Revision);
                 Rejected(()=>hub.AssignFinish(h.Id,h.Finishes[2].Id,r[2].Id,h.Version,""),"terminal state cannot be restored by closed-group matching: "+state);
-                hub.RestoreRunner(h.Id,r[2].Id,h.Version,"");
+                hub.RestoreRunner(h.Id,r[2].Id,h.Version,"",r[2].Revision);
             }
             hub.AssignFinish(h.Id,h.Finishes[2].Id,r[2].Id,h.Version,"");
             hub.Inject("0003 C1 13:00:05.00 00");
@@ -83,7 +84,7 @@ internal static class ClosedFinishReviewTests
             var dns=hub.PrepareHeat([athletes[2].Id,athletes[1].Id],"起跑前DNS赛后恢复",new(10000,RoundingMode.Cut,true));
             var dnsRun=hub.Engine.Members(dns).Single(r=>r.Athlete.Id==athletes[2].Id);hub.SetStatus(dnsRun.Id,RunState.Dns,"");
             hub.ArmHeat(dns.Id);hub.Inject("0003 C0 14:00:00.00 00");hub.Inject("0001 C1 14:00:09.00 00");
-            hub.CloseHeatForReview(dns.Id,dns.Version,"");hub.RestoreRunner(dns.Id,dnsRun.Id,dns.Version,"");
+            hub.CloseHeatForReview(dns.Id,dns.Version,"");hub.RestoreRunner(dns.Id,dnsRun.Id,dns.Version,"",dnsRun.Revision);
             hub.AssignFinish(dns.Id,dns.Finishes[0].Id,dnsRun.Id,dns.Version,"");
             check(dnsRun.Start?.EventId==dns.Start!.EventId&&dnsRun.BackupElapsedUs==9_000_000&&dnsRun.ElapsedUs==null,
                 "explicit post-race restoration attaches the original shared start without auto-adopting backup");

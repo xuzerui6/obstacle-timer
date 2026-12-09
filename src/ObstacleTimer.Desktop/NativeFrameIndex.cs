@@ -23,6 +23,12 @@ public sealed class NativeFrameIndex
         }
     }
     public long? ClientAt(long pts){int i=Array.BinarySearch(Pts,pts);return i>=0&&clients.Length==Pts.Length?clients[i]:null;}
+    public long? PrecisionClientAt(long pts)
+    {
+        int index = Array.BinarySearch(Pts, pts);
+        return index >= 0 && clients.Length == Pts.Length && clients[0] > 0 && broken[index] == 0 ? clients[index] : null;
+    }
+
     public TimingHub.NativeFrameTime FromZero(TimingHub.NativeVideoZero zero,long framePts)
     {
         int index=Array.BinarySearch(Pts,framePts),origin=Array.BinarySearch(Pts,zero.FramePtsUs);

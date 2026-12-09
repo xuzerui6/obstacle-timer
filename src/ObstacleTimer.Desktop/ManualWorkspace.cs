@@ -52,19 +52,19 @@ public sealed partial class TimingHub
         if(original==null||original.SessionId!=heat.SessionId||original.DeviceId!=actual.DeviceId||original.ConnectionId!=actual.ConnectionId||original.Source!=actual.Source||
             original.HostUs!=anchor.GetProperty("hostUs").GetInt64()||original.DeviceTimeUs!=anchor.GetProperty("deviceTimeUs").GetInt64())
             throw new DomainException("USB锚点未能与电脑原始记录对应");
-        var samples=proof.Map.GetProperty("samples").Deserialize<SignedSyncSample[]>(Wire.Json)??[];
-        if(samples.Length is <5 or >120||samples.Any(s=>s.T1<=0||s.T2<=0||s.T3<s.T2||s.T4<s.T1||s.Proof!=SyncProofFor(heat.SessionId,recording.DeviceId,s.Id,s.T1,s.T2,s.T3)))
-            throw new DomainException("历史同步样本未通过电脑凭据校验");
-        var offsets=samples.Select(s=>((double)s.T2-s.T1+s.T3-s.T4)/2).Order().ToArray();
-        double median=offsets[offsets.Length/2],rtt=samples.Min(s=>(double)s.T4-s.T1-(s.T3-s.T2));
-        bool auto=proof.Map.TryGetProperty("algorithm",out var algorithm)&&algorithm.ValueKind!=JsonValueKind.Null;
-        if(!auto&&(Math.Abs(proof.Map.GetProperty("offsetUs").GetDouble()-median)>.001||Math.Abs(proof.Map.GetProperty("rttUs").GetDouble()-rtt)>.001||
-            Math.Abs(proof.Map.GetProperty("jitterUs").GetDouble()-(offsets[^1]-offsets[0]))>.001))
-            throw new DomainException("历史映射参数与原同步样本不符");
-        double automaticOffset=auto?NativeClockMapping.OffsetAt(proof.Map,proof.FrameClientUs):median;
-        if(!double.IsFinite(automaticOffset))throw new DomainException("自动对时参数与原始同步记录不符");
+        long? epochEnd = ClockEpochEnd(recording, clock.Index.Alignment);
+        var bounds = VerifyZeroBounds(recording, clock.Index.Alignment, proof, epochEnd);
+        if (bounds == null || zero.SyncBounds != bounds || zero.GateVersion != bounds.Version || zero.ClockEpoch != bounds.ClockEpoch)
+            throw new DomainException("固定基准的时钟分段或同步精度待核验，请重新选择开始画面");
+        if (clock.Index.PrecisionClientAt(review.FramePtsUs) is not long finishClientUs ||
+            epochEnd is long step && finishClientUs >= step)
+            throw new DomainException("撞线画面跨越时钟分段，精度待核验");
+        if (!bounds.SupportsDuration(review.FramePtsUs - zero.FramePtsUs) ||
+            !bounds.SupportsDuration(finishClientUs - proof.FrameClientUs))
+            throw new DomainException("撞线画面超出该基准的时钟速率误差预算，精度待核验");
+        double automaticOffset=NativeClockMapping.OffsetAt(proof.Map,proof.FrameClientUs);
         long mapped=(long)Math.Floor(proof.FrameClientUs+automaticOffset+.5);
-        if(clock.Index.ClientAt(zero.FramePtsUs)!=proof.FrameClientUs||mapped!=proof.MappedHostUs||proof.DelayCorrectionUs!=0||
+        if(clock.Index.PrecisionClientAt(zero.FramePtsUs)!=proof.FrameClientUs||mapped!=proof.MappedHostUs||proof.DelayCorrectionUs!=0||
             zero.DeviceUs!=original.DeviceTimeUs+mapped-original.HostUs||review.ZeroVersion!=zero.Version||review.ZeroPtsUs!=zero.FramePtsUs||review.ZeroDeviceUs!=zero.DeviceUs)
             throw new DomainException("固定基准与采集帧/原始USB时间不能对应");
         var calculated=clock.Index.FromZero(zero,review.FramePtsUs);
@@ -72,8 +72,11 @@ public sealed partial class TimingHub
         string image=Path.Combine(NativeFolder(recording.RecordingId),"desktop-reviews",review.RequestId+".jpg");
         if(!File.Exists(image)||Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(image))).ToLowerInvariant()!=review.ImageSha256)
             throw new DomainException("判读截图缺失或校验失败");
+        var capture = ReadNativeFingerprint(recording.RecordingId);
+        if (capture?.Complete != true)
+            throw new DomainException("原片采集配置或曝光记录不完整，精度待核验");
         return new(recording.RecordingId,review.RequestId,zero.RequestId,zero.Version,zero.FramePtsUs,zero.DeviceUs!.Value,
-            review.FramePtsUs,review.DeviceUs.Value,review.ElapsedUs.Value,actual.EventId,zero.TimingEvidenceHash,review.ImageSha256);
+            review.FramePtsUs,review.DeviceUs.Value,review.ElapsedUs.Value,actual.EventId,zero.TimingEvidenceHash,review.ImageSha256,SyncBounds:bounds,Capture:capture);
     }
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string,string> verifiedOriginals=[];
     private string OriginalSignature(string recording){string path=NativeFile(NativeFolder(recording),"video");var info=new FileInfo(path);return info.Exists?info.Length+":"+info.LastWriteTimeUtc.Ticks:"missing";}

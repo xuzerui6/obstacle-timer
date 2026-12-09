@@ -1,8 +1,8 @@
 import {nativePlaybackTime} from './native-playback-time.mjs';
 
-export function frameAt(pts, targetUs) {
+export function frameAt(pts, targetUs, count = pts?.length) {
  if(!pts?.length||!Number.isFinite(targetUs))return -1;
- let low=0,high=pts.length;
+ let low=0,high=count;
  while(low<high){
   const mid=(low+high)>>1;
   if(pts[mid]<=targetUs)low=mid+1;else high=mid;
@@ -62,19 +62,23 @@ function navigationPrefix(frames){
 
 // Read-only navigation. It never creates/replaces T0, adopts a score, or turns
 // an approximate network/USB clock into certified timing evidence.
-export function photocellLocation(timing,zero,deviceUs){
+export function photocellLocation(timing,zero,deviceUs,currentStartEventId){
  const missing=reason=>({ptsUs:undefined,reason,method:'',beforeZero:false}),f=timing?.frames,a=timing?.alignment;
  if(!Number.isSafeInteger(deviceUs))return missing('请先在现场计时页，把光电门备份记录匹配给当前选手。');
  let n=navigationPrefix(f);if(!n)return missing('这段原片缺少有效的逐帧时间记录，请先重新读取录像时间。');
  const pts=f.framePtsUs,clients=f.frameClientUs;
- if(Number.isSafeInteger(a?.invalidFromClientUs))n=Math.min(n,frameAt(clients,a.invalidFromClientUs-1)+1);
+ if(Number.isSafeInteger(a?.invalidFromClientUs))n=Math.min(n,frameAt(clients,a.invalidFromClientUs-1,n)+1);
  if(!n)return missing('这段录像的时间连接已中断，无法按光电时间定位。');
  const validPts=pts.slice(0,n),validClients=clients.slice(0,n);
+ const validTiming={...timing,frames:{...f,framePtsUs:validPts,frameClientUs:validClients}};
  const start=zero?.proof?.start??a?.start,startUs=zero?.startDeviceUs??start?.deviceTimeUs;
+ const fixed=Number.isSafeInteger(zero?.deviceUs);
+ if((!fixed||currentStartEventId!==undefined)&&(!currentStartEventId||start?.eventId!==currentStartEventId))
+  return missing('本组起跑已改变，请重新打开录像核对。');
  if(!start||!Number.isSafeInteger(startUs)||deviceUs<=startUs)return missing('缺少同组起跑时间，或备份终点早于起跑，请先核对记录。');
- if(Number.isSafeInteger(zero?.deviceUs)){
+ if(fixed){
   if(!zero.timingEvidenceHash||timing.evidenceHash!==zero.timingEvidenceHash)return missing('开始画面的时间依据已更新，请重新读取录像时间并核对。');
-  const origin=frameAt(pts,zero.framePtsUs),target=zero.framePtsUs+deviceUs-zero.deviceUs;
+  const origin=frameAt(validPts,zero.framePtsUs),target=zero.framePtsUs+deviceUs-zero.deviceUs;
   if(origin<0||pts[origin]!==zero.framePtsUs||origin>=n)return missing('开始画面的时间连接无效，请重新核对开始画面。');
   if(!Number.isSafeInteger(target)||target<pts[0]||target>pts[n-1])return missing('光电时间不在这段录像内，请选择同组的其他原片。');
   const index=nearestFrame(validPts,target);
@@ -83,7 +87,8 @@ export function photocellLocation(timing,zero,deviceUs){
  }
  // Before the judge saves an origin, locate through the original phone↔PC
  // maps and matching Timy USB anchors. Use real frame clocks, never FPS.
- const maps=(a?.maps??[]).filter(m=>m.sessionId===a.sessionId&&m.samples?.length>=5&&Number.isFinite(m.offsetUs)&&
+ const maps=(a?.maps??[]).filter(m=>m.sessionId===a.sessionId&&
+  (!a.clockEpoch||m.clockEpoch===a.clockEpoch&&(a.invalidFromClientUs==null||m.sampledClientUs<a.invalidFromClientUs))&&m.samples?.length>=5&&Number.isFinite(m.offsetUs)&&
   m.rttUs>=0&&m.rttUs<=1e5&&m.jitterUs>=0&&m.jitterUs<=2e4&&
   (m.algorithm==null||m.algorithm==='auto-clock-offset-drift-v1'&&Number.isFinite(m.driftPpm)&&Math.abs(m.driftPpm)<=200));
  const limit=a?.version>=2?1e7:3e6;
@@ -102,12 +107,12 @@ export function photocellLocation(timing,zero,deviceUs){
   if(client<clients[0]||client>clients[n-1]){outside=true;continue;}
   let target=pts[nearestFrame(validClients,client)];
   for(let pass=0;pass<2;pass++){
-   const time=nativePlaybackTime(timing,target/1e6);if(time.deviceUs==null)break;
+   const time=nativePlaybackTime(validTiming,target/1e6);if(time.deviceUs==null)break;
    const difference=deviceUs-time.deviceUs,proposed=target+difference;
    if(proposed<pts[0]||proposed>pts[n-1]){outside=true;break;}
    const next=pts[nearestFrame(validPts,proposed)];
    if(Math.abs(next-proposed)>500_000)break;
-   const verified=nativePlaybackTime(timing,next/1e6);if(verified.deviceUs==null)break;
+   const verified=nativePlaybackTime(validTiming,next/1e6);if(verified.deviceUs==null)break;
    const error=Math.abs(verified.deviceUs-deviceUs);
    if(error<=500_000&&(!best||error<best.error))best={ptsUs:next,error,method:'archived-clock',beforeZero:false,reason:''};
    target=next;

@@ -53,6 +53,7 @@ public sealed partial class RaceEngine
         var heat = EditableHeat(id, version);
         name = CanonicalHeatName(name);
         if (heat.Name == name) return;
+        ProtectClosedRanking(heat);
         UniqueHeatName(name, id);
         string previous = heat.Name;
         heat.Name = name; heat.Version++;
@@ -64,6 +65,7 @@ public sealed partial class RaceEngine
         var heat = GetHeat(id);
         if (heat.Deleted) return;
         _ = EditableHeat(id, version);
+        ProtectClosedRanking(heat);
         if (heat.RecordingLive || heat.State is HeatState.Armed or HeatState.Running || heat.AcceptingFinishes && !heat.Interrupted)
             throw new DomainException("本组正在发令、计时或录像，请先结束本组并停止手机录像，再删除");
         heat.State = HeatState.Closed; heat.AcceptingFinishes = false;
@@ -71,6 +73,12 @@ public sealed partial class RaceEngine
         heat.Deleted = true; heat.DeletedAt = DateTimeOffset.UtcNow; heat.Version++;
         foreach (var run in Members(heat)) run.HeatDeleted = true;
         Audit(heat, "heatDeleted", $"删除组次：{heat.Name}；成绩、录像和历史保留，可在已删除组次中恢复");
+    }
+
+    private void ProtectClosedRanking(Heat heat)
+    {
+        if (WasClosedForReview(heat) && Members(heat).Any(run => run.State == RunState.Confirmed))
+            throw new DomainException("本组已结束且有确认成绩，不能修改组名或删除");
     }
 
     public void RestoreHeat(string id, int version, string name)

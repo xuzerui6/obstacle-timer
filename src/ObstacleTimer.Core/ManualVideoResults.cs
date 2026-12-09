@@ -1,11 +1,31 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace ObstacleTimer.Core;
 
 public sealed record ManualVideoProof(string RecordingId,string ReviewId,string ZeroId,int ZeroVersion,
     long ZeroPtsUs,long ZeroDeviceUs,long FramePtsUs,long FinishDeviceUs,long ElapsedUs,string StartEventId,
-    string TimingEvidenceHash,string ImageSha256,string Quality="人工视频／精度未验收");
+    string TimingEvidenceHash,string ImageSha256,string Quality="人工视频／精度未验收",
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] NativeSyncBounds? SyncBounds=null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] NativeCaptureEvidence? Capture=null);
+public sealed record NativeCaptureFingerprint(string? PhoneModelId, string? IosVersion, string? AppBuild,
+    string? FormatId, string? EncoderMode, string? PcAppVersion, string? AlgorithmVersion,
+    string? CameraMode, int? Orientation, double? CropScale, string? Stabilization, string? FocusMode,
+    double? LensPosition, string? ExposureMode, long? MinimumExposureUs, long? MaximumExposureUs)
+{
+    public bool Complete =>
+        new[] { PhoneModelId, IosVersion, AppBuild, FormatId, EncoderMode, PcAppVersion, AlgorithmVersion,
+            CameraMode, Stabilization, FocusMode, ExposureMode }.All(value => !string.IsNullOrWhiteSpace(value)) &&
+        Orientation is > 0 and <= 4 && CropScale is >= 1 && double.IsFinite(CropScale.Value) &&
+        LensPosition is >= 0 and <= 1 && MinimumExposureUs is > 0 && MaximumExposureUs >= MinimumExposureUs;
+}
+
+public sealed record NativeCaptureEvidence(string Sha256, NativeCaptureFingerprint? Fingerprint)
+{
+    public bool Complete => Fingerprint?.Complete == true;
+}
+
 public sealed record ManualResultCommand(string RequestId,string HeatId,string RunId,int ExpectedHeatVersion,
     int ExpectedRevision,string ReviewId,string Note);
 
@@ -37,6 +57,8 @@ public sealed partial class RaceEngine
             proof.FramePtsUs<proof.ZeroPtsUs||proof.ZeroDeviceUs+proof.FramePtsUs-proof.ZeroPtsUs!=proof.FinishDeviceUs||
             proof.ImageSha256.Length!=64||proof.TimingEvidenceHash.Length!=64)
             throw new DomainException("人工视频成绩的起跑、基准或证据不完整");
+        if (proof.SyncBounds?.SupportsDuration(proof.FramePtsUs - proof.ZeroPtsUs) != true)
+            throw new DomainException("判读缺少有效的时钟误差预算，精度待核验");
         if(r.OfficialSource=="manual-video"&&r.State==RunState.Confirmed&&r.Revisions.LastOrDefault() is {} adopted&&adopted.ManualVideo==proof&&
             (string.IsNullOrWhiteSpace(command.Note)||command.Note==adopted.Note))return adopted;
         var revision=new ResultRevision(r.Revision+1,command.RequestId,"confirmed",proof.ElapsedUs,proof.FramePtsUs,null,proof.ReviewId,

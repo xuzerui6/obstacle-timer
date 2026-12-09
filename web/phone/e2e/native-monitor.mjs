@@ -5,7 +5,7 @@ import {mkdtempSync,existsSync,readFileSync,mkdirSync,writeFileSync} from 'node:
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {createHash} from 'node:crypto';
+import {createHash,createHmac} from 'node:crypto';
 import {createFile} from 'mp4box';
 import assert from 'node:assert/strict';
 const root=fileURLToPath(new URL('../../../',import.meta.url)),data=mkdtempSync(join(tmpdir(),'native-monitor-')),port=await freePortPair();
@@ -226,15 +226,18 @@ try{
   await until(()=>page.locator('#original').evaluate((e,t)=>!e.seeking&&Math.abs(e.currentTime-t)<.05,draftSeconds),'reload restores actual playback position');
   assert.equal(await page.locator('#manual-runner').inputValue(),savedReview.runId);assert.equal(await page.locator('#original-rotation').inputValue(),'90');assert.equal(await page.locator('#original-line-position').inputValue(),'700');
   pass('tab pause releases live demand while preserving draft; reload restores selected original, runner, note and exact position');
-  await page.locator('#adopt-review').click();
-  await until(()=>page.locator('#adoption-status').innerText().then(t=>t.includes('确认未完成')),'unsigned synthetic timing cannot be adopted');
+  assert.equal(await page.locator('#adopt-review').isDisabled(),true);
+  const unsignedWorkspace=await api('/api/native-view/recordings/native-video-fixture/reviews');
+  const unsignedRunner=unsignedWorkspace.results.find(result=>result.runId===savedReview.runId);
+  const deniedUnsigned=await fetch(base+`/api/native-view/heats/${heat.id}/manual-results/adopt`,{
+   method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({
+    requestId:'unsigned-adoption',heatId:heat.id,runId:savedReview.runId,reviewId:savedReview.requestId,
+    expectedHeatVersion:unsignedWorkspace.heatVersion,expectedRevision:unsignedRunner.revision,note:''
+   })
+  });
+  assert.equal(deniedUnsigned.status,409);
   assert.equal(await page.locator('#manual-runner').inputValue(),savedReview.runId);
-  assert.equal(await page.locator('#retry-adoption').isVisible(),true);
-  await page.reload();
-  await page.locator('#retry-adoption').waitFor();
-  await page.locator('#archive-adoption').click();
-  await until(()=>page.locator('#adoption-status').innerText().then(t=>t.includes('原记录已保留')),'conflict retained for explicit recheck');
-  pass('failed adoption remains durable across reload; historical unsigned fixture cannot become a valid result and conflicts are retained');
+  pass('unsigned legacy estimates remain available for judging and adoption is blocked in the UI and API');
   await until(()=>page.locator('#set-video-zero').isEnabled(),'ready to test conflicting zero');
   const contested=[];
   await page.route(zeroRoute,async route=>{
@@ -298,26 +301,41 @@ try{
   await command('impulse',{raw:'0001 C0 12:00:00.0000 00'});
   const {deviceClock:anchor,currentHeat}=await command('impulse',{raw:'TIMY: 432100000\r'});
   const start=currentHeat.heat.start;
-  const samples=await phone.evaluate(hostUs=>new Promise((resolve,reject)=>{
-   const ws=window.fixturePhone,samples=[];
-   const timer=setTimeout(()=>reject(Error('signed clock samples timed out')),10000);
+  const clockEpoch='monitor-one-key-epoch',client=anchor.hostUs-1_000_000,offsetUs=1_000_000;
+  const syncReply=await phone.evaluate(({clockEpoch,t1})=>new Promise((resolve,reject)=>{
+   const ws=window.fixturePhone,timer=setTimeout(()=>reject(Error('signed clock request timed out')),10000);
    ws.onmessage=event=>{
     const message=JSON.parse(event.data);if(message.type!=='sync')return;
-    const {id,t1,t2,t3,proof}=message.data;
-    samples.push({id,t1,t2,t3,t4:t1+t3-t2+2000,proof});
-    if(samples.length===5){clearTimeout(timer);resolve(samples);}
+    clearTimeout(timer);resolve(message.data);
    };
-   for(let i=0;i<5;i++)ws.send(JSON.stringify({type:'sync',data:{id:'monitor-one-key-'+i,t1:hostUs-1000000+i}}));
-  }),anchor.hostUs);
-  const offsets=samples.map(({t1,t2,t3,t4})=>(t2-t1+t3-t4)/2).sort((a,b)=>a-b);
-  const offsetUs=offsets[2],client=Math.round(anchor.hostUs-offsetUs);
+   ws.send(JSON.stringify({type:'sync',data:{id:'monitor-live-sample',t1,clockEpoch}}));
+  }),{clockEpoch,t1:client});
+  const key=readFileSync(join(data,'sync-proof.key'));
+  const sign=(id,t1,t2,t3)=>createHmac('sha256',key).update(`native-epoch-v1|${pair.sessionId}|native-fixture|${clockEpoch}|${id}|${t1}|${t2}|${t3}`).digest('hex');
+  assert.equal(syncReply.clockEpoch,clockEpoch);
+  assert.equal(syncReply.proof,sign(syncReply.id,syncReply.t1,syncReply.t2,syncReply.t3));
+  // Deterministic archived samples exercise a full tracking window without
+  // waiting on browser timer scheduling. Sign with this fixture host's key.
+  const sampledClientUs=client+1_000_000;
+  const samples=Array.from({length:101},(_,i)=>{
+   const id=`monitor-sample-${i}`,t4=sampledClientUs+(i-100)*500_000,t1=t4-1_000,t2=t1+500+offsetUs,t3=t2;
+   return {id,t1,t2,t3,t4,proof:sign(id,t1,t2,t3)};
+  });
   await api('/api/native/recordings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
    recordingId:signedId,deviceId:'native-fixture',sessionId:pair.sessionId,heatId:heat.id,createdUtc:new Date().toISOString()
   })});
   await upload('frames',Buffer.from(JSON.stringify({cameraMappingVerified:true,framePtsUs:pts,frameClientUs:pts.map(p=>client+p-pts[0])})),signedId);
-  await upload('alignment',Buffer.from(JSON.stringify({version:2,sessionId:pair.sessionId,clockImplementation:'fixture',
-   maps:[{sessionId:pair.sessionId,sampledClientUs:client,offsetUs,rttUs:2000,jitterUs:offsets.at(-1)-offsets[0],samples}],
+  await upload('alignment',Buffer.from(JSON.stringify({version:3,sessionId:pair.sessionId,clockEpoch,clockImplementation:'fixture',
+   maps:[{sessionId:pair.sessionId,clockEpoch,sampledClientUs,algorithm:'auto-clock-offset-drift-v1',
+    offsetUs,rttUs:1000,jitterUs:0,driftPpm:0,fitResidualUs:0,sampleSpanUs:48_500_000,driftState:'tracking',samples}],
    anchors:[anchor],start})),signedId);
+  await upload('session',Buffer.from(JSON.stringify({captureFingerprint:{
+   phoneModelId:'fixture-iphone',iosVersion:'26.1',appBuild:'fixture+1',formatId:'wide:0:320x180',
+   encoderMode:'fixture-h264',pcAppVersion:(await api('/api/health')).appVersion,
+   algorithmVersion:'native-clock-gate-initial-v1+fixed-zero-pts-v1',cameraMode:'fixture-back:30fps',
+   orientation:1,cropScale:1,stabilization:'off',focusMode:'locked',lensPosition:.5,
+   exposureMode:'locked',minimumExposureUs:1000,maximumExposureUs:1000
+  }})),signedId);
   await upload('video',video,signedId);
   await page.setViewportSize({width:1024,height:741});
   await page.locator(`[data-recording-id="${signedId}"]`).getByRole('button',{name:'回放录像'}).click();
@@ -360,7 +378,8 @@ try{
   await page.locator('#set-video-zero').click();
   await until(()=>page.locator('#manual-save').isEnabled(),'signed zero ready for judgment');
   const zero=(await api(`/api/native-view/recordings/${signedId}/zeros`)).at(-1);
-  assert.equal(zero.proof.map.samples.length,5);
+  assert.ok(zero.proof.map.samples.length>=10);
+  assert.equal(zero.syncBounds?.clockEpoch,clockEpoch);
   const {members:[first,second]}=await api(signedReviews);
   const seed=await otherJudge.request.post(base+signedReviews,{data:{
    requestId:'other-window-review',runId:first.runId,framePtsUs:zero.framePtsUs,expectedVersion:0,
@@ -470,10 +489,33 @@ try{
   await page.unroute(saveRoute);await otherJudge.close();
   assert.deepEqual(pageErrors,[]);assert.deepEqual(unexpectedConsole,[]);
   pass('reload after server save recovers the exact review and mode without issuing an adopt request');
+  await page.route(adoptRoute,route=>route.fulfill({status:409,json:{error:'fixture manual adoption conflict'}}));
+  await page.locator('#adopt-review').click();
+  await page.locator('#retry-adoption').waitFor();
+  await page.unroute(adoptRoute);
+  await page.reload();
+  await page.locator('#retry-adoption').waitFor();
+  await page.locator('#archive-adoption').click();
+  await until(()=>page.locator('#adoption-status').innerText().then(text=>text.includes('原记录已保留')),'manual conflict remains durable across reload');
+
   await command('closeForReview',{heatId:heat.id});
+  const finalized=await api(signedReviews);
+  const deletion=`/api/native-view/heats/${heat.id}/delete`;
+  const deniedDelete=await fetch(base+deletion,{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({expectedVersion:finalized.heatVersion})});
+  assert.equal(deniedDelete.status,409);
+  assert.deepEqual((await api(signedReviews)).results,finalized.results);
+
+  const officiallyAdopted=finalized.results.find(result=>result.runId===first.runId);
+  await api(`/api/native-view/heats/${heat.id}/manual-results/revoke`,{
+   method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+    requestId:'explicit-revoke-for-deletion-test',heatId:heat.id,runId:first.runId,
+    reviewId:officiallyAdopted.adopted.reviewId,expectedHeatVersion:finalized.heatVersion,
+    expectedRevision:officiallyAdopted.revision,note:'fixture explicitly withdraws the result'
+   })
+  });
   const beforeRemoval=await api(signedReviews);
-  let managed=(await api('/api/native-view/heat-management')).find(row=>row.id===heat.id);
-  await api(`/api/native-view/heats/${heat.id}/delete`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expectedVersion:managed.version})});
+  await api(deletion,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expectedVersion:beforeRemoval.heatVersion})});
   await until(()=>page.locator('#runner-status').innerText().then(text=>text.includes('本组已删除')),'open judging roster becomes read-only after group deletion');
   assert.equal(await page.locator('#manual-runner option').count(),0);
   assert.equal(await page.locator('#manual-save').isEnabled(),false);
@@ -481,7 +523,7 @@ try{
   assert.equal(await page.locator('#original').evaluate(video=>video.videoWidth>0),true);
   assert.equal((await api('/api/native-view/recordings')).some(row=>row.recordingId===signedId),false);
   await page.screenshot({path:join(output,'deleted-group-readonly.png')});
-  managed=(await api('/api/native-view/heat-management')).find(row=>row.id===heat.id);
+  const managed=(await api('/api/native-view/heat-management')).find(row=>row.id===heat.id);
   await api(`/api/native-view/heats/${heat.id}/restore`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expectedVersion:managed.version,name:'99'})});
   await until(()=>page.locator('#manual-runner option').count().then(count=>count===2),'restoring the group restores judging choices');
   const afterRestore=await api(signedReviews);

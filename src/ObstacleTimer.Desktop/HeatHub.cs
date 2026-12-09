@@ -20,7 +20,7 @@ public sealed partial class TimingHub
     public void CloseHeatForReview(string heat,int version,string note)=>Mutate("heatClosedWithPending",()=>{Engine.CloseHeatForReview(heat,version,note);return true;});
     public void ReopenHeat(string heat, int version, string note) => Mutate("heatReopened", () => { Engine.ReopenHeat(heat, version, note); return true; });
     public void DeclareRecordingLost(string heat, int version, string note) => Mutate("recordingLost", () => { Engine.DeclareRecordingLost(heat, version, note); return true; });
-    public void RestoreRunner(string heat, string run, int version, string note) => Mutate("runnerRestored", () => { Engine.RestoreRunner(heat, run, version, note); return true; });
+    public void RestoreRunner(string heat, string run, int version, string note, int? expectedRunRevision = null) => Mutate("runnerRestored", () => { Engine.RestoreRunner(heat, run, version, note, expectedRunRevision); return true; });
     private void MapHeatEndpoints(WebApplication app)
     {
         MapHeatManagement(app);
@@ -50,7 +50,12 @@ public sealed partial class TimingHub
         {
             var s = await JsonSerializer.DeserializeAsync<ReviewSubmission>(c.Request.Body, Wire.Json) ?? throw new DomainException("缺少判读");
             if (s.DeviceId != Device(c) || !SafeId(s.RequestId) || !SafeId(s.EvidenceId)) throw new DomainException("手机或证据标识无效");
-            var review = Mutate("videoReviewed", () => Engine.SubmitReview(s, CalculateManualTiming(s)));
+            var review = Mutate("videoReviewed", () =>
+            {
+                CheckRequestLease(c);
+                if (Engine.GetHeat(s.HeatId).Deleted) throw new DomainException("本组已删除，请先恢复后保存判读");
+                return Engine.SubmitReview(s, CalculateManualTiming(s));
+            });
             await c.Response.WriteAsJsonAsync(new { accepted = true, review }, Wire.Json);
         });
         app.MapPost("/api/recording-time-diagnostics", async (HttpContext c) =>

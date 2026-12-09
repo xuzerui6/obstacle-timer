@@ -56,10 +56,18 @@ internal static class HeatManagementTests
         var slower = engine.Get(free.RunIds.Single()); slower.State = RunState.Confirmed; slower.TimingMethod = "timy-device";
         slower.Start = scored.Start; slower.Revisions.Add(new(1, "slower", "confirmed", 1600000, null, null, null, "fixture", DateTimeOffset.UtcNow));
         check(RaceEngine.RankOf(slower, engine.Runs) == 2, "ranking compares all visible confirmed results");
-        engine.DeleteHeat(first.Id, first.Version);
-        check(RaceEngine.RankOf(slower, engine.Runs) == 1, "deleted competitors no longer affect other runners' ranks");
-        check(RaceEngine.RankOf(scored, engine.Runs) == null && !engine.Ranking().Contains(scored) && scored.ElapsedUs == 1234567,
-            "deleted scores leave ranking while retaining their unrounded value");
+        reject(() => engine.RenameHeat(first.Id, first.Version, "finalized"), "closed scored heat cannot be renamed");
+        reject(() => engine.DeleteHeat(first.Id, first.Version), "closed scored heat cannot be deleted");
+        reject(() => engine.SetStatus(runId, RunState.Dns, ""), "closed DNS needs expected heat and runner versions");
+        reject(() => engine.SetStatus(runId, RunState.Dnf, "", first.Version, scored.Revision - 1), "stale DNF cannot replace a closed score");
+        check(!first.Deleted && first.Name == "女子预赛" && scored.ElapsedUs == 1234567 &&
+            RaceEngine.RankOf(slower, engine.Runs) == 2 && engine.Ranking().Contains(scored),
+            "blocked operations preserve the confirmed result and ranking");
+
+        engine.CloseHeatForReview(free.Id, free.Version, "fixture complete");
+        engine.ReopenHeat(first.Id, first.Version, "review only");
+        reject(() => engine.DeleteHeat(first.Id, first.Version), "reopening for review does not remove ranking protection");
+        reject(() => engine.SetStatus(runId, RunState.Dns, ""), "reopening for review does not bypass status version guards");
 
         var recovered=new RaceEngine("recovered-group"){OnlinePhone="phone",TimyOnline=true};
         recovered.Athletes.Add(new("a","1","恢复测试",""));var recoveredHeat=recovered.PrepareHeat(["a"],"1",profile);recovered.ArmHeat(recoveredHeat.Id);
@@ -110,6 +118,13 @@ internal static class HeatManagementTests
             heat = hub.Engine.GetHeat(heatId);
             hub.ArmHeat(heatId); hub.Inject("0001 C0 12:00:00.00 00"); hub.Inject("0001 C1 12:00:01.00 00");
             hub.CloseHeatForReview(heatId, heat.Version, "测试结束");
+            // Register a browser recording on the closed heat so the review
+            // would otherwise pass ownership and version validation.
+            (await http.PostAsync("/api/recording-ready", Body(new RecordingReady(heatId, recording, "group-phone", "video/mp4", 120, 640, 480, 1)))).EnsureSuccessStatusCode();
+            var reviewedRunner = hub.Engine.Members(heat).Single();
+            var firstReview = new ReviewSubmission("baseline-review", heatId, reviewedRunner.Id, recording, "group-phone",
+                0, 0, .5, "baseline-image", "");
+            (await http.PostAsync("/api/reviews", Body(firstReview))).EnsureSuccessStatusCode();
             var oldStart = heat.Start; var oldEvent = heat.Finishes.Single().Id;
             var deleted = await http.PostAsync($"/api/native-view/heats/{heatId}/delete", Body(new { expectedVersion = heat.Version }));
             deleted.EnsureSuccessStatusCode();
@@ -120,6 +135,16 @@ internal static class HeatManagementTests
                 "deleted groups disappear from normal group, runner and recording lists");
             check((await http.GetAsync($"/api/native-view/recordings/{recording}/reviews")).StatusCode == HttpStatusCode.Gone,
                 "an already open deleted recording cannot keep an editable judging roster");
+            var deletedReview = firstReview with { RequestId = "deleted-review", EvidenceId = "deleted-image", ExpectedReviewRevision = 1 };
+            using (var denied = await http.PostAsync("/api/reviews", Body(deletedReview)))
+                check(denied.StatusCode == HttpStatusCode.Conflict && hub.Engine.Get(reviewedRunner.Id).Reviews.Count == 1,
+                    "the phone review route refuses judging mutations for a deleted heat");
+            heat = hub.Engine.GetHeat(heatId);
+            string auditPath = Path.Combine(directory, "deleted-audit.json");
+            hub.ExportAudit(auditPath);
+            using (var audit = JsonDocument.Parse(File.ReadAllBytes(auditPath)))
+                check(audit.RootElement.GetProperty("recordings").EnumerateArray().Any(row => row.GetProperty("recordingId").GetString() == recording),
+                    "full audit export retains deleted recording manifest rows hidden from judging");
             var lateCapture = capture with { CaptureId = "late-open", State = "starting", Revision = 1 };
             (await http.PostAsync("/api/native/capture-state", Body(lateCapture))).EnsureSuccessStatusCode();
             var stop = await http.GetFromJsonAsync<JsonElement>("/api/native/session", Wire.Json);

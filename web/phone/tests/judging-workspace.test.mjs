@@ -108,28 +108,28 @@ function opticalArchive(){
 }
 test('optical navigation works before any zero is saved and does not manufacture a timing origin',()=>{
  const timing=opticalArchive(),before=JSON.stringify(timing);
- const found=photocellLocation(timing,undefined,5_500_000);
+ const found=photocellLocation(timing,undefined,5_500_000,'start');
  assert.equal(found.ptsUs,500_000);assert.equal(found.method,'archived-clock');
  assert.equal(JSON.stringify(timing),before);
  assert.equal(videoZeroTime(timing,undefined,.5).elapsedUs,null);
 });
 test('optical navigation explains unmatched, out-of-clip and interrupted records without clamping to an edge',()=>{
  const timing=opticalArchive();
- assert.match(photocellLocation(timing,undefined,undefined).reason,/匹配/);
- assert.match(photocellLocation(timing,undefined,6_500_000).reason,/不在这段录像/);
- assert.match(photocellLocation({...timing,alignment:{...timing.alignment,invalidFromClientUs:1_400_000}},undefined,5_500_000).reason,/不在这段录像|中断/);
+ assert.match(photocellLocation(timing,undefined,undefined,'start').reason,/匹配/);
+ assert.match(photocellLocation(timing,undefined,6_500_000,'start').reason,/不在这段录像/);
+ assert.match(photocellLocation({...timing,alignment:{...timing.alignment,invalidFromClientUs:1_400_000}},undefined,5_500_000,'start').reason,/不在这段录像|中断/);
  const wrong=opticalArchive();wrong.alignment.anchors[0].connectionId='different';
- assert.equal(photocellLocation(wrong,undefined,5_500_000).ptsUs,undefined);
+ assert.equal(photocellLocation(wrong,undefined,5_500_000,'start').ptsUs,undefined);
  const missing=opticalArchive();missing.frames.cameraMappingVerified=false;
- assert.match(photocellLocation(missing,undefined,5_500_000).reason,/逐帧时间/);
+ assert.match(photocellLocation(missing,undefined,5_500_000,'start').reason,/逐帧时间/);
 });
 test('optical navigation uses the archived clock drift and variable PTS, not nominal frame count',()=>{
  const timing=opticalArchive();Object.assign(timing.alignment.maps[0],{algorithm:'auto-clock-offset-drift-v1',driftPpm:100});
  timing.frames.framePtsUs=[0,120_000,330_000,510_000,780_000,1_000_000];
  timing.frames.frameClientUs=timing.frames.framePtsUs.map(p=>1_000_000+p);
- assert.equal(photocellLocation(timing,undefined,5_500_000).ptsUs,510_000);
+ assert.equal(photocellLocation(timing,undefined,5_500_000,'start').ptsUs,510_000);
  timing.alignment.maps[0].algorithm='unknown';
- assert.equal(photocellLocation(timing,undefined,5_500_000).ptsUs,undefined);
+ assert.equal(photocellLocation(timing,undefined,5_500_000,'start').ptsUs,undefined);
 });
 test('optical navigation freezes existing origin and rejects stale evidence even when raw maps exist',()=>{
  const timing=opticalArchive();const zero={framePtsUs:750_000,deviceUs:5_750_000,startDeviceUs:4_000_000,proof:{start:timing.alignment.start},timingEvidenceHash:'known'};
@@ -143,4 +143,19 @@ test('closing check renders every read-only category including empty categories'
   unmatchedFinishes:['C1'],evidenceGaps:[]}),[
   ['待判',['007 · 甲']],['待采用 / 待复核',['8 · 乙']],['未匹配光电',['C1']],['证据不完整',[]]
  ]);
+});
+
+test('photocell cutoff uses only the monotonic prefix and archived START must match the workspace',()=>{
+ const timing=opticalArchive();
+ assert.equal(photocellLocation(timing,undefined,5_500_000,'other-start').ptsUs,undefined);
+ assert.equal(photocellLocation(timing,undefined,5_500_000).ptsUs,undefined);
+ assert.equal(photocellLocation(timing,undefined,5_500_000,null).ptsUs,undefined);
+ assert.equal(photocellLocation(timing,undefined,5_500_000,'start').ptsUs,500_000);
+ const rolled=opticalArchive();
+ for(let i=40;i<rolled.frames.frameClientUs.length;i++)rolled.frames.frameClientUs[i]-=400_000;
+ rolled.alignment.invalidFromClientUs=1_167_000;
+ const zero={framePtsUs:0,deviceUs:5_000_000,startDeviceUs:4_000_000,
+  proof:{start:rolled.alignment.start},timingEvidenceHash:'known'};
+ assert.equal(photocellLocation(rolled,zero,5_250_000,'start').ptsUs,undefined);
+ assert.equal(photocellLocation(rolled,zero,5_125_000,'start').ptsUs,125_000);
 });

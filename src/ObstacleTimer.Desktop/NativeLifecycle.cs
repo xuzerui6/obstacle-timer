@@ -21,6 +21,7 @@ public sealed partial class TimingHub
             if(state.DeviceId!=device||!SafeId(state.CaptureId)||!SafeId(state.SessionId)||state.Revision<1||state.Note==null||state.Note.Length>2000||
                 state.State is not ("starting" or "recording" or "stopping" or "saved" or "failed"))throw new DomainException("录像状态无效");
             lock(gate){
+                CheckRequestLease(c);
                 var old=NativeCaptureStates().FirstOrDefault(s=>s.CaptureId==state.CaptureId);
                 if(old!=null){
                     if(old.DeviceId!=device||old.HeatId!=state.HeatId||old.SessionId!=state.SessionId)throw new DomainException("录像不能更换组次或归属");

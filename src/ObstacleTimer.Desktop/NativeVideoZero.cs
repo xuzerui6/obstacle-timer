@@ -1,5 +1,7 @@
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using ObstacleTimer.Core;
@@ -13,7 +15,10 @@ public sealed partial class TimingHub
     public sealed record NativeZeroSubmission(string RequestId,long FramePtsUs,int ExpectedVersion);
     public sealed record NativeVideoZero(string RequestId,string RecordingId,long FramePtsUs,int Version,
         long? DeviceUs,long? StartDeviceUs,string Reason,NativeClockProof? Proof,string TimingEvidenceHash,
-        string RequestHash,string CreatedUtc);
+        string RequestHash,string CreatedUtc,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] NativeSyncBounds? SyncBounds=null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? GateVersion=null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ClockEpoch=null);
 
     // Only the zero frame uses archived clock mapping. Later frames advance from
     // that frozen T0 using actual file PTS, without consulting later USB/maps.
@@ -70,10 +75,30 @@ public sealed partial class TimingHub
                 var latest = store.NativeRows<NativeVideoZero>("nativeVideoZero", id).MaxBy(row => row.Version);
                 int version = latest?.Version ?? 0;
                 NativeFrameTime time;
+                NativeSyncBounds? syncBounds;
+                string? candidateEpoch;
                 try
                 {
                     var startImpulse = recording.HeatId is { } heatId ? Engine.GetHeat(heatId).Start : null;
-                    time = CalculateNativeFrame(clock.Index.Frames, AlignmentWithStart(clock.Index.Alignment, startImpulse), request.FramePtsUs);
+                    var alignment = AlignmentWithStart(clock.Index.Alignment, startImpulse);
+                    candidateEpoch = alignment.TryGetProperty("clockEpoch", out var epoch) && epoch.ValueKind == JsonValueKind.String ? epoch.GetString() : null;
+                    long? frame = clock.Index.PrecisionClientAt(request.FramePtsUs);
+                    long? step = ClockEpochEnd(recording, alignment);
+                    time = CalculateNativeFrame(clock.Index.Frames, alignment, request.FramePtsUs,
+                        map => (step == null || frame < step && map.GetProperty("sampledClientUs").GetInt64() < step) &&
+                               VerifiedNativeBounds(recording, alignment, map, frame) != null);
+                    syncBounds = time.Proof is { } proof ? VerifyZeroBounds(recording, alignment, proof, step) : null;
+                    if (startImpulse != null && (time.Proof?.Start is not { } archivedStart ||
+                        !archivedStart.TryGetProperty("eventId", out var startId) || startId.GetString() != startImpulse.EventId))
+                        syncBounds = null;
+                    if (syncBounds == null)
+                    {
+                        // Preserve legacy numerical estimates for judging while recording
+                        // that the new zero is ineligible for adoption.
+                        time = CalculateNativeFrame(clock.Index.Frames, alignment, request.FramePtsUs,
+                            step == null ? null : map => frame < step && map.GetProperty("sampledClientUs").GetInt64() < step);
+                        time = time with { Reason = "精度待核验：未通过当前时钟分段/同步门限 · " + time.Reason };
+                    }
                 }
                 catch (Exception ex) when (ex is DomainException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
                 {
@@ -84,13 +109,13 @@ public sealed partial class TimingHub
                     proofStart.TryGetProperty("deviceTimeUs", out var startValue) &&
                     startValue.TryGetInt64(out long value) && value is >= 0 and < 86400000000 ? value : null;
                 var proposed = new NativeVideoZero(request.RequestId, id, request.FramePtsUs, version + 1,
-                    time.DeviceUs, start, time.Reason, time.Proof, clock.EvidenceHash, hash, DateTimeOffset.UtcNow.ToString("O"));
+                    time.DeviceUs, start, time.Reason, time.Proof, clock.EvidenceHash, hash, DateTimeOffset.UtcNow.ToString("O"), syncBounds, NativeClockPrecision.Version, candidateEpoch);
 
                 if (request.ExpectedVersion != version)
                 {
                     bool sameBasis = latest != null && latest.FramePtsUs == proposed.FramePtsUs &&
                         latest.TimingEvidenceHash == proposed.TimingEvidenceHash &&
-                        latest.DeviceUs == proposed.DeviceUs && latest.StartDeviceUs == proposed.StartDeviceUs &&
+                        latest.DeviceUs == proposed.DeviceUs && latest.StartDeviceUs == proposed.StartDeviceUs && latest.SyncBounds == proposed.SyncBounds &&
                         JsonSerializer.Serialize(latest.Proof, Wire.Json) == JsonSerializer.Serialize(proposed.Proof, Wire.Json);
                     return Results.Json(new { error = "片段基准已改变", reason = "version-stale", current = latest, sameBasis }, Wire.Json, statusCode: 409);
                 }
@@ -99,6 +124,65 @@ public sealed partial class TimingHub
                 return Results.Json(proposed, Wire.Json);
             }
         });
+    }
+
+    private string NativeSyncProof(string session, string device, string epoch, string id, long t1, long t2, long t3) =>
+        Convert.ToHexString(HMACSHA256.HashData(syncProofKey,
+            Encoding.UTF8.GetBytes($"native-epoch-v1|{session}|{device}|{epoch}|{id}|{t1}|{t2}|{t3}"))).ToLowerInvariant();
+
+    private NativeSyncBounds? VerifiedNativeBounds(NativeRecording recording, JsonElement alignment, JsonElement map, long? frameUs)
+    {
+        static string? ReadString(JsonElement value, string name) =>
+            value.TryGetProperty(name, out var field) && field.ValueKind == JsonValueKind.String ? field.GetString() : null;
+        string? epoch = ReadString(alignment, "clockEpoch");
+        if (frameUs is not long frame || epoch == null || !SafeId(epoch) || ReadString(map, "clockEpoch") != epoch ||
+            ReadString(alignment, "sessionId") != recording.SessionId || ReadString(map, "sessionId") != recording.SessionId ||
+            alignment.TryGetProperty("invalidFromClientUs", out var end) && end.ValueKind == JsonValueKind.Number && frame >= end.GetInt64())
+            return null;
+        var fit = NativeClockMapping.Replay(map, frame);
+        if (fit == null) return null;
+        var samples = map.GetProperty("samples").Deserialize<SignedSyncSample[]>(Wire.Json) ?? [];
+        if (!samples.All(s => AuthenticatedNativeSample(recording, epoch, s))) return null;
+
+        return NativeClockPrecision.Check(fit, map.GetProperty("sampledClientUs").GetInt64(), frame, epoch);
+    }
+
+    private bool AuthenticatedNativeSample(NativeRecording recording, string epoch, SignedSyncSample s) =>
+        s != null && s.T1 > 0 && s.T2 > 0 && s.T3 >= s.T2 && s.T4 >= s.T1 &&
+        s.Proof == NativeSyncProof(recording.SessionId, recording.DeviceId, epoch, s.Id, s.T1, s.T2, s.T3);
+
+    private long? ClockEpochEnd(NativeRecording recording, JsonElement alignment)
+    {
+        long? step = ArchivedStepBoundary(recording, alignment);
+        if (alignment.TryGetProperty("clockEpoch", out var epoch) && epoch.ValueKind == JsonValueKind.String &&
+            alignment.TryGetProperty("invalidFromClientUs", out var end) && end.ValueKind == JsonValueKind.Number)
+            return Math.Min(step ?? long.MaxValue, end.GetInt64());
+        return step;
+    }
+
+    private long? ArchivedStepBoundary(NativeRecording recording, JsonElement alignment)
+    {
+        // Search the signed observations across maps as well as within each fit.
+        // Client T4 is the phone's local receive measurement.
+        if (!alignment.TryGetProperty("clockEpoch", out var e) || e.ValueKind != JsonValueKind.String ||
+            e.GetString() is not { } epoch || !alignment.TryGetProperty("maps", out var maps)) return null;
+        return NativeClockPrecision.StepBoundary(maps.EnumerateArray()
+            .Where(map => map.TryGetProperty("clockEpoch", out var value) && value.ValueKind == JsonValueKind.String && value.GetString() == epoch)
+            .SelectMany(map => map.GetProperty("samples").Deserialize<SignedSyncSample[]>(Wire.Json) ?? [])
+            .DistinctBy(s => s?.Id).Where(s => AuthenticatedNativeSample(recording, epoch, s)));
+    }
+
+    private NativeSyncBounds? VerifyZeroBounds(NativeRecording recording, JsonElement alignment, NativeClockProof proof, long? epochEnd)
+    {
+        if (proof.DelayCorrectionUs != 0 || proof.SessionId != recording.SessionId ||
+            epochEnd is long step &&
+            (proof.FrameClientUs >= step || proof.Map.GetProperty("sampledClientUs").GetInt64() >= step)) return null;
+        var anchor = proof.Anchor;
+        var original = store.FindDeviceClock(anchor.GetProperty("id").GetString() ?? "");
+        if (original == null || original.SessionId != proof.SessionId || original.HostUs != anchor.GetProperty("hostUs").GetInt64() ||
+            original.DeviceTimeUs != anchor.GetProperty("deviceTimeUs").GetInt64() || original.DeviceId != anchor.GetProperty("deviceId").GetString() ||
+            original.ConnectionId != anchor.GetProperty("connectionId").GetString() || original.Source != anchor.GetProperty("source").GetString()) return null;
+        return VerifiedNativeBounds(recording, alignment, proof.Map, proof.FrameClientUs);
     }
 
     private static IResult ZeroError(int status, string reason, string error) =>

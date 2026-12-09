@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Security.Cryptography;
+using System.Runtime.InteropServices;
+using Microsoft.AspNetCore.Http;
 using System.Text.Json;
 using ObstacleTimer.Core;
 
@@ -9,16 +11,30 @@ namespace ObstacleTimer.Desktop;
 
 // Pairing material is delivered only over the already trusted Apple USB
 // documents service, never by an unauthenticated LAN discovery endpoint.
-public sealed class UsbConnectionLease(string deviceId,string server,long now)
+public sealed class UsbConnectionLease(string deviceId,string server,long now,string? interfaceId=null)
 {
     public const long LifetimeUs=8_000_000;
+    private readonly CancellationTokenSource revoked = new(TimeSpan.FromMilliseconds(LifetimeUs / 1000));
+    public CancellationToken Cancellation => revoked.Token;
+    public string? InterfaceId { get; } = interfaceId;
+    private IPAddress? peerAddress;
+
+    // Called under the hub gate after validating the interface and local endpoint.
+    internal bool AllowsPeer(IPAddress address, bool mainSocket)
+    {
+        if (peerAddress == null && mainSocket) peerAddress = address;
+        return address.Equals(peerAddress);
+    }
+    public void Revoke() => revoked.Cancel();
+    public CancellationTokenSource Link(CancellationToken request) =>
+        CancellationTokenSource.CreateLinkedTokenSource(request, Cancellation);
     public string DeviceId { get; }=deviceId;
     public string Server { get; }=server;
     public string Token { get; }=Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
     public string Id { get; }=Wire.Id();
     public long SeenUs { get; private set; }=now;
-    public void Seen(long at){if(at>=SeenUs)SeenUs=at;}
-    public bool Allows(long at,bool usbEndpoint)=>usbEndpoint&&at>=SeenUs&&at-SeenUs<LifetimeUs;
+    public void Seen(long at){if(at>=SeenUs && !Cancellation.IsCancellationRequested){SeenUs=at;revoked.CancelAfter(TimeSpan.FromMilliseconds(LifetimeUs / 1000));}}
+    public bool Allows(long at,bool usbEndpoint)=>!Cancellation.IsCancellationRequested&&usbEndpoint&&at>=SeenUs&&at-SeenUs<LifetimeUs;
 }
 
 public sealed partial class TimingHub
@@ -29,26 +45,63 @@ public sealed partial class TimingHub
     private Task? usbHelperTask;
     public string UsbAutoStatus { get; private set; }="打开手机App并插入USB线，等待自动连接";
 
-    private static bool UsbEndpoint(IPAddress? address)
+    private static IPAddress? Ipv4(IPAddress? address) =>
+        address?.IsIPv4MappedToIPv6 == true ? address.MapToIPv4() : address;
+
+    private static IEnumerable<NetworkInterface> UsbInterfaces() =>
+        NetworkInterface.GetAllNetworkInterfaces().Where(n => n.OperationalStatus == OperationalStatus.Up &&
+            n.Description.Contains("Apple Mobile Device Ethernet", StringComparison.OrdinalIgnoreCase));
+
+    [DllImport("iphlpapi.dll")]
+    private static extern uint GetBestInterface(uint destination, out uint index);
+
+    private bool UsbEndpoint(HttpContext context, UsbConnectionLease lease)
     {
-        if(address?.IsIPv4MappedToIPv6==true)address=address.MapToIPv4();
-        return address!=null&&NetworkInterface.GetAllNetworkInterfaces().Any(n=>
-            n.OperationalStatus==OperationalStatus.Up&&n.Description.Contains("Apple Mobile Device Ethernet",StringComparison.OrdinalIgnoreCase)&&
-            n.GetIPProperties().UnicastAddresses.Any(a=>a.Address.Equals(address)));
+        var local = Ipv4(context.Connection.LocalIpAddress);
+        var remote = Ipv4(context.Connection.RemoteIpAddress);
+        var server = new Uri(lease.Server);
+        if (!context.Request.IsHttps || local == null || local.ToString() != server.Host || context.Connection.LocalPort != server.Port ||
+            remote?.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork)
+            return false;
+        // A simulated loopback host has no USB courier. Tests can inject a
+        // lease explicitly to exercise revocation through the real endpoints.
+        if (Simulation && lease.InterfaceId == null && IPAddress.IsLoopback(remote) && IPAddress.IsLoopback(local))
+            return true;
+        if (remote.Equals(local) || !OperatingSystem.IsWindows()) return false;
+        var nic = UsbInterfaces().SingleOrDefault(n => n.Id == lease.InterfaceId);
+        var properties = nic?.GetIPProperties();
+        if (properties?.GetIPv4Properties() is not { } ipv4) return false;
+        uint peer = BitConverter.ToUInt32(remote.GetAddressBytes());
+        // Kestrel's accepted TCP socket exposes addresses but no ingress ifIndex.
+        // Require the leased local address/port, a directly attached peer subnet
+        // and Windows' return route on that same adapter. This cannot attest
+        // ingress for a host configured to forward/spoof traffic across interfaces.
+        return properties.UnicastAddresses.Any(a => a.Address.Equals(local) && a.IPv4Mask != null &&
+            ((peer ^ BitConverter.ToUInt32(a.Address.GetAddressBytes())) & BitConverter.ToUInt32(a.IPv4Mask.GetAddressBytes())) == 0) &&
+            GetBestInterface(peer, out uint index) == 0 && index == (uint)ipv4.Index;
     }
-    private string? UsbServer()
+
+    private (string Server, string InterfaceId)? UsbServer()
     {
-        var addresses=NetworkInterface.GetAllNetworkInterfaces().Where(n=>n.OperationalStatus==OperationalStatus.Up&&
-            n.Description.Contains("Apple Mobile Device Ethernet",StringComparison.OrdinalIgnoreCase))
-            .SelectMany(n=>n.GetIPProperties().UnicastAddresses).Where(a=>a.Address.AddressFamily==System.Net.Sockets.AddressFamily.InterNetwork)
-            .Select(a=>a.Address.ToString()).Distinct().ToArray();
-        return addresses.Length==1?$"https://{addresses[0]}:{HttpsPort}":null;
+        var endpoints = UsbInterfaces().SelectMany(n => n.GetIPProperties().UnicastAddresses
+            .Where(a => a.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+            .Select(a => ($"https://{a.Address}:{HttpsPort}", n.Id))).Distinct().ToArray();
+        return endpoints.Length == 1 ? endpoints[0] : null;
+    }
+
+    private static void CheckRequestLease(HttpContext context)
+    {
+        context.RequestAborted.ThrowIfCancellationRequested();
+        if (context.Items.TryGetValue(typeof(UsbConnectionLease), out var value) && value is UsbConnectionLease lease &&
+            !lease.Allows(Wire.NowUs(), true))
+            throw new OperationCanceledException(lease.Cancellation);
     }
     private void SetUsbStatus(string text){lock(gate){if(UsbAutoStatus==text)return;UsbAutoStatus=text;}NotifyChanged();}
     private void RevokeUsb(string device)
     {
         if(!usbConnections.Remove(device,out var entry))return;
         usbTokens.Remove(entry.Token);tokens.TryRemove(entry.Token,out _);
+        entry.Revoke();
         if(sockets.TryGetValue(device,out var peer)&&peer.IsUsb)peer.Abort();
     }
     private object UsbBootstrap(JsonElement request)
@@ -59,20 +112,21 @@ public sealed partial class TimingHub
         {
             ValidatePhoneBinding(device);
             if(Engine.OnlinePhone is {} online&&online!=device)return new{status="phone-in-use"};
-            string? endpoint=UsbServer();if(endpoint==null)return new{status="waiting-network"};
-            if(!usbConnections.TryGetValue(device,out var lease)||lease.Server!=endpoint)
+            if(UsbServer() is not { } endpoint)
             {
-                RevokeUsb(device);lease=new(device,endpoint,Wire.NowUs());usbConnections[device]=lease;
+                RevokeUsb(device);
+                return new{status="waiting-network"};
+            }
+            if(!usbConnections.TryGetValue(device,out var lease)||lease.Server!=endpoint.Server||lease.InterfaceId!=endpoint.InterfaceId||!lease.Allows(Wire.NowUs(),true))
+            {
+                RevokeUsb(device);lease=new(device,endpoint.Server,Wire.NowUs(),endpoint.InterfaceId);usbConnections[device]=lease;
                 usbTokens[lease.Token]=lease;tokens[lease.Token]=device;
             }
             lease.Seen(Wire.NowUs());
             if(Engine.OnlinePhone==device&&sockets.TryGetValue(device,out var peer)&&peer.IsUsb)
                 return new{status="connected"};
-            string idPath=Path.Combine(DataDirectory,"usb-computer-id");
-            if(!File.Exists(idPath))File.WriteAllText(idPath,Wire.Id());
-            string computer=File.ReadAllText(idPath).Trim();if(!SafeId(computer))throw new DomainException("电脑USB连接标识损坏，请从备份恢复");
-            return new{status="offer",connection=new{version=1,deviceId=device,server=endpoint,token=lease.Token,
-                bootstrapId=lease.Id,computerId=computer,sessionId=Engine.SessionId,
+            return new{status="offer",connection=new{version=1,deviceId=device,server=lease.Server,token=lease.Token,
+                bootstrapId=lease.Id,computerId=ComputerId,sessionId=Engine.SessionId,
                 rootCertificate=Convert.ToBase64String(certificates.Root.RawData),
                 serverCertificate=Convert.ToBase64String(certificates.Server.RawData)}};
         }
@@ -126,7 +180,7 @@ public sealed partial class TimingHub
                     else if(type=="status")
                     {
                         string code=message.GetProperty("code").GetString()??"";
-                        if(code is "waiting-usb" or "multiple-devices")lock(gate)foreach(var device in usbConnections.Keys.ToArray())RevokeUsb(device);
+                        if(code is "waiting-usb" or "multiple-devices" or "trust-required" or "waiting-app" or "invalid-identity")lock(gate)foreach(var device in usbConnections.Keys.ToArray())RevokeUsb(device);
                         SetUsbStatus(UsbStatusText(code));
                     }
                 }

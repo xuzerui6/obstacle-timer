@@ -20,6 +20,14 @@ usbLease.Seen(now+1_000_000);usbLease.Seen(now-1);
 Check(usbLease.Allows(now+UsbConnectionLease.LifetimeUs,true)&&!usbLease.Allows(now+1_000_000+UsbConnectionLease.LifetimeUs,true),"only a fresh physical USB observation renews the connection lease");
 var newUsbLease=new UsbConnectionLease("phone",usbLease.Server,now);
 Check(newUsbLease.Token!=usbLease.Token&&newUsbLease.Id!=usbLease.Id&&newUsbLease.Token.Length==64,"restart issues fresh unpredictable USB credentials without modifying race records");
+using (var hfrCancellation = usbLease.Link(CancellationToken.None))
+using (var uploadCancellation = usbLease.Link(CancellationToken.None))
+{
+    usbLease.Revoke();
+    usbLease.Seen(now + 2_000_000);
+    Check(hfrCancellation.IsCancellationRequested && uploadCancellation.IsCancellationRequested &&
+        !usbLease.Allows(now + 2_000_001, true), "USB revocation cancels both admissions and cannot be renewed under the old token");
+}
 Check(parsed.Channel == "C0" && parsed.DeviceTimeUs == 86_399_999_900 && !parsed.Manual, "hardware C0 and 100us precision");
 Check(Impulse("0015 c0M 15:43:55,62 00").Manual, "manual marker retained");
 Check(Impulse("?0001 C0M 12:34:54.09   00").DeviceTimeUs == 45_294_090_000, "actual captured Timy3 question-mark C0M row");
@@ -208,5 +216,6 @@ NativeAutoSyncTests.Run(Check);
 await ClosedFinishReviewTests.Run(Check,Reject);
 await NativeWorkflowTests.Run(Check, automatic: true);
 await HighFrameRateTests.Run(Check);
+await UsbLeaseTests.Run(Check);
 await HeatManagementTests.Run(Check, Reject);
 Console.WriteLine($"\n{passed} checks passed. Test data: {directory}");

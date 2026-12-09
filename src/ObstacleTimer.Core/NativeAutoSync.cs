@@ -20,7 +20,7 @@ public sealed record NativeAutoSync(double OffsetUs, double RttUs, double Jitter
             values.OrderBy(Rtt).ThenBy(s => s.T4).ThenBy(s => s.Id, StringComparer.Ordinal);
         var all = source.ToArray();
         if (now <= 0 || now > 9_000_000_000_000_000 || all.Length > 120 ||
-            all.Any(s => string.IsNullOrEmpty(s.Id) || string.IsNullOrEmpty(s.Proof)) ||
+            all.Any(s => s == null || string.IsNullOrEmpty(s.Id) || string.IsNullOrEmpty(s.Proof)) ||
             all.Select(s => s.Id).Distinct(StringComparer.Ordinal).Count() != all.Length) return null;
         var history = all.Where(s => s.T1 > 0 && s.T2 > 0 && s.T3 >= s.T2 && s.T4 >= s.T1 &&
             s.T3 <= 9_000_000_000_000_000 && s.T4 <= now && now - s.T4 <= 60_000_000 && Rtt(s) is >= 0 and <= 2_000_000).ToArray();
@@ -29,8 +29,11 @@ public sealed record NativeAutoSync(double OffsetUs, double RttUs, double Jitter
         var offsets = recent.Select(Offset).Order().ToArray();
         double offset = offsets[2], rtt = recent.Min(Rtt), jitter = offsets[4] - offsets[0];
         var buckets = history.GroupBy(s => (now - s.T4) / 2_000_000).Select(g => Best(g).First()).ToArray();
-        // At most 36 signed samples per map instead of copying 120 on every tick.
-        var evidence = buckets.Concat(recent).DistinctBy(s => s.Id).OrderBy(s => s.T4).ThenBy(s => s.Id, StringComparer.Ordinal).ToArray();
+        // Preserve the newest qualified observations even when lower-RTT bucket
+        // winners are older. They are independent evidence of support near P0.
+        var support = history.Where(s => now - s.T4 <= NativeClockPrecision.SupportAgeUs && Rtt(s) <= NativeClockPrecision.MaxRttUs)
+            .OrderByDescending(s => s.T4).ThenBy(s => s.Id, StringComparer.Ordinal).Take(3);
+        var evidence = buckets.Concat(recent).Concat(support).DistinctBy(s => s.Id).OrderBy(s => s.T4).ThenBy(s => s.Id, StringComparer.Ordinal).ToArray();
         var points = buckets.Where(s => Rtt(s) <= Math.Min(100_000, rtt + 1_000)).OrderBy(Mid).ToArray();
         long span = points.Length == 0 ? 0 : (long)Math.Floor(Mid(points[^1]) - Mid(points[0]));
         double drift = 0, residual = 0;
@@ -55,5 +58,78 @@ public sealed record NativeAutoSync(double OffsetUs, double RttUs, double Jitter
             }
         }
         return new(offset, rtt, jitter, drift, residual, span, state, evidence);
+    }
+}
+
+// Initial precision gates pending bench refill. Times are in microseconds.
+// Keep the iPhone readiness mirror in NativeClockPrecision synchronized.
+public sealed record NativeSyncBounds(string Version, string ClockEpoch, double AsymmetryUs,
+    double FitToSupportUs, double AgeRateUs, double MarginUs, double PredictionUs,
+    double RateBoundPpm, long MaxDurationUs)
+{
+    public bool SupportsDuration(long durationUs) =>
+        Version == NativeClockPrecision.Version && !string.IsNullOrEmpty(ClockEpoch) &&
+        AsymmetryUs == NativeClockPrecision.AsymmetryBudgetUs && FitToSupportUs == NativeClockPrecision.FitBudgetUs &&
+        AgeRateUs is >= 0 and <= NativeClockPrecision.RateBudgetUs && MarginUs == NativeClockPrecision.MarginUs &&
+        PredictionUs is > 0 and <= NativeClockPrecision.PredictionLimitUs &&
+        Math.Abs(PredictionUs - (AsymmetryUs + FitToSupportUs + AgeRateUs + MarginUs)) <= .001 &&
+        RateBoundPpm > 0 && double.IsFinite(RateBoundPpm) &&
+        durationUs >= 0 && durationUs <= MaxDurationUs && durationUs * RateBoundPpm / 1_000_000 <= NativeClockPrecision.RateBudgetUs;
+}
+
+public static class NativeClockPrecision
+{
+    public const string Version = "native-clock-gate-initial-v1";
+    public const int MinimumPoints = 10;
+    public const long MinimumSpanUs = 20_000_000, MaximumSpanUs = 60_000_000, MaximumGapUs = 5_000_000, SupportAgeUs = 1_000_000;
+    public const double MaxRttUs = 1_500, MaxSpreadUs = 500, FitBudgetUs = 350, RateBudgetUs = 250,
+        MarginUs = 150, PredictionLimitUs = 1_500, MaxHardwareDriftPpm = 200;
+    public const double AsymmetryBudgetUs = MaxRttUs / 2;
+
+    public static double Rtt(SignedSyncSample s) => ((double)s.T4 - s.T1) - ((double)s.T3 - s.T2);
+    public static double Mid(SignedSyncSample s) => s.T1 + ((double)s.T4 - s.T1) / 2;
+    public static double Offset(SignedSyncSample s) => (((double)s.T2 - s.T1) + ((double)s.T3 - s.T4)) / 2;
+    public static bool IsStep(SignedSyncSample before, SignedSyncSample after) =>
+        Mid(after) >= Mid(before) &&
+        Math.Abs(Offset(after) - Offset(before)) > MaxRttUs + FitBudgetUs + MaxHardwareDriftPpm / 1_000_000 * (Mid(after) - Mid(before));
+
+    public static long? StepBoundary(IEnumerable<SignedSyncSample> samples)
+    {
+        var ordered = samples.Where(s => Rtt(s) is >= 0 and <= MaxRttUs).DistinctBy(s => s.Id).OrderBy(Mid).ToArray();
+        foreach (var (before, after) in ordered.Zip(ordered.Skip(1)))
+            if (IsStep(before, after)) return before.T4;
+        return null;
+    }
+
+    public static NativeSyncBounds? Check(NativeAutoSync fit, long sampledUs, long frameUs, string epoch)
+    {
+        if (fit.DriftState != "tracking" || string.IsNullOrEmpty(epoch) || fit.FitResidualUs > FitBudgetUs ||
+            fit.JitterUs > MaxSpreadUs || fit.SampleSpanUs is < MinimumSpanUs or > MaximumSpanUs ||
+            StepBoundary(fit.Samples) != null) return null;
+
+        // Reconstruct the fit inputs, including their RTTs. A low minimum RTT
+        // cannot qualify a fit that actually relied on higher-RTT observations.
+        var points = fit.Samples.GroupBy(s => (sampledUs - s.T4) / 2_000_000)
+            .Select(bucket => bucket.OrderBy(Rtt).ThenBy(s => s.T4).ThenBy(s => s.Id, StringComparer.Ordinal).First())
+            .Where(s => Rtt(s) <= Math.Min(100_000, fit.RttUs + 1_000)).OrderBy(Mid).ToArray();
+        if (points.Length < MinimumPoints || points.Any(s => Rtt(s) is < 0 or > MaxRttUs) ||
+            points.Zip(points.Skip(1)).Any(p => Mid(p.Second) - Mid(p.First) > MaximumGapUs)) return null;
+        var recent = fit.Samples.Where(s => sampledUs - s.T4 <= MaximumGapUs)
+            .OrderBy(Rtt).ThenBy(s => s.T4).ThenBy(s => s.Id, StringComparer.Ordinal).Take(5);
+        if (recent.Any(s => Rtt(s) is < 0 or > MaxRttUs)) return null;
+        var support = fit.Samples.Where(s => Rtt(s) is >= 0 and <= MaxRttUs && Math.Abs(Mid(s) - frameUs) <= SupportAgeUs)
+            .OrderBy(s => Math.Abs(Mid(s) - frameUs)).ToArray();
+        if (support.Length == 0 || support.Max(Offset) - support.Min(Offset) > MaxSpreadUs) return null;
+
+        double fitToSupport = Math.Abs(Offset(support[0]) - (fit.OffsetUs + fit.DriftPpm / 1_000_000 * (Mid(support[0]) - sampledUs)));
+        if (fitToSupport > FitBudgetUs) return null;
+        // Fixed-zero PTS does not correct rate. Bound even the measured drift,
+        // plus the endpoint uncertainty over the observed fit baseline.
+        double rate = Math.Abs(fit.DriftPpm) + 2 * (AsymmetryBudgetUs + FitBudgetUs) / fit.SampleSpanUs * 1_000_000;
+        double age = rate / 1_000_000 * Math.Abs(Mid(support[0]) - frameUs);
+        double prediction = AsymmetryBudgetUs + FitBudgetUs + age + MarginUs;
+        if (!double.IsFinite(rate) || !double.IsFinite(prediction) || age > RateBudgetUs || prediction > PredictionLimitUs) return null;
+        return new(Version, epoch, AsymmetryBudgetUs, FitBudgetUs, age, MarginUs, prediction, rate,
+            (long)Math.Floor(RateBudgetUs / rate * 1_000_000));
     }
 }

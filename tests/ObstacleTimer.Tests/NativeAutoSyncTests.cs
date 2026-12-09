@@ -62,6 +62,23 @@ internal static class NativeAutoSyncTests
         var legacy = JsonSerializer.SerializeToElement(new { offsetUs = 12345 });
         check(NativeClockMapping.OffsetAt(legacy, now) == 12345,
             "legacy recorded mapping semantics remain unchanged");
+        var tight = raw.Select(s => s with { T2=s.T2-500,T3=s.T3-500,T4=s.T4-1000 }).ToArray();
+        long tightNow=tight[^1].T4;
+        var tightFit=NativeAutoSync.Estimate(tight,tightNow)!;
+        var bounds=NativeClockPrecision.Check(tightFit,tightNow,tightNow,"fixture-epoch");
+        check(bounds is { PredictionUs: <=1500 } && !bounds.SupportsDuration(bounds.MaxDurationUs+1),
+            "replayed tracking fit supplies a finite P0 and duration budget");
+        check(NativeClockPrecision.Check(fit,now,now,"fixture-epoch")==null &&
+            NativeClockPrecision.Check(warm,now,now,"fixture-epoch")==null &&
+            NativeClockPrecision.Check(tightFit,tightNow,tightNow+1_001_000,"fixture-epoch")==null,
+            "high RTT support, collecting maps and stale support never qualify a new zero");
+        var jumped = tight[^1] with { Id="step", T2=tight[^1].T2+8_000, T3=tight[^1].T3+8_000 };
+        check(NativeClockPrecision.StepBoundary([..tight,jumped]) == tightNow,
+            "signed-support clock step at a matching frame timestamp terminates the old epoch");
+        var mixed=tight.Select((s,i)=>i<80?s with{T2=s.T2+400,T3=s.T3+400,T4=s.T4+800}:s).ToArray();
+        var mixedFit=NativeAutoSync.Estimate(mixed,tightNow)!;
+        check(mixedFit.RttUs<=1500 && NativeClockPrecision.Check(mixedFit,tightNow,tightNow,"fixture-epoch")==null,
+            "one low RTT cannot certify higher RTT samples that the fit relied on");
         var minus = NativeAutoSync.Estimate(Enumerable.Range(0, 120).Select(i => Sample(i, -125)), now)!;
         check(minus.DriftState == "tracking" && Math.Abs(minus.DriftPpm + 125) < .1,
             "negative drift and fractional sample offsets remain numerically stable");

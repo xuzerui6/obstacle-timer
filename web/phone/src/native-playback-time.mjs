@@ -7,7 +7,7 @@ export function nativePlaybackTime(data,seconds){
  const target=Math.round(seconds*1e6);if(!Number.isSafeInteger(target)||target<pts[0])return missing('尚未定位到原片帧');
  let low=0,high=pts.length;while(low<high){const mid=(low+high)>>1;if(pts[mid]<=target)low=mid+1;else high=mid;}const index=Math.max(0,low-1),client=times[index];
  if(!Number.isSafeInteger(client)||client<=0||a.invalidFromClientUs!=null&&client>=a.invalidFromClientUs)return missing(a.invalidReason??'录像时钟会话已中断');
- const maps=(a.maps??[]).filter(m=>m.sessionId===a.sessionId&&m.samples?.length>=5&&Math.abs(client-m.sampledClientUs)<=5e6&&Number.isFinite(m.offsetUs)&&m.rttUs>=0&&m.rttUs<=1e5&&m.jitterUs>=0&&m.jitterUs<=2e4);
+ const maps=(a.maps??[]).filter(m=>m.sessionId===a.sessionId&&(!a.clockEpoch||m.clockEpoch===a.clockEpoch&&(a.invalidFromClientUs==null||m.sampledClientUs<a.invalidFromClientUs))&&m.samples?.length>=5&&Math.abs(client-m.sampledClientUs)<=5e6&&Number.isFinite(m.offsetUs)&&m.rttUs>=0&&m.rttUs<=1e5&&m.jitterUs>=0&&m.jitterUs<=2e4);
  maps.sort((x,y)=>Math.abs(client-x.sampledClientUs)-Math.abs(client-y.sampledClientUs));const map=maps[0];if(!map)return missing('所选帧附近缺少有效同步记录');
  if(map.algorithm!=null&&(map.algorithm!=='auto-clock-offset-drift-v1'||!Number.isFinite(map.driftPpm)||Math.abs(map.driftPpm)>200))return missing('自动对时记录无效，需重新核验');
  const offset=map.offsetUs+(map.algorithm==='auto-clock-offset-drift-v1'?map.driftPpm/1e6*(client-map.sampledClientUs):0);

@@ -25,6 +25,13 @@ internal static class NativePhoneTests
             var session=await State(client,"/api/native/session");check(session.GetProperty("protocol").GetInt32()==1&&session.GetProperty("transport").GetProperty("kind").GetString()!="usb-ethernet","loopback simulation is never mislabeled as a verified USB cable");
             hub.Engine.OnlinePhone="phone";var athlete=hub.AddAthlete("N","native fixture","");var heat=hub.PrepareHeat([athlete.Id],"native fixture",new(10000,RoundingMode.Cut,true));
             manifest=manifest with{SessionId=hub.Engine.SessionId,HeatId=heat.Id};
+            var unassociated=manifest with {RecordingId="unassociated-original",HeatId=null,ComputerId=hub.ComputerId};
+            using(var rejected=await client.PostAsync("/api/native/recordings",Json(unassociated with {ComputerId="different-pc"})))
+                check(rejected.StatusCode==HttpStatusCode.Conflict,"unassociated upload rejects another PC even with a valid current session and token");
+            using(var rejected=await client.PostAsync("/api/native/recordings",Json(unassociated with {SessionId="other-pc-session",ComputerId=null})))
+                check(rejected.StatusCode==HttpStatusCode.Conflict && !Directory.Exists(Path.Combine(folder,"native-recordings",unassociated.RecordingId)),
+                    "an unassociated legacy original cannot create an upload or receipt in a foreign session");
+            using(var accepted=await client.PostAsync("/api/native/recordings",Json(unassociated))) accepted.EnsureSuccessStatusCode();
             using(var registered=await client.PostAsync("/api/native/recordings",Json(manifest)))check(registered.IsSuccessStatusCode,"native original registers its immutable heat and owner");
             using(var duplicate=await client.PostAsync("/api/native/recordings",Json(manifest)))check(duplicate.IsSuccessStatusCode,"repeated original registration is idempotent");
             using(var conflict=await client.PostAsync("/api/native/recordings",Json(manifest with{HeatId=null})))check(conflict.StatusCode==HttpStatusCode.Conflict,"same recording ID cannot silently change its heat association");
@@ -67,7 +74,7 @@ internal static class NativePhoneTests
             checkpoint=await State(client,"/api/native/recordings/native-recording/video");check(checkpoint.GetProperty("complete").GetBoolean()&&checkpoint.GetProperty("offset").GetInt64()==video.Length,"computer confirms original only after SHA256 verification");
             using(var replay=await Chunk(client,0,10))check(replay.IsSuccessStatusCode,"replayed completed chunks do not append duplicate bytes");
             using(var original=await client.GetAsync("/api/native-view/recordings/native-recording/video"))check((await original.Content.ReadAsByteArrayAsync()).SequenceEqual(video),"local playback serves the exact verified original");
-            var list=await State(client,"/api/native-view/recordings");check(list.GetArrayLength()==1&&list[0].GetProperty("videoComplete").GetBoolean()&&!list[0].GetProperty("timeEvidenceComplete").GetBoolean(),"original transfer and timing-evidence receipt have separate completion states");
+            var list=await State(client,"/api/native-view/recordings?heatId="+manifest.HeatId);check(list.GetArrayLength()==1&&list[0].GetProperty("videoComplete").GetBoolean()&&!list[0].GetProperty("timeEvidenceComplete").GetBoolean(),"original transfer and timing-evidence receipt have separate completion states");
             async Task UploadJson(string kind,object data){byte[] body=JsonSerializer.SerializeToUtf8Bytes(data,Wire.Json);string sha=Convert.ToHexString(SHA256.HashData(body)).ToLowerInvariant();using var uploaded=await client.PostAsync($"/api/native/recordings/native-recording/{kind}?offset=0&length={body.Length}&sha256={sha}",new ByteArrayContent(body));uploaded.EnsureSuccessStatusCode();}
             await UploadJson("frames",new{cameraMappingVerified=true,framePtsUs=new long[]{0,8333,16667},frameClientUs=new long[]{1000000,1008333,1016667}});
             using(var framesOnly=await client.GetAsync("/api/native-view/recordings/native-recording/timing")){framesOnly.EnsureSuccessStatusCode();var data=JsonDocument.Parse(await framesOnly.Content.ReadAsStringAsync()).RootElement;check(data.GetProperty("frames").GetProperty("framePtsUs").GetArrayLength()==3&&data.GetProperty("alignment").ValueKind==JsonValueKind.Null,"manual frame index remains available while clock alignment is missing; elapsed cannot be fabricated");}
@@ -106,7 +113,7 @@ internal static class NativePhoneTests
             var zeroRequest=new TimingHub.NativeZeroSubmission("zero-fixture",8333,0);
             var zeroPath="/api/native-view/recordings/native-recording/zeros";
             using(var saved=await client.PostAsync(zeroPath,Json(zeroRequest))){saved.EnsureSuccessStatusCode();var z=JsonDocument.Parse(await saved.Content.ReadAsStringAsync()).RootElement;
-                check(z.GetProperty("deviceUs").GetInt64()==43200008333L&&z.GetProperty("proof").GetProperty("frameClientUs").GetInt64()==1008333&&z.GetProperty("timingEvidenceHash").GetString()!.Length==64,"zero frame freezes its historical T0, archived mapping/USB proof and evidence hash, not replay-current clock");}
+                check(z.GetProperty("deviceUs").GetInt64()==43200008333L&&z.GetProperty("proof").GetProperty("frameClientUs").GetInt64()==1008333&&z.GetProperty("timingEvidenceHash").GetString()!.Length==64&&!z.TryGetProperty("syncBounds",out _),"zero frame freezes its historical T0, archived mapping/USB proof and evidence hash, not replay-current clock");}
             using(var repeated=await client.PostAsync(zeroPath,Json(zeroRequest)))check(repeated.IsSuccessStatusCode,"zero request replay is idempotent");
             using(var conflict=await client.PostAsync(zeroPath,Json(zeroRequest with{FramePtsUs=16667})))
                 check(conflict.StatusCode==HttpStatusCode.Conflict&&JsonDocument.Parse(await conflict.Content.ReadAsStringAsync()).RootElement.GetProperty("reason").GetString()=="request-content-conflict",

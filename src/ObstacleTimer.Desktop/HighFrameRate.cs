@@ -70,6 +70,8 @@ public sealed partial class TimingHub
         if(phone!=Engine.OnlinePhone||session!=Engine.SessionId){c.Response.StatusCode=409;return;}
         if(!c.WebSockets.IsWebSocketRequest){c.Response.StatusCode=400;return;}
         using var ws=await c.WebSockets.AcceptWebSocketAsync();
+        using var abortOnCancel = c.RequestAborted.Register(ws.Abort);
+        CheckRequestLease(c);
         Interlocked.Exchange(ref hfrProducer,ws)?.Abort();
         string stream="";long sequence=0,pts=-1;
         try{
@@ -79,6 +81,7 @@ public sealed partial class TimingHub
                 do{part=await ws.ReceiveAsync(buffer,c.RequestAborted);if(part.MessageType==WebSocketMessageType.Close)return;
                     if(part.MessageType!=WebSocketMessageType.Binary||body.Length+part.Count>2*1024*1024)throw new DomainException("高帧率消息无效");body.Write(buffer,0,part.Count);
                 }while(!part.EndOfMessage);
+                CheckRequestLease(c);
                 if(hfrProducer!=ws||phone!=Engine.OnlinePhone||session!=Engine.SessionId)return;
                 long receivedUs=Wire.NowUs();byte[] packet=body.ToArray();var h=ValidateHfrPacket(packet);
                 if(stream!=h.StreamId){if(!h.Key)continue;stream=h.StreamId;sequence=0;pts=-1;}

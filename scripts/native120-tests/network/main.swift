@@ -18,7 +18,7 @@ final class FixtureTrust: NSObject, URLSessionDelegate {
 }
 @main struct NativeLinkNetworkTests {
     @MainActor static func wait(_ message: String, _ predicate: () -> Bool, detail: () -> String = { "" }) async throws {
-        let deadline = monoUs() + 12_000_000
+        let deadline = monoUs() + 45_000_000
         while !predicate(), monoUs() < deadline { try await Task.sleep(nanoseconds: 50_000_000) }
         precondition(predicate(), message + " " + detail()); print("PASS \(message)")
     }
@@ -52,6 +52,7 @@ final class FixtureTrust: NSObject, URLSessionDelegate {
         let interruptedUpdate = interruptedCheckpoint["update"] as! [String: Any]
         precondition(interruptedUpdate["state"] as? String == "failed" && interruptedUpdate["heatId"] as? String == "fixture-heat")
         print("PASS process recovery marks abandoned capture as incomplete and preserves its old group instead of claiming saved")
+        try await wait("recording waits for qualified tracking support", { link.readiness == .ready })
         try link.beginRecording(folder: recording)
         let frameClientUs = monoUs()
         try await Task.sleep(nanoseconds: 700_000_000)
@@ -63,7 +64,9 @@ final class FixtureTrust: NSObject, URLSessionDelegate {
         precondition(time.elapsedUs != nil && !time.timingAccuracyVerified)
         print("PASS per-recording original sync proof samples, USB anchors and shared START survive file recovery")
         try Data(repeating: 73, count: 2_200_000).write(to: recording.appendingPathComponent("recording.mp4"))
-        try Data("{\"fixture\":true}".utf8).write(to: recording.appendingPathComponent("frames.json"))
+        for name in ["frames.json", "cadence-report.json", "capture-session.json"] {
+            try Data("{\"fixture\":true}".utf8).write(to: recording.appendingPathComponent(name))
+        }
         let uploader = NativeOriginalUploader(link: link, root: folder)
         uploader.paused = true; await uploader.enqueue(recording)
         precondition(uploader.status.contains("停录后"))

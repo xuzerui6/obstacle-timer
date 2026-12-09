@@ -117,12 +117,12 @@ public sealed partial class RaceEngine(string sessionId, Func<long>? now = null)
         return result;
     }
 
-    public void SetStatus(string runId, RunState state, string note)
+    public void SetStatus(string runId, RunState state, string note, int? expectedHeatVersion = null, int? expectedRunRevision = null)
     {
         if (state is not (RunState.Dns or RunState.Dnf or RunState.Dsq or RunState.Cancelled)) throw new DomainException("状态不允许人工设置");
         var run = Get(runId);
         if (run.HeatDeleted) throw new DomainException("本组已删除，请先恢复组次");
-        if (run.HeatId != null) { SetHeatRunStatus(run, state, note); return; }
+        if (run.HeatId != null) { SetHeatRunStatus(run, state, note, expectedHeatVersion, expectedRunRevision); return; }
         run.Revisions.Add(new ResultRevision(run.Revision + 1, Wire.Id(), state.ToString().ToLowerInvariant(),
             null, null, null, run.LatestSubmission?.EvidenceId, note, DateTimeOffset.UtcNow,
             run.LatestSubmission?.VideoMime ?? "video/mp4", run.LatestSubmission?.TimingMethod ?? "native"));

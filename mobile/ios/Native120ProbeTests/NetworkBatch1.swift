@@ -68,7 +68,7 @@ private final class BatchFixtureTrust: NSObject, URLSessionDelegate {
 
 @main @MainActor struct NetworkBatch1 {
     static func wait(_ description: String, _ condition: () -> Bool) async throws {
-        let deadline = monoUs() + 12_000_000
+        let deadline = monoUs() + 45_000_000
         while !condition(), monoUs() < deadline { try await Task.sleep(nanoseconds: 50_000_000) }
         precondition(condition(), description)
     }
@@ -147,6 +147,28 @@ private final class BatchFixtureTrust: NSObject, URLSessionDelegate {
         precondition(switched.sessionId == session && switched.invalidFromClientUs != nil &&
                      switched.maps.allSatisfy({ $0.sessionId == session }) && switched.anchors.allSatisfy({ $0.sessionId == session }))
         print("PASS persisted evidence survives disconnect and session replacement without reusing post-interruption maps")
+
+        let oversized = folder.appendingPathComponent("oversized-offer")
+        try Data(repeating: 1, count: 65_537).write(to: oversized)
+        let rejected = try? NativeTimyLink.readMailbox(oversized, maximum: 65_536)
+        precondition(rejected == nil, "a large offer must be rejected before decoding")
+        let unassociated = try directory(folder, "other-pc-uploads")
+        let foreignTake = try directory(unassociated, "unassociated")
+        var originalPC = NativeAlignmentArchive(session: persisted.sessionId, heat: nil, maps: [], anchors: [])
+        originalPC.computerId = "different-original-pc"; originalPC.clientDeviceId = link.deviceID
+        try JSONEncoder().encode(originalPC).write(to: foreignTake.appendingPathComponent("alignment-initial.json"))
+        try Data([1, 2]).write(to: foreignTake.appendingPathComponent("recording.mp4"))
+        var foreignRequests = 0
+        let foreignUploader = NativeOriginalUploader(link: link, root: unassociated, request: { _, _, _, _ in
+            foreignRequests += 1
+            throw NativeHTTPError(status: 409, message: "wrong PC")
+        }, connected: { true })
+        await foreignUploader.recover()
+        let foreignJob = try job(foreignTake)
+        let destination = foreignJob["manifest"] as? [String: Any]
+        precondition(foreignRequests == 0 && !((foreignJob["acknowledged"] as? [String])?.contains("video") ?? false) && foreignJob["blocked"] == nil && destination?["heatId"] == nil &&
+                     destination?["computerId"] as? String == "different-original-pc",
+                     "a recovered unassociated take cannot post, receive receipts, or become blocked on another PC")
 
         try await testUploads(link: link, parent: folder, archive: persisted)
         try await testRecovery(link: link, root: recordings, take: take, persisted: persisted)

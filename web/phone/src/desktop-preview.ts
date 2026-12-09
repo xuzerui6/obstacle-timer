@@ -618,7 +618,7 @@ function locatePhotocell(runId:string){
  if(videoZero&&(videoZero.requestId!==workspaceData?.zeroId||videoZero.proof?.start?.eventId!==workspaceData?.startEventId))
   return blocked('开始画面或本组起跑已改变，请重新打开录像核对。');
  if(original.readyState<2)return blocked('录像画面还未加载完成，请稍后再定位。');
- const location=photocellLocation(timing,videoZero,member?.photocellDeviceUs);
+ const location=photocellLocation(timing,videoZero,member?.photocellDeviceUs,workspaceData?.startEventId??null);
  if(location.ptsUs==null)return blocked(member?.photocellBlockReason||location.reason);
  if(location.ptsUs/1e6>=original.duration)return blocked('光电时间超出了这段录像的可播放范围，请核对原片。');
  seekTo(location.ptsUs/1e6);
@@ -691,7 +691,7 @@ function renderAdoption(){
  const select=document.querySelector<HTMLSelectElement>('#adoption-review')!,previous=select.value;select.replaceChildren();
  const rows=manualRows.filter(r=>r.runId===manualRunner.value).reverse();for(const r of rows){const o=document.createElement('option');o.value=r.requestId;o.textContent=`第${r.version}次 · ${r.elapsedUs==null?'时间待检查':(r.elapsedUs/1e6).toFixed(3)+'秒'}`;select.append(o);}if([...select.options].some(o=>o.value===previous))select.value=previous;
  const member=workspaceData?.results?.find((r:any)=>r.runId===manualRunner.value),chosen=rows.find(r=>r.requestId===select.value);
- document.querySelector<HTMLButtonElement>('#adopt-review')!.disabled=adopting||savingManual||!!pendingAdoption||!chosen||chosen.elapsedUs==null||chosen.timingMethod!=='fixed-zero-pts-v1'||['dns','dnf','dsq','cancelled'].includes(member?.state)||member?.adopted?.reviewId===chosen.requestId;
+ document.querySelector<HTMLButtonElement>('#adopt-review')!.disabled=adopting||savingManual||!!pendingAdoption||!chosen||chosen.elapsedUs==null||chosen.precisionEligible===false||chosen.timingMethod!=='fixed-zero-pts-v1'||['dns','dnf','dsq','cancelled'].includes(member?.state)||member?.adopted?.reviewId===chosen.requestId;
  document.querySelector<HTMLButtonElement>('#revoke-review')!.disabled=adopting||savingManual||!!pendingAdoption||member?.source!=='manual-video';
  document.querySelector<HTMLButtonElement>('#restore-manual-runner')!.disabled=adopting||savingManual||!!pendingAdoption||!['dns','dnf','dsq','cancelled'].includes(member?.state);
  document.querySelector<HTMLButtonElement>('#adopt-manual-backup')!.disabled=adopting||savingManual||!!pendingAdoption||member?.backupElapsedUs==null||['dns','dnf','dsq','cancelled'].includes(member?.state);

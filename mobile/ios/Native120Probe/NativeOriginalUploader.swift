@@ -7,14 +7,15 @@ private struct NativeUploadManifest: Codable, Equatable {
     let recordingId: String, deviceId: String, sessionId: String
     let heatId: String?
     let createdUtc: String
+    var computerId: String? = nil
 }
 private struct NativeUploadFile: Codable, Equatable {
     let kind: String, name: String, length: Int64, sha256: String
 }
 private struct NativeUploadJob: Codable {
     // Jobs from before this marker could acknowledge a full but unverified .part.
-    static let explicitReceiptVersion = 1
-    let manifest: NativeUploadManifest
+    static let explicitReceiptVersion = 2
+    var manifest: NativeUploadManifest
     var files: [NativeUploadFile]
     var acknowledged: Set<String>
     var receiptVersion: Int? = explicitReceiptVersion
@@ -107,7 +108,18 @@ private struct NativeUploadJob: Codable {
             let date = (try? folder.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date()
             job = NativeUploadJob(manifest: NativeUploadManifest(recordingId: folder.lastPathComponent,
                 deviceId: archive.clientDeviceId ?? link.deviceID, sessionId: archive.sessionId, heatId: archive.heatId,
-                createdUtc: ISO8601DateFormatter().string(from: date)), files: [], acknowledged: [])
+                createdUtc: ISO8601DateFormatter().string(from: date), computerId: archive.computerId), files: [], acknowledged: [])
+        }
+        // A legacy take can only be attributed using its own archive, or while
+        // still connected to the exact capture session. Never infer from an IP.
+        if job.manifest.computerId == nil {
+            job.manifest.computerId = alignment?.0.computerId ??
+                (job.manifest.sessionId == link.sessionID ? link.computerID : nil)
+            if job.manifest.computerId != nil {
+                job.acknowledged.removeAll()
+                job.blocked = nil; job.attempts = nil; job.hashFailures = nil; job.retryAfter = nil
+                try JSONEncoder().encode(job).write(to: jobFile, options: .atomic)
+            }
         }
         guard job.manifest.deviceId == link.deviceID else {
             if !paused { status = "原片属于另一客户端身份，本机文件保留" }
@@ -223,7 +235,7 @@ private struct NativeUploadJob: Codable {
                 guard FileManager.default.fileExists(atPath: jobFile.path) else { continue }
                 do {
                     var job = try load(jobFile)
-                    guard job.manifest.deviceId == link.deviceID, job.blocked == nil,
+                    guard matchesDestination(job), job.blocked == nil,
                           (job.retryAfter ?? .distantPast) <= Date() else { continue }
                     let files = job.files.filter { ($0.kind == "video") == largePhase && !job.acknowledged.contains($0.kind) }
                     guard !files.isEmpty else { continue }
@@ -244,12 +256,18 @@ private struct NativeUploadJob: Codable {
                             : "此原片缺少部分必需记录；现有文件已获电脑完整确认"
                     }
                 } catch {
-                    guard pairing == link.pairingRevision else { return }
+                    guard pairing == link.pairingRevision, connected(),
+                          let job = try? load(jobFile), matchesDestination(job) else { return }
                     updateFailure(error, jobFile: jobFile)
                 }
                 activeUpload = nil; refreshQueue()
             }
         }
+    }
+
+    private func matchesDestination(_ job: NativeUploadJob) -> Bool {
+        guard job.manifest.deviceId == link.deviceID, let destination = job.manifest.computerId else { return false }
+        return destination == link.computerID
     }
 
     private func hasReceipt(_ value: [String: Any]) -> Bool {
@@ -260,7 +278,7 @@ private struct NativeUploadJob: Codable {
     private func upload(_ file: NativeUploadFile, job: NativeUploadJob, folder: URL, pairing: Int) async throws -> Bool {
         let base = "/api/native/recordings/\(job.manifest.recordingId)/\(file.kind)"
         let checkpoint = try await request(base, "GET", nil, "application/json")
-        guard pairing == link.pairingRevision else { return false }
+        guard pairing == link.pairingRevision, matchesDestination(job) else { return false }
         if let hash = checkpoint["sha256"] as? String, hash != file.sha256 {
             throw NativeHTTPError(status: 409, message: "原片校验版本冲突，双方文件保留")
         }
@@ -278,14 +296,14 @@ private struct NativeUploadJob: Codable {
         let input = try FileHandle(forReadingFrom: folder.appendingPathComponent(file.name)); defer { try? input.close() }
         try input.seek(toOffset: UInt64(offset))
         while offset < file.length {
-            guard !paused, connected(), pairing == link.pairingRevision, file.kind != "video" || !smallPending else { return false }
+            guard !paused, connected(), matchesDestination(job), pairing == link.pairingRevision, file.kind != "video" || !smallPending else { return false }
             let count = Int(min(1_048_576, file.length - offset))
             guard let bytes = try input.read(upToCount: count), bytes.count == count else {
                 throw failure("本机原片被截断，未删除任何文件")
             }
             let result = try await request(base + "?offset=\(offset)&length=\(file.length)&sha256=\(file.sha256)",
                                            "POST", bytes, "application/octet-stream")
-            guard pairing == link.pairingRevision else { return false }
+            guard pairing == link.pairingRevision, matchesDestination(job) else { return false }
             let next = (result["offset"] as? NSNumber)?.int64Value
             // A concurrent verification can return the full receipt after GET.
             if hasReceipt(result), next == file.length { return true }
@@ -329,6 +347,10 @@ private struct NativeUploadJob: Codable {
         var issue: String?
         for folder in folders {
             guard let job = try? load(folder.appendingPathComponent("transfer-job.json")), job.manifest.deviceId == link.deviceID else { continue }
+            guard matchesDestination(job) else {
+                if job.pending { issue = issue ?? "部分原片等待原电脑连接；手机文件保留" }
+                continue
+            }
             if let blocked = job.blocked { issue = issue ?? blocked; continue }
             guard job.pending, entries.count < 100 else { continue }
             let id = job.manifest.recordingId, session = job.manifest.sessionId

@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using ObstacleTimer.Core;
@@ -9,9 +10,10 @@ namespace ObstacleTimer.Desktop;
 public sealed partial class TimingHub
 {
     public sealed record NativeReviewSubmission(string RequestId,string RunId,long FramePtsUs,int ExpectedVersion,string Note,string ImageBase64,string? ZeroId=null,int? ZeroVersion=null,int? DisplayRotation=null,double? FinishLine=null);
-    public sealed record NativeManualReview(string RequestId,string RecordingId,string RunId,long FramePtsUs,int Version,string Note,string ImageSha256,string RequestHash,long? DeviceUs,long? ElapsedUs,string Reason,string CreatedUtc,string? ZeroId=null,int? ZeroVersion=null,long? ZeroPtsUs=null,long? ZeroDeviceUs=null,long? RelativeUs=null,string TimingMethod="archived-frame-map-v1",int? DisplayRotation=null,double? FinishLine=null);
+    public sealed record NativeManualReview(string RequestId,string RecordingId,string RunId,long FramePtsUs,int Version,string Note,string ImageSha256,string RequestHash,long? DeviceUs,long? ElapsedUs,string Reason,string CreatedUtc,string? ZeroId=null,int? ZeroVersion=null,long? ZeroPtsUs=null,long? ZeroDeviceUs=null,long? RelativeUs=null,string TimingMethod="archived-frame-map-v1",int? DisplayRotation=null,double? FinishLine=null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? PrecisionEligible=null);
     public sealed record NativeFrameTime(long? DeviceUs,long? ElapsedUs,string Reason,NativeClockProof? Proof=null);
-    public static NativeFrameTime CalculateNativeFrame(JsonElement f,JsonElement a,long framePts)
+    public static NativeFrameTime CalculateNativeFrame(JsonElement f,JsonElement a,long framePts,Func<JsonElement,bool>? acceptMap=null)
     {
         const string unverified="录像时钟映射估算 · 未完成端到端精度验收";
         NativeFrameTime Missing(string why)=>new(null,null,why);
@@ -24,10 +26,11 @@ public sealed partial class TimingHub
         if(!f.TryGetProperty("cameraMappingVerified",out var valid)||valid.ValueKind!=JsonValueKind.True||!f.TryGetProperty("frameClientUs",out var times)||times.GetArrayLength()!=pts.Length)return Missing("原片帧时钟待核验");
         long client=times[index].GetInt64();
         if(client<=0||a.TryGetProperty("invalidFromClientUs",out var invalid)&&invalid.ValueKind==JsonValueKind.Number&&client>=invalid.GetInt64())return Missing(S(a,"invalidReason").Length>0?S(a,"invalidReason"):"录像时钟会话已中断");
-        string session=S(a,"sessionId");
+        string session=S(a,"sessionId"),epoch=S(a,"clockEpoch");
         if(!a.TryGetProperty("maps",out var mapArray))return Missing("所选帧附近缺少有效同步记录");
-        var maps=mapArray.EnumerateArray().Where(m=>S(m,"sessionId")==session&&m.TryGetProperty("samples",out var samples)&&samples.ValueKind==JsonValueKind.Array&&samples.GetArrayLength()>=5&&
+        var maps=mapArray.EnumerateArray().Where(m=>S(m,"sessionId")==session&&(epoch.Length==0||S(m,"clockEpoch")==epoch&&(N(a,"invalidFromClientUs")==0||N(m,"sampledClientUs")<N(a,"invalidFromClientUs")))&&m.TryGetProperty("samples",out var samples)&&samples.ValueKind==JsonValueKind.Array&&samples.GetArrayLength()>=5&&
             Math.Abs((double)client-N(m,"sampledClientUs"))<=5_000_000&&double.IsFinite(D(m,"offsetUs"))&&D(m,"rttUs") is >=0 and <=100000&&D(m,"jitterUs") is >=0 and <=20000).OrderBy(m=>Math.Abs((double)client-N(m,"sampledClientUs"))).ToArray();
+        if(acceptMap!=null)maps=maps.Where(acceptMap).Take(1).ToArray();
         if(maps.Length==0)return Missing("所选帧附近缺少有效同步记录");
         double mapped=client+NativeClockMapping.OffsetAt(maps[0],client);if(!double.IsFinite(mapped)||mapped<0||mapped>9e15)return Missing("同步记录与自动对时计算不符，需要重新核验");long host=(long)Math.Floor(mapped+.5);
         bool hasStart=a.TryGetProperty("start",out var start)&&start.ValueKind==JsonValueKind.Object;bool v2=N(a,"version")>=2;
@@ -114,11 +117,19 @@ public sealed partial class TimingHub
                 }
 
                 NativeFrameTime time;
+                bool precisionEligible;
                 try
                 {
                     var clock = ReadNativeClock(id);
                     time = zero == null ? CalculateNativeFrame(clock.Index.Frames, clock.Index.Alignment, request.FramePtsUs)
                         : clock.Index.FromZero(zero, request.FramePtsUs);
+                    precisionEligible = zero?.SyncBounds is { } bounds && zero.Proof is { } proof && time.DeviceUs != null &&
+                        clock.Index.PrecisionClientAt(request.FramePtsUs) is long finishClient &&
+                        bounds.SupportsDuration(request.FramePtsUs - zero.FramePtsUs) &&
+                        bounds.SupportsDuration(finishClient - proof.FrameClientUs) &&
+                        (ClockEpochEnd(item, clock.Index.Alignment) is not long epochEnd || finishClient < epochEnd);
+                    if (zero != null && time.DeviceUs != null && !precisionEligible)
+                        time = time with { Reason = "精度待核验：时钟分段或速率误差预算不满足 · " + time.Reason };
                 }
                 catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
                 {
@@ -127,10 +138,11 @@ public sealed partial class TimingHub
                 row = new NativeManualReview(request.RequestId, id, request.RunId, request.FramePtsUs, version + 1,
                     request.Note, imageHash, requestHash, time.DeviceUs, time.ElapsedUs, time.Reason, DateTimeOffset.UtcNow.ToString("O"),
                     zero?.RequestId, zero?.Version, zero?.FramePtsUs, zero?.DeviceUs, zero == null ? null : request.FramePtsUs - zero.FramePtsUs,
-                    zero == null ? "archived-frame-map-v1" : "fixed-zero-pts-v1", request.DisplayRotation, request.FinishLine);
+                    zero == null ? "archived-frame-map-v1" : "fixed-zero-pts-v1", request.DisplayRotation, request.FinishLine, precisionEligible);
                 await WriteReviewImageAsync(path, image, c.RequestAborted);
                 lock (gate)
                 {
+                    if (Engine.GetHeat(item.HeatId!).Deleted) throw new DomainException("本组已删除，请先恢复后保存新判读");
                     // A different original can race for the global request ID.
                     if (store.NativeRows<NativeManualReview>("nativeManualReview", id: request.RequestId).Count != 0)
                         throw new DomainException("判读请求内容冲突，旧记录保留");

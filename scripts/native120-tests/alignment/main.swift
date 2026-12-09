@@ -126,3 +126,13 @@ for endpoint in ["http://172.20.10.3:8765", "https://example.com:8766", "https:/
     do { _ = try NativeUsbBootstrap.parse(JSONEncoder().encode(invalid), deviceID: "phone"); fatalError("unsafe USB endpoint accepted") }
     catch { print("PASS non-USB endpoint metadata rejected") }
 }
+
+// Readiness applies the stricter native gate while old recordings still replay.
+let qualified = driftSamples.map {
+    NativeSyncSample(id: $0.id, proof: $0.proof, t1: $0.t1, t2: $0.t2 - 500, t3: $0.t3 - 500, t4: $0.t4 - 1_000)
+}
+let qualifiedNow = qualified.last!.t4
+let qualifiedMap = NativeClockMap.make(session: session, samples: qualified, now: qualifiedNow, epoch: "gate-fixture")!
+check(qualifiedMap.usable, "qualified continuous tracking can arm native capture")
+check(!qualifiedMap.usable(at: qualifiedNow + 1_001_000) && !fit.usable && !warmFit.usable && !map.usable,
+      "stale support, high RTT, collecting and legacy mappings cannot arm native capture")

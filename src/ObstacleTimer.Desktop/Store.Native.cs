@@ -11,10 +11,19 @@ public sealed partial class Store
 
     public NativeManifestIssue[] NativeManifestIssues() => nativeManifestIssues.Values.ToArray();
 
+    internal bool HostedSession(string session)
+    {
+        using var query = db.CreateCommand();
+        query.CommandText = "SELECT 1 FROM events WHERE kind='hostStarted' AND json_extract(json,'$.sessionId')=$session LIMIT 1";
+        query.Parameters.AddWithValue("$session", session);
+        return query.ExecuteScalar() != null;
+    }
+
     internal static bool ValidNativeManifest(TimingHub.NativeRecording row, string directoryId) =>
         TimingHub.SafeId(row.RecordingId) && row.RecordingId == directoryId &&
         TimingHub.SafeId(row.DeviceId) && TimingHub.SafeId(row.SessionId) &&
         (row.HeatId == null || TimingHub.SafeId(row.HeatId)) &&
+        (row.ComputerId == null || TimingHub.SafeId(row.ComputerId)) &&
         DateTimeOffset.TryParse(row.CreatedUtc, out _);
 
     internal static TimingHub.NativeRecording ReadNativeManifest(string path)

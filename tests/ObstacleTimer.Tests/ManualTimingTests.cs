@@ -79,7 +79,7 @@ internal static class ManualTimingTests
             check(missing.Timing!.ElapsedUs==null&&missing.Timing.Reasons.Any(v=>v.Contains("验证")),"forged synchronization preserves evidence as unmapped and cannot supply a time");
             var noAnchor=await Review(http,s with{RequestId="no-anchor",EvidenceId="no-anchor-image",ExpectedReviewRevision=2,TimingEvidence=evidence with{DeviceClockId="unknown"}});
             check(noAnchor.Timing!.ElapsedUs==null,"missing device-clock audit record cannot fabricate a total");
-            hub.SetStatus(run.Id,RunState.Dnf,"明确未完成");
+            hub.SetStatus(run.Id,RunState.Dnf,"明确未完成",hub.Engine.GetHeat(h.Id).Version,hub.Engine.Get(run.Id).Revision);
             saved=s with{RequestId="manual-correction",EvidenceId="correction-image",ExpectedReviewRevision=3,FramePtsUs=3_100_000,TimingEvidence=evidence with{ReferenceFrame=frame with{Source="rvfc-callback-estimate"}}};
             check((await Review(http,saved)).Revision==4&&hub.Engine.Get(run.Id).State==RunState.Dnf&&hub.Engine.Get(run.Id).ElapsedUs==null,"append-only frame correction cannot undo DNF or adopt an estimated score");
             check(hub.Engine.Get(run.Id).Reviews.Last().Timing!.Reasons.Any(v=>v.Contains("回调")),"callback timestamp fallback is explicitly estimated and never described as sensor capture time");

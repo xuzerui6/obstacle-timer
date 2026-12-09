@@ -54,7 +54,8 @@ internal static class HeadlessCommands
     private static object Source(TimingHub hub,JsonElement root)
     {
         string heat=root.GetProperty("heatId").GetString()!;
-        hub.SelectOfficial(heat,root.GetProperty("runId").GetString()!,hub.Engine.GetHeat(heat).Version,root.GetProperty("source").GetString()!,"自动化测试明确确认备份");return hub.Snapshot();
+        string runId=root.GetProperty("runId").GetString()!;
+        hub.SelectOfficial(heat,runId,hub.Engine.GetHeat(heat).Version,root.GetProperty("source").GetString()!,"自动化测试明确确认备份",hub.Engine.Get(runId).Revision);return hub.Snapshot();
     }
     private static object Impulse(TimingHub hub, string raw) { hub.Inject(raw); return hub.Snapshot(); }
     private static object Close(Action shutdown) { shutdown(); return new { closing = true }; }

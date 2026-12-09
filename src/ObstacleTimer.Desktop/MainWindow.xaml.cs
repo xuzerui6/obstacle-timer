@@ -320,8 +320,8 @@ public partial class MainWindow : Window
     private void BindVision(object s,RoutedEventArgs e)=>Act(()=>{var h=RequireHeat();hub.AssignVision(h.Id,ChosenVision(),ChosenRunner(),h.Version,VisionNote.Text);});
     private void UndoVision(object s,RoutedEventArgs e)=>Act(()=>{var h=RequireHeat();hub.UnassignVision(h.Id,ChosenVision(),h.Version,VisionNote.Text);});
     private void IgnoreVision(object s,RoutedEventArgs e)=>Act(()=>{var h=RequireHeat();hub.UnassignVision(h.Id,ChosenVision(),h.Version,VisionNote.Text,true);});
-    private void UseBackup(object s,RoutedEventArgs e)=>Act(()=>{var h=RequireHeat();hub.SelectOfficial(h.Id,ChosenRunner(),h.Version,"photocell-backup",VisionNote.Text);});
-    private void UseCamera(object s,RoutedEventArgs e)=>Act(()=>{var h=RequireHeat();hub.SelectOfficial(h.Id,ChosenRunner(),h.Version,"camera",VisionNote.Text);});
+    private void UseBackup(object s,RoutedEventArgs e)=>Act(()=>{var h=RequireHeat();var run=runs.Single(r=>r.Id==ChosenRunner());hub.SelectOfficial(h.Id,run.Id,h.Version,"photocell-backup",VisionNote.Text,run.Revision);});
+    private void UseCamera(object s,RoutedEventArgs e)=>Act(()=>{var h=RequireHeat();var run=runs.Single(r=>r.Id==ChosenRunner());hub.SelectOfficial(h.Id,run.Id,h.Version,"camera",VisionNote.Text,run.Revision);});
     private void ImportValidation(object s,RoutedEventArgs e){var dialog=new OpenFileDialog{Filter="已审核配置 JSON|*.json"};if(dialog.ShowDialog()==true)Act(()=>hub.ImportValidation(dialog.FileName));}
     private void ExportValidationDraft(object s,RoutedEventArgs e)=>Act(()=>{
         var v=RequireHeat().VisionEvents.Single(x=>x.Id==ChosenVision());
@@ -387,7 +387,12 @@ public partial class MainWindow : Window
     private void CancelGroup(object s, RoutedEventArgs e) => Act(() =>
     {
         var h = RequireHeat(); if (h.Start != null) throw new DomainException("已经起跑，请逐人选择“未完成”等状态");
-        foreach (var r in runs.Where(r => r.HeatId == h.Id && !r.IsTerminal)) hub.SetStatus(r.Id, RunState.Cancelled, StatusNote.Text);
+        int version = h.Version;
+        foreach (var run in runs.Where(r => r.HeatId == h.Id && !r.IsTerminal).ToArray())
+        {
+            hub.SetStatus(run.Id, RunState.Cancelled, StatusNote.Text, version, run.Revision);
+            version++;
+        }
         var fresh = hub.Snapshot().GetProperty("heats").Deserialize<List<Heat>>(Wire.Json)!.First(x => x.Id == h.Id);
         hub.DeclareRecordingLost(h.Id, fresh.Version, StatusNote.Text);
     });
@@ -399,8 +404,8 @@ public partial class MainWindow : Window
     private void DnsRun(object s, RoutedEventArgs e) => Status(RunState.Dns);
     private void DnfRun(object s, RoutedEventArgs e) => Status(RunState.Dnf);
     private void DsqRun(object s, RoutedEventArgs e) => Status(RunState.Dsq);
-    private void Status(RunState state) => Act(() => hub.SetStatus(RequireMember(), state, StatusNote.Text));
-    private void RestoreRun(object s, RoutedEventArgs e) => Act(() => { var h = RequireHeat(); hub.RestoreRunner(h.Id, RequireMember(), h.Version, StatusNote.Text); });
+    private void Status(RunState state) => Act(() => { var heat=RequireHeat(); var run=runs.Single(r=>r.Id==RequireMember()); hub.SetStatus(run.Id,state,StatusNote.Text,heat.Version,run.Revision); });
+    private void RestoreRun(object s, RoutedEventArgs e) => Act(() => { var h = RequireHeat(); var run = runs.Single(r => r.Id == RequireMember()); hub.RestoreRunner(h.Id, run.Id, h.Version, StatusNote.Text, run.Revision); });
     private void ReopenGroup(object s, RoutedEventArgs e) => Act(() => { var h = RequireHeat(); hub.ReopenHeat(h.Id, h.Version, StatusNote.Text); });
     private void RecordingLost(object s, RoutedEventArgs e) => Act(() => { var h = RequireHeat(); hub.DeclareRecordingLost(h.Id, h.Version, StatusNote.Text); });
     private void SimulateStart(object s, RoutedEventArgs e) => Act(() => hub.Inject($"{++simulatedNumber:0000} C0 {DateTime.Now:HH:mm:ss.ffff} 00"));
