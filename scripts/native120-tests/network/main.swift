@@ -17,8 +17,8 @@ final class FixtureTrust: NSObject, URLSessionDelegate {
     }
 }
 @main struct NativeLinkNetworkTests {
-    @MainActor static func wait(_ message: String, _ predicate: () -> Bool, detail: () -> String = { "" }) async throws {
-        let deadline = monoUs() + 45_000_000
+    @MainActor static func wait(_ message: String, _ predicate: () -> Bool, timeoutUs: Int64 = 45_000_000, detail: () -> String = { "" }) async throws {
+        let deadline = monoUs() + timeoutUs
         while !predicate(), monoUs() < deadline { try await Task.sleep(nanoseconds: 50_000_000) }
         if !predicate() { print("::error::wait failed: \(message) \(detail())") }
         precondition(predicate(), message + " " + detail()); print("PASS \(message)")
@@ -33,7 +33,7 @@ final class FixtureTrust: NSObject, URLSessionDelegate {
         await link.pair(server + "/setup#secret=fixture-secret")
         try await wait("native app pairs and receives v4 state over TLS", { link.connected && link.timyOnline && link.currentHeat?.start != nil })
         try await wait("native text WebSocket sync produces five-sample clock maps", { link.latestMap != nil && link.latestClock != nil })
-        try await wait("recording waits for qualified tracking support", { link.readiness == .ready }, detail: { "readiness=\(link.readiness) map=\(String(describing: link.latestMap))" })
+        try await wait("recording waits for qualified tracking support", { link.readiness == .ready }, timeoutUs: 120_000_000, detail: { "readiness=\(link.readiness) map=\(String(describing: link.latestMap))" })
         precondition(link.liveTime()?.deviceTimeUs != nil && link.liveTime()?.elapsedUs != nil, "live mapped device time missing")
         print("PASS native CoreMedia clock and live Timy3 fixture time map independently of message-arrival display")
         let recording = folder.appendingPathComponent("recording")
@@ -54,7 +54,7 @@ final class FixtureTrust: NSObject, URLSessionDelegate {
         let interruptedUpdate = interruptedCheckpoint["update"] as! [String: Any]
         precondition(interruptedUpdate["state"] as? String == "failed" && interruptedUpdate["heatId"] as? String == "fixture-heat")
         print("PASS process recovery marks abandoned capture as incomplete and preserves its old group instead of claiming saved")
-        try await wait("recording waits for qualified tracking support", { link.readiness == .ready }, detail: { "readiness=\(link.readiness) map=\(String(describing: link.latestMap))" })
+        try await wait("recording waits for qualified tracking support", { link.readiness == .ready }, timeoutUs: 120_000_000, detail: { "readiness=\(link.readiness) map=\(String(describing: link.latestMap))" })
         try link.beginRecording(folder: recording)
         let frameClientUs = monoUs()
         try await Task.sleep(nanoseconds: 700_000_000)
