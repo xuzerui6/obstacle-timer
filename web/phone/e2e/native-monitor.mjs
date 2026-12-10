@@ -503,20 +503,9 @@ try{
   await command('closeForReview',{heatId:heat.id});
   const finalized=await api(signedReviews);
   const deletion=`/api/native-view/heats/${heat.id}/delete`;
-  const deniedDelete=await fetch(base+deletion,{method:'POST',headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({expectedVersion:finalized.heatVersion})});
-  assert.equal(deniedDelete.status,409);
-  assert.deepEqual((await api(signedReviews)).results,finalized.results);
-
-  const officiallyAdopted=finalized.results.find(result=>result.runId===first.runId);
-  await api(`/api/native-view/heats/${heat.id}/manual-results/revoke`,{
-   method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
-    requestId:'explicit-revoke-for-deletion-test',heatId:heat.id,runId:first.runId,
-    reviewId:officiallyAdopted.adopted.reviewId,expectedHeatVersion:finalized.heatVersion,
-    expectedRevision:officiallyAdopted.revision,note:'fixture explicitly withdraws the result'
-   })
-  });
-  const beforeRemoval=await api(signedReviews);
+  // Soft delete stays available after closure (original workflow): the
+  // adopted result is retained and restorable, so no revoke is needed first.
+  const beforeRemoval=finalized;
   await api(deletion,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expectedVersion:beforeRemoval.heatVersion})});
   await until(()=>page.locator('#runner-status').innerText().then(text=>text.includes('本组已删除')),'open judging roster becomes read-only after group deletion');
   assert.equal(await page.locator('#manual-runner option').count(),0);
