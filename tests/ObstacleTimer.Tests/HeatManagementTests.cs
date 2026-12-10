@@ -80,8 +80,11 @@ internal static class HeatManagementTests
         check(engine.PurgeExpiredDeletedHeats(purgeNow.AddDays(29)).Count == 0 && engine.Heats.Contains(free),
             "deleted heats are retained for the full 30-day window");
         var purged = engine.PurgeExpiredDeletedHeats(purgeNow.AddDays(31));
-        check(purged.Count == 1 && purged[0].HeatId == free.Id && !engine.Heats.Contains(free) &&
-            engine.Runs.All(r => r.HeatId != free.Id) && engine.BindingHistory.All(b => b.HeatId != free.Id),
+        // The earlier deleted "second" heat crosses the same 30-day boundary.
+        check(purged.Count == 2 && purged.Any(p => p.HeatId == free.Id) && purged.Any(p => p.HeatId == second.Id) &&
+            !engine.Heats.Contains(free) && !engine.Heats.Contains(second) &&
+            engine.Runs.All(r => r.HeatId != free.Id && r.HeatId != second.Id) &&
+            engine.BindingHistory.All(b => b.HeatId != free.Id && b.HeatId != second.Id),
             "deleted heats purge permanently after 30 days with runs and history");
         engine.DeleteHeat(first.Id, first.Version); first.DeletedAt = null;
         check(engine.PurgeExpiredDeletedHeats(purgeNow).Count == 0 && first.DeletedAt != null,
