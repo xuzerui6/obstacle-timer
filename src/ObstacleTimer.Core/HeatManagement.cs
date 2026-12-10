@@ -77,6 +77,36 @@ public sealed partial class RaceEngine
         Audit(heat, "heatDeleted", $"删除组次：{heat.Name}；成绩、录像和历史保留，可在已删除组次中恢复");
     }
 
+    public sealed record PurgedHeat(string HeatId, string[] RunIds, string[] ImpulseIds);
+
+    public static readonly TimeSpan DeletedHeatRetention = TimeSpan.FromDays(30);
+
+    // Permanently removes soft-deleted heats whose retention window expired.
+    // Legacy deletions without a timestamp start their window at first scan.
+    public List<PurgedHeat> PurgeExpiredDeletedHeats(DateTimeOffset now)
+    {
+        var purged = new List<PurgedHeat>();
+        foreach (var heat in Heats.Where(h => h.Deleted).ToList())
+        {
+            if (heat.DeletedAt == null) { heat.DeletedAt = now; continue; }
+            if (now - heat.DeletedAt.Value < DeletedHeatRetention) continue;
+            var runs = Members(heat).ToList();
+            var impulseIds = new HashSet<string>();
+            if (heat.Start != null) impulseIds.Add(heat.Start.EventId);
+            foreach (var finish in heat.Finishes) impulseIds.Add(finish.Impulse.EventId);
+            var retained = new HashSet<string>(Heats.Where(h => h.Id != heat.Id)
+                .SelectMany(h => h.Finishes.Select(f => f.Impulse.EventId)
+                    .Concat(h.Start == null ? [] : new[] { h.Start.EventId })));
+            impulseIds.ExceptWith(retained);
+            Heats.Remove(heat);
+            Runs.RemoveAll(r => runs.Contains(r));
+            BindingHistory.RemoveAll(b => b.HeatId == heat.Id);
+            DeviceImpulses.RemoveAll(i => impulseIds.Contains(i.EventId));
+            purged.Add(new PurgedHeat(heat.Id, runs.Select(r => r.Id).ToArray(), impulseIds.ToArray()));
+        }
+        return purged;
+    }
+
     public void RestoreHeat(string id, int version, string name)
     {
         var heat = GetHeat(id);

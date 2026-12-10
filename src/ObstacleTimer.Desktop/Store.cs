@@ -165,5 +165,62 @@ public sealed partial class Store : IDisposable
         cmd.Parameters.AddWithValue("$id",id);cmd.Parameters.AddWithValue("$kind",kind);cmd.Parameters.AddWithValue("$owner",owner);
         return cmd.ExecuteScalar() as string ?? "";
     }
+    // Permanently removes purged heats: database rows first, then files.
+    public void PurgeHeats(IReadOnlyList<RaceEngine.PurgedHeat> purged)
+    {
+        if (purged.Count == 0) return;
+        var heatIds = purged.Select(p => p.HeatId).ToArray();
+        var runIds = purged.SelectMany(p => p.RunIds).ToArray();
+        var impulseIds = purged.SelectMany(p => p.ImpulseIds).ToArray();
+        var recordingIds = new List<string>();
+        var evidencePaths = new List<string>();
+        using (var tx = db.BeginTransaction())
+        {
+            void Exec(string sql, params (string, object)[] parameters)
+            {
+                using var cmd = db.CreateCommand(); cmd.Transaction = tx; cmd.CommandText = sql;
+                foreach (var (name, value) in parameters) cmd.Parameters.AddWithValue(name, value);
+                cmd.ExecuteNonQuery();
+            }
+            string InList(string prefix, int count) => string.Join(",", Enumerable.Range(0, count).Select(i => "$" + prefix + i));
+            (string, object)[] Params(string prefix, string[] values) => values.Select((v, i) => ("$" + prefix + i, (object)v)).ToArray();
+            using (var cmd = db.CreateCommand())
+            {
+                cmd.Transaction = tx;
+                cmd.CommandText = $"SELECT id FROM native_recordings WHERE heat_id IN ({InList("h", heatIds.Length)})";
+                foreach (var (name, value) in Params("h", heatIds)) cmd.Parameters.AddWithValue(name, value);
+                using var reader = cmd.ExecuteReader(); while (reader.Read()) recordingIds.Add(reader.GetString(0));
+            }
+            if (recordingIds.Count > 0)
+            {
+                Exec($"DELETE FROM native_video_zeros WHERE recording_id IN ({InList("r", recordingIds.Count)})", Params("r", recordingIds.ToArray()));
+                Exec($"DELETE FROM native_manual_reviews WHERE recording_id IN ({InList("r", recordingIds.Count)})", Params("r", recordingIds.ToArray()));
+                Exec($"DELETE FROM events WHERE kind IN ('nativeVideoZero','nativeManualReview') AND json_extract(json,'$.recordingId') IN ({InList("r", recordingIds.Count)})", Params("r", recordingIds.ToArray()));
+            }
+            Exec($"DELETE FROM events WHERE json_extract(json,'$.heatId') IN ({InList("h", heatIds.Length)})", Params("h", heatIds));
+            Exec($"DELETE FROM native_capture_states WHERE json_extract(json,'$.heatId') IN ({InList("h", heatIds.Length)})", Params("h", heatIds));
+            Exec($"DELETE FROM native_recording_links WHERE heat_id IN ({InList("h", heatIds.Length)})", Params("h", heatIds));
+            Exec($"DELETE FROM native_recordings WHERE heat_id IN ({InList("h", heatIds.Length)})", Params("h", heatIds));
+            if (runIds.Length > 0)
+            {
+                using var cmd = db.CreateCommand(); cmd.Transaction = tx;
+                cmd.CommandText = $"SELECT path FROM evidence WHERE run_id IN ({InList("u", runIds.Length)})";
+                foreach (var (name, value) in Params("u", runIds)) cmd.Parameters.AddWithValue(name, value);
+                using var reader = cmd.ExecuteReader(); while (reader.Read()) evidencePaths.Add(reader.GetString(0));
+                Exec($"DELETE FROM evidence WHERE run_id IN ({InList("u", runIds.Length)})", Params("u", runIds));
+                Exec($"DELETE FROM runs WHERE id IN ({InList("u", runIds.Length)})", Params("u", runIds));
+            }
+            if (impulseIds.Length > 0) Exec($"DELETE FROM device_impulses WHERE id IN ({InList("i", impulseIds.Length)})", Params("i", impulseIds));
+            Exec($"DELETE FROM binding_history WHERE json_extract(json,'$.heatId') IN ({InList("h", heatIds.Length)})", Params("h", heatIds));
+            Exec($"DELETE FROM heats WHERE id IN ({InList("h", heatIds.Length)})", Params("h", heatIds));
+            tx.Commit();
+        }
+        foreach (var recordingId in recordingIds)
+        {
+            string directory = Path.Combine(DirectoryPath, "native-recordings", recordingId);
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
+        foreach (var path in evidencePaths) if (File.Exists(path)) File.Delete(path);
+    }
     public void Dispose() { db.Dispose(); instanceLock.Dispose(); }
 }

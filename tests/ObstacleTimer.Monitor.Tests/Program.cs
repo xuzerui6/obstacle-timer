@@ -18,7 +18,7 @@ internal static class Program
 {
     static void Pump(){var frame=new DispatcherFrame();Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Background,new Action(()=>frame.Continue=false));Dispatcher.PushFrame(frame);Thread.Sleep(10);}
     static T Wait<T>(Task<T> task){Until(()=>task.IsCompleted,"async operation");return task.GetAwaiter().GetResult();}
-    static void Until(Func<bool> condition,string label){var end=DateTime.UtcNow.AddSeconds(30);while(!condition()&&DateTime.UtcNow<end)Pump();if(!condition())throw new Exception("Timeout: "+label);}
+    static void Until(Func<bool> condition,string label,int seconds=30){var end=DateTime.UtcNow.AddSeconds(seconds);while(!condition()&&DateTime.UtcNow<end)Pump();if(!condition())throw new Exception("Timeout: "+label);}
     static void Check(bool value,string label){if(!value)throw new Exception(label);Console.WriteLine("PASS "+label);}
     [STAThread]static int Main()
     {
@@ -39,17 +39,28 @@ internal static class Program
             window.Show();Pump();Check(!view.BrowserCreated,"normal timing screen does not initialize the embedded browser");
             typeof(MainWindow).GetMethod("OpenLivePreview",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance)!.Invoke(window,[null!,new RoutedEventArgs()]);
             Check(((TabItem)window.FindName("MonitorTab")).IsSelected,"main live-preview button selects the in-software tab");
-            Until(()=>view.BrowserCreated&&((Grid)view.Content).Children.OfType<WebView2>().First().CoreWebView2!=null,"WebView2 initialization");
+            // WebView2 cold start on a slow CI runner can exceed 30s; this is a
+            // startup wait, not a product timing assertion, so allow 120s.
+            Until(()=>view.BrowserCreated&&((Grid)view.Content).Children.OfType<WebView2>().First().CoreWebView2!=null,"WebView2 initialization",120);
             var browser=((Grid)view.Content).Children.OfType<WebView2>().First();
             void CheckLinePixel(string id,string label){
-                Wait(browser.ExecuteScriptAsync($"document.querySelector('#{id}').scrollIntoView({{block:'center',behavior:'instant'}})"));Pump();
-                var geometry=JsonDocument.Parse(Wait(browser.ExecuteScriptAsync($"(()=>{{const r=document.querySelector('#{id}').getBoundingClientRect();return {{x:r.x+r.width/2,y:r.y+r.height*.6,w:innerWidth,h:innerHeight}};}})()"))).RootElement;
-                using var imageBytes=new MemoryStream();Wait(browser.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,imageBytes).ContinueWith(t=>{t.GetAwaiter().GetResult();return true;}));
-                imageBytes.Position=0;var source=BitmapFrame.Create(imageBytes,BitmapCreateOptions.None,BitmapCacheOption.OnLoad);var image=new FormatConvertedBitmap(source,PixelFormats.Bgra32,null,0);
-                int x=(int)Math.Round(geometry.GetProperty("x").GetDouble()*image.PixelWidth/geometry.GetProperty("w").GetInt32()),y=(int)Math.Round(geometry.GetProperty("y").GetDouble()*image.PixelHeight/geometry.GetProperty("h").GetInt32());
-                bool green=false;for(int dx=-2;dx<=2;dx++){byte[] pixel=new byte[4];image.CopyPixels(new Int32Rect(Math.Clamp(x+dx,0,image.PixelWidth-1),Math.Clamp(y,0,image.PixelHeight-1),1,1),pixel,4,0);green|=pixel[1]>180&&pixel[2]<100&&pixel[0]<180;}Check(green,label);
+                // A slow CI compositor may not have painted the line yet on the
+                // first capture; re-scroll and re-capture for up to 15s before
+                // failing the same pixel assertion.
+                var deadline=DateTime.UtcNow.AddSeconds(15);bool green=false;
+                while(!green){
+                    Wait(browser.ExecuteScriptAsync($"document.querySelector('#{id}').scrollIntoView({{block:'center',behavior:'instant'}})"));Pump();
+                    var geometry=JsonDocument.Parse(Wait(browser.ExecuteScriptAsync($"(()=>{{const r=document.querySelector('#{id}').getBoundingClientRect();return {{x:r.x+r.width/2,y:r.y+r.height*.6,w:innerWidth,h:innerHeight}};}})()"))).RootElement;
+                    using var imageBytes=new MemoryStream();Wait(browser.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,imageBytes).ContinueWith(t=>{t.GetAwaiter().GetResult();return true;}));
+                    imageBytes.Position=0;var source=BitmapFrame.Create(imageBytes,BitmapCreateOptions.None,BitmapCacheOption.OnLoad);var image=new FormatConvertedBitmap(source,PixelFormats.Bgra32,null,0);
+                    int x=(int)Math.Round(geometry.GetProperty("x").GetDouble()*image.PixelWidth/geometry.GetProperty("w").GetInt32()),y=(int)Math.Round(geometry.GetProperty("y").GetDouble()*image.PixelHeight/geometry.GetProperty("h").GetInt32());
+                    for(int dx=-2;dx<=2;dx++){byte[] pixel=new byte[4];image.CopyPixels(new Int32Rect(Math.Clamp(x+dx,0,image.PixelWidth-1),Math.Clamp(y,0,image.PixelHeight-1),1,1),pixel,4,0);green|=pixel[1]>180&&pixel[2]<100&&pixel[0]<180;}
+                    if(!green&&DateTime.UtcNow>=deadline)break;
+                    if(!green)Pump();
+                }
+                Check(green,label);
             }
-            Until(()=>Wait(browser.ExecuteScriptAsync("document.querySelector('h1')?.textContent"))=="\"手机实时画面\"","embedded viewer page");
+            Until(()=>Wait(browser.ExecuteScriptAsync("document.querySelector('h1')?.textContent"))=="\"手机实时画面\"","embedded viewer page",120);
             Until(()=>JsonDocument.Parse(Wait(http.GetStringAsync("/api/native/session"))).RootElement.GetProperty("previewWanted").GetBoolean(),"embedded viewer WebSocket watch");
             Check(true,"actual embedded WebView2 loads the viewer and requests the paired phone preview");
             var pixels=Enumerable.Repeat((byte)90,64*64*3).ToArray();var bitmap=BitmapSource.Create(64,64,96,96,PixelFormats.Rgb24,null,pixels,64*3);
@@ -76,7 +87,7 @@ internal static class Program
                   await encoder.flush();encoder.close();window.hfrFixtureDone=true;
                 })().catch(e=>{window.hfrFixtureError=String(e);window.hfrFixtureDone=true;});
                 """));
-            Until(()=>Wait(browser.ExecuteScriptAsync("window.hfrFixtureDone"))=="true","embedded encoder fixture");
+            Until(()=>Wait(browser.ExecuteScriptAsync("window.hfrFixtureDone"))=="true","embedded encoder fixture",120);
             Check(Wait(browser.ExecuteScriptAsync("window.hfrFixtureError"))=="\"\"","embedded renderer supports actual H264 encoding fixture");
             var packets=JsonSerializer.Deserialize<string[]>(Wait(browser.ExecuteScriptAsync("window.hfrFixture")))!;
             using var producer=new ClientWebSocket();producer.Options.SetRequestHeader("Authorization","Bearer "+token);
@@ -88,16 +99,16 @@ internal static class Program
                 // Wait for each real frame so a slow CI decoder does not trigger
                 // the live viewer's intentional latest-frame queue shedding.
                 string expected=JsonSerializer.Serialize((++delivered).ToString());
-                Until(()=>Wait(browser.ExecuteScriptAsync("document.querySelector('#hfr-preview').dataset.decoded"))==expected,"embedded H264 fixture frame "+delivered);
+                Until(()=>Wait(browser.ExecuteScriptAsync("document.querySelector('#hfr-preview').dataset.decoded"))==expected,"embedded H264 fixture frame "+delivered,120);
             }
-            Until(()=>Wait(browser.ExecuteScriptAsync("document.querySelector('#hfr-preview').dataset.decoded"))=="\"40\"","HFR decoded in embedded software");
+            Until(()=>Wait(browser.ExecuteScriptAsync("document.querySelector('#hfr-preview').dataset.decoded"))=="\"40\"","HFR decoded in embedded software",120);
             Check(Wait(browser.ExecuteScriptAsync("document.querySelector('#hfr-preview').dataset.received"))=="\"40\"","all 40 actual H264 frames received and decoded inside WPF WebView2");
             producer.Abort();
             Wait(browser.ExecuteScriptAsync("""
                 window.replayVideoFixture=null;
                 (async()=>{const c=document.createElement('canvas');c.width=180;c.height=320;const x=c.getContext('2d'),stream=c.captureStream(30),r=new MediaRecorder(stream,{mimeType:'video/mp4'}),chunks=[];r.ondataavailable=e=>chunks.push(e.data);const done=new Promise(resolve=>r.onstop=resolve);const timer=setInterval(()=>{x.fillStyle='#555555';x.fillRect(0,0,c.width,c.height);},30);r.start();await new Promise(resolve=>setTimeout(resolve,1100));r.stop();await done;clearInterval(timer);stream.getTracks().forEach(t=>t.stop());const b=new Uint8Array(await new Blob(chunks).arrayBuffer());window.replayVideoFixture=btoa(String.fromCharCode(...b));})();
                 """));
-            Until(()=>Wait(browser.ExecuteScriptAsync("typeof window.replayVideoFixture==='string'"))=="true","embedded MP4 replay fixture");
+            Until(()=>Wait(browser.ExecuteScriptAsync("typeof window.replayVideoFixture==='string'"))=="true","embedded MP4 replay fixture",120);
             byte[] original=Convert.FromBase64String(JsonSerializer.Deserialize<string>(Wait(browser.ExecuteScriptAsync("window.replayVideoFixture")))!);
             using(var registered=Wait(http.PostAsync("/api/native/recordings",new StringContent(JsonSerializer.Serialize(new{recordingId="embedded-replay",deviceId="monitor-phone",sessionId=hub.Engine.SessionId,heatId=(string?)null,createdUtc=DateTimeOffset.UtcNow.ToString("O")},Wire.Json),Encoding.UTF8,"application/json"))))registered.EnsureSuccessStatusCode();
             foreach(var part in new[]{(kind:"video",bytes:original),(kind:"frames",bytes:Encoding.UTF8.GetBytes("{\"cameraMappingVerified\":false,\"framePtsUs\":[0],\"frameClientUs\":[1]}"))}){

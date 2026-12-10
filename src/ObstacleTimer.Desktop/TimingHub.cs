@@ -73,7 +73,9 @@ public sealed partial class TimingHub : IAsyncDisposable
         syncProofKey = File.ReadAllBytes(proofFile);
         if (syncProofKey.Length != 32) throw new DomainException("时钟验证密钥损坏，请从备份恢复 sync-proof.key；录像未删除");
         foreach(var heat in Engine.Heats)foreach(var candidate in heat.VisionEvents)candidate.OriginalReceived=store.HasEvidence(heat.RecordingId,"video",heat.Id);
+        PurgeExpiredDeletedHeats();
         store.Save(Engine, "hostStarted", new { Engine.SessionId });
+        purgeTimer = new System.Threading.Timer(_ => { lock (gate) PurgeExpiredDeletedHeats(); }, null, TimeSpan.FromHours(1), TimeSpan.FromHours(1));
         certificates = new LocalCertificates(directory);
     }
     public static string[] Addresses() => NetworkInterface.GetAllNetworkInterfaces()
@@ -101,6 +103,15 @@ public sealed partial class TimingHub : IAsyncDisposable
             athletes = deviceId == null ? Engine.Athletes.ToArray() : [],
             hostUs = Wire.NowUs()
         }, Wire.Json);
+    }
+    private System.Threading.Timer? purgeTimer;
+    // Soft-deleted heats are permanently purged after 30 days (rows + files).
+    public void PurgeExpiredDeletedHeats()
+    {
+        var purged = Engine.PurgeExpiredDeletedHeats(DateTimeOffset.UtcNow);
+        if (purged.Count == 0) return;
+        store.PurgeHeats(purged);
+        store.Save(Engine, "deletedHeatsPurged", new { heatIds = purged.Select(p => p.HeatId).ToArray() });
     }
     private T Mutate<T>(string kind, Func<T> action,Action<Microsoft.Data.Sqlite.SqliteTransaction>? extra=null)
     {
@@ -625,6 +636,7 @@ public sealed partial class TimingHub : IAsyncDisposable
         if (bridgeTask != null) await bridgeTask;
         try{usbHelper?.StandardInput.Close();if(usbHelper is {HasExited:false})usbHelper.Kill(true);}catch(InvalidOperationException){}
         if(usbHelperTask!=null){try{await usbHelperTask;}catch(OperationCanceledException){}}
+        purgeTimer?.Dispose();
         store.Dispose(); certificates.Dispose(); lifetime.Dispose();
     }
     private sealed record PairRequest(string Secret, string DeviceId);

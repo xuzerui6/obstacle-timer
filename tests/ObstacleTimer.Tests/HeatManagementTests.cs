@@ -75,6 +75,18 @@ internal static class HeatManagementTests
 
         engine.CloseHeatForReview(free.Id, free.Version, "fixture complete");
         engine.ReopenHeat(first.Id, first.Version, "review only");
+        engine.DeleteHeat(free.Id, free.Version);
+        var purgeNow = DateTimeOffset.UtcNow;
+        check(engine.PurgeExpiredDeletedHeats(purgeNow.AddDays(29)).Count == 0 && engine.Heats.Contains(free),
+            "deleted heats are retained for the full 30-day window");
+        var purged = engine.PurgeExpiredDeletedHeats(purgeNow.AddDays(31));
+        check(purged.Count == 1 && purged[0].HeatId == free.Id && !engine.Heats.Contains(free) &&
+            engine.Runs.All(r => r.HeatId != free.Id) && engine.BindingHistory.All(b => b.HeatId != free.Id),
+            "deleted heats purge permanently after 30 days with runs and history");
+        engine.DeleteHeat(first.Id, first.Version); first.DeletedAt = null;
+        check(engine.PurgeExpiredDeletedHeats(purgeNow).Count == 0 && first.DeletedAt != null,
+            "legacy deletions without a timestamp start their retention window at first scan");
+        engine.RestoreHeat(first.Id, first.Version, "女子预赛");
         reject(() => engine.SetStatus(runId, RunState.Dns, ""), "reopening for review does not bypass status version guards");
 
         var recovered=new RaceEngine("recovered-group"){OnlinePhone="phone",TimyOnline=true};

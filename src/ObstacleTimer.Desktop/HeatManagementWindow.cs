@@ -53,6 +53,7 @@ public sealed class HeatManagementWindow : Window
         Groups.Columns.Add(new DataGridTextColumn { Header = "人数", Binding = new Binding("Heat.RunIds.Count"), Width = 65 });
         Groups.Columns.Add(new DataGridTextColumn { Header = "状态", Binding = new Binding("Heat.State") { Converter = new HeatStateLabel() }, Width = 85 });
         Groups.Columns.Add(new DataGridTextColumn { Header = "创建时间", Binding = new Binding("Heat.CreatedAt") { Converter = new LocalDateLabel() }, Width = 120 });
+        Groups.Columns.Add(new DataGridTextColumn { Header = "自动清除", Binding = new Binding("PurgeLabel"), Width = 110 });
         Grid.SetRow(Groups, 1); layout.Children.Add(Groups);
         var editor = new DockPanel { Margin = new Thickness(0, 8, 0, 0) };
         var label = new TextBlock { Text = "组号 / 组名", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
@@ -68,7 +69,7 @@ public sealed class HeatManagementWindow : Window
         {
             var marked=Groups.Items.OfType<HeatPick>().Where(p=>p.Checked).Select(p=>p.Heat).ToArray();
             var targets=marked.Length>0?marked:Selected is {} one?[one]:[];
-            if(targets.Length==0||!this.confirm($"确定删除所选的 {targets.Length} 组吗？\n{string.Join("、",targets.Take(8).Select(h=>h.Name))}\n\n原始成绩、录像和历史保留，可在“已删除组次”中恢复。"))return;
+            if(targets.Length==0||!this.confirm($"确定删除所选的 {targets.Length} 组吗？\n{string.Join("、",targets.Take(8).Select(h=>h.Name))}\n\n原始成绩、录像和历史保留30天，可在“已删除组次”中恢复；30天后自动永久清除。"))return;
             try{hub.DeleteHeats(targets.Select(h=>new TimingHub.HeatSelection(h.Id,h.Version)).ToArray());changed(null);Refresh(null);Status.Text=$"{targets.Length}组已删除；可在已删除组次中恢复";Status.Foreground=Brushes.LightGreen;}
             catch(Exception error){Status.Text=error.Message;Status.Foreground=Brushes.Orange;}
         };
@@ -118,6 +119,9 @@ public sealed class HeatManagementWindow : Window
     private sealed class HeatPick(Heat heat):INotifyPropertyChanged
     {
         public Heat Heat{get;}=heat;private bool selected;
+        public string PurgeLabel => Heat.DeletedAt is { } deleted
+            ? $"{Math.Max(0, (int)Math.Ceiling((deleted + RaceEngine.DeletedHeatRetention - DateTimeOffset.UtcNow).TotalDays))} 天后清除"
+            : "";
         public bool Checked{get=>selected;set{if(selected==value)return;selected=value;PropertyChanged?.Invoke(this,new(nameof(Checked)));}}
         public event PropertyChangedEventHandler? PropertyChanged;
     }
