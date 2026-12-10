@@ -92,7 +92,7 @@ test('adoption transport can check for selection changes again after the outbox 
 
 test('no adoption after a failed save, mismatched save receipt, or unverified frame time',async()=>{
  for(const failed of [{saved:false},{saved:true,receipt:{...review,zeroId:'other'}},
-  {saved:true,receipt:{...review,elapsedUs:null}}]){
+  {saved:true,receipt:{...review,elapsedUs:null}},{saved:true,receipt:{...review,precisionEligible:false}}]){
   const result=await saveAndAdopt({before,current:()=>before,save:async()=>failed,
    adopt:()=>assert.fail('unverified review must never be adopted')});
   assert.equal(result.adopted,undefined);

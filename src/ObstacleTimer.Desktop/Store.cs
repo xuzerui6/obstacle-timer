@@ -22,11 +22,11 @@ public sealed partial class Store : IDisposable
         {
             version.CommandText = "PRAGMA user_version";
             long current = (long)version.ExecuteScalar()!;
-            if (current > 5) throw new DomainException("数据由更新版本创建，请使用对应版本程序");
-            if (current is >=1 and <=4)
+            if (current > 6) throw new DomainException("数据由更新版本创建，请使用对应版本程序");
+            if (current is >=1 and <=5)
             {
                 using var backup = new SqliteConnection(new SqliteConnectionStringBuilder {
-                    DataSource = Path.Combine(directory, (current<4?"timing.pre-v4-":"timing.pre-v5-") + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-ffff") + ".sqlite") }.ToString());
+                    DataSource = Path.Combine(directory, (current<4?"timing.pre-v4-":current<5?"timing.pre-v5-":"timing.pre-v6-") + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-ffff") + ".sqlite") }.ToString());
                 backup.Open(); db.BackupDatabase(backup);
                 string proof=Path.Combine(directory,"sync-proof.key");if(File.Exists(proof))File.Copy(proof,Path.ChangeExtension(backup.DataSource,"sync-proof.key"),true);
             }
@@ -54,7 +54,7 @@ public sealed partial class Store : IDisposable
             CREATE INDEX IF NOT EXISTS native_reviews_run ON native_manual_reviews(run_id,version);
             INSERT INTO native_video_zeros SELECT json_extract(json,'$.requestId'),json_extract(json,'$.recordingId'),json_extract(json,'$.version'),json FROM events WHERE kind='nativeVideoZero' ON CONFLICT(id) DO NOTHING;
             INSERT INTO native_manual_reviews SELECT json_extract(json,'$.requestId'),json_extract(json,'$.recordingId'),json_extract(json,'$.runId'),json_extract(json,'$.version'),json FROM events WHERE kind='nativeManualReview' ON CONFLICT(id) DO NOTHING;
-            PRAGMA user_version=5;
+            PRAGMA user_version=6;
             """;
         cmd.ExecuteNonQuery();
         ScanNativeManifests(migration);
@@ -78,6 +78,7 @@ public sealed partial class Store : IDisposable
         }
         LoadRows("heats", engine.Heats); LoadRows("device_impulses", engine.DeviceImpulses); LoadRows("binding_history", engine.BindingHistory);
         LoadRows("validation_profiles", engine.ValidationProfiles);
+        foreach (var run in engine.Runs) run.HeatDeleted = run.HeatId != null && engine.Heats.Any(h => h.Id == run.HeatId && h.Deleted);
         engine.RecoverAfterRestart();
     }
     private void LoadRows<T>(string table, List<T> target)

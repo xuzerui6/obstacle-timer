@@ -58,6 +58,12 @@ internal static class VisionTests
         var v2=e.SubmitVision(s2,true);var r2=e.Members(h).Last();e.AssignVision(h.Id,v2.Id,r2.Id,h.Version,"第二人");
         e.SetVisionEvidence(v2.Id,true);e.SetFrameCorrespondence(proof with{RequestId="proof2",EventId=v2.Id},new('a',64));
         check(r2.State==RunState.Confirmed&&r2.ElapsedUs==2001200&&r2.FinishEventId==null,"validated video can independently confirm an athlete without any C1 event");
+        h.State=HeatState.Closed;
+        v2.NetworkProofVerified=false;
+        e.EvaluateVision(v2);
+        check(!v2.Eligible && r2.State==RunState.Confirmed && r2.ElapsedUs==2001200,
+            "late camera re-evaluation cannot change the source of a closed confirmed result");
+        h.State=HeatState.Running;
         v2.NetworkProofVerified=false;e.EvaluateVision(v2);check(!v2.Eligible&&r2.State==RunState.Pending,"invalid network proof revokes video instead of falling back");
         v2.NetworkProofVerified=true;e.ValidationProfiles.Clear();e.EvaluateVision(v2);check(!v2.Eligible,"low RTT alone never replaces end-to-end measured acceptance");
         e.UnassignVision(h.Id,v2.Id,h.Version,"号码复核");check(r2.VisionEventId==null&&v2.RunId==null,"visual unassignment frees both sides atomically");

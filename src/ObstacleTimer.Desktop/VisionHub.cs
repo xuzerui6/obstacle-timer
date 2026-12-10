@@ -25,7 +25,7 @@ public sealed partial class TimingHub
         t.T4>=t.T1 && t.T3>=t.T2 && t.Proof==SyncProof(s.DeviceId,t.Id,t.T1,t.T2,t.T3));
     public void AssignVision(string heat,string vision,string run,int version,string note)=>Mutate("visionAssigned",()=>{Engine.AssignVision(heat,vision,run,version,note);return true;});
     public void UnassignVision(string heat,string vision,int version,string note,bool ignore=false)=>Mutate("visionUnassigned",()=>{Engine.UnassignVision(heat,vision,version,note,ignore);return true;});
-    public void SelectOfficial(string heat,string run,int version,string source,string note)=>Mutate("officialSource",()=>{Engine.SelectOfficialSource(heat,run,version,source,note);return true;});
+    public void SelectOfficial(string heat,string run,int version,string source,string note,int? expectedRunRevision=null)=>Mutate("officialSource",()=>{Engine.SelectOfficialSource(heat,run,version,source,note,expectedRunRevision);return true;});
     public void ImportValidation(string file)
     {
         var profile=JsonSerializer.Deserialize<CameraValidationProfile>(File.ReadAllText(file),Wire.Json)??throw new DomainException("配置文件无效");
@@ -71,6 +71,7 @@ public sealed partial class TimingHub
             var report=await JsonSerializer.DeserializeAsync<VerificationReport>(c.Request.Body,Wire.Json)??throw new DomainException("缺少核验状态");
             Mutate("verificationReported",()=>{
                 var v=Engine.GetVision(id);var h=Engine.GetHeat(v.Submission.HeatId);
+                if(h.Deleted)throw new DomainException("本组已删除，请先恢复后核验帧");
                 if(h.DeviceId!=Device(c)||report.State is not ("verified" or "needs-review" or "unmapped")||report.Reason==null||report.Reason.Length>1000)throw new DomainException("核验状态或归属无效");
                 if(report.State=="verified"&&v.Correspondence==null)throw new DomainException("电脑尚未收到有效的原片对应证据");
                 if(v.Correspondence==null){v.FileVerificationState=report.State;v.VerificationNote=report.Reason;Engine.EvaluateVision(v);}return true;

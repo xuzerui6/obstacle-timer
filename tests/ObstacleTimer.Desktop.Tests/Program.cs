@@ -89,6 +89,23 @@ internal static class Program
             var bmp=new RenderTargetBitmap((int)window.ActualWidth,(int)window.ActualHeight,96,96,PixelFormats.Pbgra32);bmp.Render(window);var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bmp));using(var file=File.Create(Path.Combine(output,"windows-live-clock.png")))png.Save(file);
             hub.CloseHeatForReview(h.Id,h.Version,"明确保留待复核");Refresh();
             Check(!Find<Button>("CloseGroupButton").IsEnabled&&!Find<Button>("BindVisionButton").IsEnabled&&Find<Button>("ReopenButton").IsEnabled,"closed group disables timing changes and enables explicit reopening");
+            members.SelectedIndex=0;finishes.SelectedIndex=1;Refresh();
+            Check(Find<Button>("AssignFinishButton").IsEnabled&&Find<Button>("ReviewFinishButton").IsEnabled&&Find<Button>("IgnoreFinishButton").IsEnabled,
+                "closed group keeps backup matching, event checks and mistake correction available without reopening");
+            Find<Button>("AssignFinishButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Refresh();
+            Check(e.Members(h).First().FinishEventId==h.Finishes[1].Id&&e.Members(h).First().ElapsedUs==null&&Find<Button>("UndoFinishButton").IsEnabled,
+                "actual post-race match click saves the backup with a receipt and no automatic score");
+            Find<ComboBox>("VisionRunner").SelectedIndex=0;Refresh();
+            Check(Find<Button>("UseBackupButton").IsEnabled,"explicit backup adoption remains available after closure");
+            Find<Button>("UseBackupButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Refresh();
+            Check(e.Members(h).First().OfficialSource=="photocell-backup"&&h.State==HeatState.Closed&&!h.AcceptingFinishes,
+                "actual closed-group backup adoption never reopens event capture");
+            Find<Button>("UndoFinishButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Refresh();
+            Check(e.Members(h).First().FinishEventId==null&&e.Members(h).First().ElapsedUs==null&&h.State==HeatState.Closed,
+                "actual closed-group undo retains history and clears only the adopted backup");
+            members.SelectedIndex=1;Refresh();
+            Check(Find<Button>("RestoreButton").IsEnabled&&!Find<Button>("AssignFinishButton").IsEnabled,
+                "closed DNF runner requires explicit restoration before matching");
             Check(Find<TextBlock>("FieldStatusText").Text.Contains("等待手机保存确认"),"stop request is visibly distinct from phone save acknowledgment");
             Check(window.Title.Contains(Wire.AppVersion),"Windows title uses shared release version");
             var monitor=Find<EmbeddedMonitor>("PhoneMonitor");
@@ -117,6 +134,7 @@ internal static class Program
             h.Start=h.Start! with{ConnectionId="prior-usb-connection"};Refresh();
             Check(Find<TextBlock>("DeviceClockText").Text=="12:01:02.50","historical group selection cannot hide the currently connected device clock");
             FieldPanelChecks(output);
+            HeatManagerChecks(output);
             Console.WriteLine($"{checks} native Windows UI checks passed; simulation only.");return 0;
         }catch(Exception ex){Console.Error.WriteLine(ex);return 1;}
         finally{window.Close();hub.DisposeAsync().AsTask().GetAwaiter().GetResult();app.Shutdown();}
@@ -133,7 +151,7 @@ internal static class Program
         T Find<T>(string name)where T:FrameworkElement=>(T)window.FindName(name);
         void Settle(){Pump();window.UpdateLayout();Pump();}
         void Click(Button button){button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Settle();}
-        Button Toggle(string panel)=>((StackPanel)Find<GroupBox>(panel).Header).Children.OfType<Button>().Single();
+        Button Toggle(string panel)=>((StackPanel)Find<GroupBox>(panel).Header).Children.OfType<Button>().Single(b=>b.Tag?.ToString()==panel);
         void Capture(string name){var bmp=new RenderTargetBitmap((int)window.ActualWidth,(int)window.ActualHeight,96,96,PixelFormats.Pbgra32);bmp.Render(window);var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bmp));using var file=File.Create(Path.Combine(output,name+".png"));png.Save(file);}
         var geometry=new List<object>();
         var names=new[]{"AthleteGrid","MemberGrid","FinishGrid","GroupResults"};
@@ -177,9 +195,56 @@ internal static class Program
             search.Text="99";hub.AddAthlete("101","新增测试选手","乙队");
             typeof(MainWindow).GetMethod("Refresh",BindingFlags.NonPublic|BindingFlags.Instance)!.Invoke(window,null);Settle();
             Check(roster.Items.Count==1&&Find<TextBlock>("SelectedAthleteCount").Text=="已选 1 人","adding an athlete preserves checks and active search");
+            var add=(Button)window.FindName("AddAthleteButton");
+            Check(add.IsVisible,"add-athlete entry is always visible beside the roster heading");
+            Click(add);var popup=(System.Windows.Controls.Primitives.Popup)window.FindName("AthleteEntryPopup");
+            var bib=(TextBox)window.FindName("BibInput");var athleteName=(TextBox)window.FindName("NameInput");
+            Check(popup.IsOpen&&bib.IsVisible&&athleteName.IsVisible,"add-athlete button reveals visible bib and name inputs");
+            string freshBib=bib.Text;athleteName.Text="新增模拟选手";Click((Button)window.FindName("SaveAthleteButton"));
+            Check(hub.Engine.Athletes.Any(a=>a.Bib==freshBib&&a.Name=="新增模拟选手")&&athleteName.Text.Length==0&&((TextBlock)window.FindName("AthleteEntryStatus")).Text.Contains("已添加"),"popup adds the athlete and acknowledges the entry without changing group membership");
+            int people=hub.Engine.Athletes.Count;bib.Text=freshBib;athleteName.Text="重复号码";Click((Button)window.FindName("SaveAthleteButton"));
+            Check(hub.Engine.Athletes.Count==people&&athleteName.Text=="重复号码"&&((TextBlock)window.FindName("AthleteEntryStatus")).Text.Length>0,"invalid athlete entry preserves inputs and displays the error inside the popup");
+            popup.IsOpen=false;
             File.WriteAllText(Path.Combine(output,"field-layout-geometry.json"),System.Text.Json.JsonSerializer.Serialize(geometry,new System.Text.Json.JsonSerializerOptions{WriteIndented=true}));
         }
         finally{window.Close();hub.DisposeAsync().AsTask().GetAwaiter().GetResult();}
+    }
+    private static void HeatManagerChecks(string output)
+    {
+        var data=Path.Combine(Path.GetTempPath(),"ObstacleTimer-group-ui-"+Guid.NewGuid().ToString("N"));
+        var hub=new TimingHub(data,38002,true);hub.Engine.OnlinePhone="group-ui-phone";hub.Engine.TimyOnline=true;
+        var athlete=hub.AddAthlete("1","模拟选手","");var heat=hub.PrepareHeat([athlete.Id],"20",new(10000,RoundingMode.Cut,true));
+        int changes=0;
+        var dialog=new HeatManagementWindow(hub,heat.Id,_=>changes++,_=>true){Left=-10000,Top=-10000,ShowInTaskbar=false};dialog.Show();Pump();
+        void Click(Button b){b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();dialog.UpdateLayout();}
+        try
+        {
+            Check(dialog.Groups.Items.Count==1&&dialog.Rename.IsEnabled&&!dialog.Restore.IsVisible,"group manager opens on the selected current group");
+            dialog.GroupName.Text="3";Click(dialog.Rename);
+            Check(hub.Engine.GetHeat(heat.Id).Name=="第 3 组"&&dialog.Status.Text.Contains("已保存"),"editing the group number has a visible save receipt");
+            dialog.GroupName.Text="";Click(dialog.Rename);
+            Check(hub.Engine.GetHeat(heat.Id).Name=="第 3 组"&&dialog.Status.Text.Contains("组名"),"invalid group names show a reason without losing the saved name");
+            Click(dialog.Delete);
+            Check(dialog.Groups.Items.Count==0&&hub.Snapshot().GetProperty("heats").GetArrayLength()==0&&dialog.Status.Text.Contains("已删除"),"delete removes the group from ordinary choices and reports recovery");
+            dialog.DeletedOnly.IsChecked=true;Pump();
+            Check(dialog.Groups.Items.Count==1&&dialog.Restore.IsEnabled&&!dialog.Delete.IsVisible,"deleted groups are available through a separate recovery list");
+            dialog.GroupName.Text="8";Click(dialog.Restore);
+            Check(hub.Engine.GetHeat(heat.Id) is {Deleted:false,Name:"第 8 组"}&&changes==3,"restore accepts a new group number and notifies the main screen");
+            dialog.DeletedOnly.IsChecked=false;Pump();
+            Check(dialog.Groups.Items.Count==1&&dialog.GroupName.Text=="第 8 组","restored group is selectable again");
+            var second=hub.PrepareHeat([athlete.Id],"9",new(10000,RoundingMode.Cut,true));hub.CloseHeatForReview(second.Id,second.Version,"fixture");
+            var third=hub.PrepareHeat([athlete.Id],"10",new(10000,RoundingMode.Cut,true));hub.ArmHeat(third.Id);
+            Click(Descendants<Button>(dialog).Single(b=>b.Content?.ToString()=="刷新列表"));Click(dialog.SelectAll);
+            Check(dialog.Delete.Content.ToString()=="删除所选（3组）","select-all marks every visible group for batch deletion");
+            Click(dialog.ClearAll);Check(dialog.Delete.Content.ToString()=="删除本组","cancel-select-all clears batch marks");
+            Click(dialog.SelectAll);Click(dialog.Delete);
+            Check(hub.ManagedHeats().All(h=>!h.Deleted)&&dialog.Status.Text.Contains("都未删除"),"batch deletion rolls back every group when one is armed");
+            var live=hub.Engine.GetHeat(third.Id);hub.CloseHeatForReview(live.Id,live.Version,"fixture");
+            Click(Descendants<Button>(dialog).Single(b=>b.Content?.ToString()=="刷新列表"));Click(dialog.Delete);
+            Check(dialog.Groups.Items.Count==0&&hub.ManagedHeats().All(h=>h.Deleted)&&hub.Engine.Runs.Count==3,"batch deletion removes all marked groups together and keeps their runs");
+            var bmp=new RenderTargetBitmap((int)dialog.ActualWidth,(int)dialog.ActualHeight,96,96,PixelFormats.Pbgra32);bmp.Render(dialog);var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bmp));using var file=File.Create(Path.Combine(output,"group-management.png"));png.Save(file);
+        }
+        finally{dialog.Close();hub.DisposeAsync().AsTask().GetAwaiter().GetResult();}
     }
     private static int VisibleRows(DataGrid grid)
     {

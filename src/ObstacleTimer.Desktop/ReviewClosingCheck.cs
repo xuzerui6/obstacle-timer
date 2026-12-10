@@ -77,7 +77,9 @@ public sealed partial class TimingHub
                 gaps.Add($"{label}：截图缺失或校验失败");
             if (!ValidClosingZero(clock, zero, sessionId, start) || zero!.Version != review.ZeroVersion ||
                 review.TimingMethod != "fixed-zero-pts-v1" || review.ElapsedUs == null || review.DeviceUs == null ||
-                clock!.Index.ClientAt(review.FramePtsUs) == null)
+                review.PrecisionEligible == false || clock!.Index.PrecisionClientAt(review.FramePtsUs) is not long finishClient ||
+                zero.SyncBounds?.SupportsDuration(review.FramePtsUs - zero.FramePtsUs) != true ||
+                zero.SyncBounds?.SupportsDuration(finishClient - zero.Proof!.FrameClientUs) != true)
                 gaps.Add($"{label}：固定基准或撞线帧时间证据不完整");
         }
 
@@ -106,6 +108,12 @@ public sealed partial class TimingHub
                 NativeLength(NativeFile(NativeFolder(recordingId), file.Key)) != file.Value).Select(file => file.Key).ToArray();
             if (missing.Length > 0)
                 gaps.Add($"录像 {recordingId} 缺少完整接收回执或文件 · {string.Join("、", missing)}");
+            if (!missing.Contains("session"))
+            {
+                lock (gate)
+                    if (ReadNativeFingerprint(recordingId)?.Complete != true)
+                        gaps.Add($"录像 {recordingId} 的采集配置或曝光记录不完整");
+            }
             if (missing.Contains("frames") || missing.Contains("alignment")) return null;
             try { return clocks[recordingId] = ReadNativeClock(recordingId); }
             catch (Exception error) when (error is DomainException or IOException or JsonException or InvalidOperationException)
@@ -118,10 +126,11 @@ public sealed partial class TimingHub
 
     private static bool ValidClosingZero(CachedNativeClock? clock, NativeVideoZero? zero, string sessionId, TimingImpulse? start) =>
         clock != null && zero?.DeviceUs != null && start != null &&
-        zero.StartDeviceUs == start.DeviceTimeUs && zero.Proof?.SessionId == sessionId &&
+        zero.GateVersion == NativeClockPrecision.Version && zero.SyncBounds?.Version == zero.GateVersion &&
+        zero.SyncBounds?.ClockEpoch == zero.ClockEpoch && zero.StartDeviceUs == start.DeviceTimeUs && zero.Proof?.SessionId == sessionId &&
         zero.Proof.Start is { ValueKind: JsonValueKind.Object } proof && proof.TryGetProperty("eventId", out var eventId) &&
         eventId.ValueKind == JsonValueKind.String && eventId.GetString() == start.EventId &&
-        zero.TimingEvidenceHash == clock.EvidenceHash && clock.Index.ClientAt(zero.FramePtsUs) != null;
+        zero.TimingEvidenceHash == clock.EvidenceHash && clock.Index.PrecisionClientAt(zero.FramePtsUs) != null;
 
     private static bool HasMatchingReviewImage(string path, string expectedHash)
     {

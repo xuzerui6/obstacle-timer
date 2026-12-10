@@ -1,31 +1,34 @@
+import {freePortPair} from './test-host-port.mjs';
 import {chromium} from 'playwright';
 import {spawn} from 'node:child_process';
 import {mkdtempSync,existsSync,readFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {createHash} from 'node:crypto';
+import {createHash,createHmac} from 'node:crypto';
 import {createFile} from 'mp4box';
 import assert from 'node:assert/strict';
-const root=fileURLToPath(new URL('../../../',import.meta.url)),data=mkdtempSync(join(tmpdir(),'native-monitor-')),port=30000+Math.floor(Math.random()*20000);
+const root=fileURLToPath(new URL('../../../',import.meta.url)),data=mkdtempSync(join(tmpdir(),'native-monitor-')),port=await freePortPair();
 const output=process.env.E2E_OUTPUT??join(root,'artifacts/native-monitor');mkdirSync(output,{recursive:true});
 const dotnet=process.env.DOTNET_PATH??(existsSync(join(root,'.tools/dotnet/dotnet.exe'))?join(root,'.tools/dotnet/dotnet.exe'):'dotnet');
 const host=spawn(dotnet,[join(root,'src/ObstacleTimer.Desktop/bin/Release/net10.0-windows/ObstacleTimer.dll'),'--headless','--simulate','--data',data,'--port',String(port)],{stdio:['pipe','pipe','pipe'],windowsHide:true});host.stderr.on('data',x=>process.stderr.write(x));
 let incoming='',counter=0;const pending=new Map();
 host.stdout.setEncoding('utf8');host.stdout.on('data',text=>{incoming+=text;while(incoming.includes('\n')){const end=incoming.indexOf('\n'),line=incoming.slice(0,end);incoming=incoming.slice(end+1);try{const r=JSON.parse(line),p=pending.get(r.id);if(p){pending.delete(r.id);r.ok?p.resolve(r.result):p.reject(Error(r.error));}}catch{}}});
 function command(type,body={}){return new Promise((resolve,reject)=>{const id='native-'+(++counter);pending.set(id,{resolve,reject});host.stdin.write(JSON.stringify({id,type,...body})+'\n');setTimeout(()=>{if(pending.delete(id))reject(Error('Command timeout '+type));},10000).unref();});}
+let hostError;host.on('error',error=>{hostError=error;});
 let browser;const checks=[],pageErrors=[],unexpectedConsole=[];
 async function until(fn,label,timeout=15000){const end=Date.now()+timeout;while(Date.now()<end){if(await fn())return;await new Promise(r=>setTimeout(r,100));}throw Error('Timeout '+label);}
 function pass(x){checks.push(x);console.log('PASS '+x);}
 try{
- await until(()=>existsSync(join(data,'headless-pair.json')),'host',60000);
+ console.log('Native monitor test host ports:',port,port+1);
+ await until(()=>{if(hostError)throw hostError;if(host.exitCode!=null)throw Error('Test host exited before ready: '+host.exitCode+' on '+port);return existsSync(join(data,'headless-pair.json'));},'host on '+port,60000);
  const pair=JSON.parse(readFileSync(join(data,'headless-pair.json'),'utf8')),base=`http://127.0.0.1:${port}`;
  const response=await fetch(base+'/api/pair',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({secret:pair.secret,deviceId:'native-fixture'})});assert.ok(response.ok);const {token}=await response.json();
  const headers={Authorization:`Bearer ${token}`};
  async function api(path,init={}){const r=await fetch(base+path,{...init,headers:{...headers,...init.headers}});assert.ok(r.ok,`${path}: ${r.status} ${await r.clone().text()}`);return r.json();}
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE,headless:true});const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:1280,height:900}});const page=await context.newPage();
  page.on('pageerror',error=>pageErrors.push(error.message));
- page.on('console',message=>{if(message.type()==='error'&&!/Failed to load resource.*(?:409|503)/.test(message.text()))unexpectedConsole.push(message.text());});
+ page.on('console',message=>{if(message.type()==='error'&&!/Failed to load resource.*(?:409|410|503)/.test(message.text()))unexpectedConsole.push(message.text());});
  await page.goto(base+'/phone/desktop.html');assert.equal(await page.locator('#monitor-version').innerText(),'v'+(await api('/api/health')).appVersion);
  assert.equal(new URL(page.url()).pathname,'/phone/desktop.html');assert.match(await page.title(),/手机画面与录像回放/);assert.equal(await page.locator('h1').innerText(),'手机实时画面');
  await page.evaluate(({port,token})=>new Promise((resolve,reject)=>{const ws=new WebSocket(`wss://127.0.0.1:${port+1}/api/ws?access_token=${token}`);window.fixturePhone=ws;ws.onerror=reject;ws.onmessage=e=>{if(JSON.parse(e.data).type==='state')resolve();};}),{port,token});
@@ -131,7 +134,8 @@ try{
   await page.locator('#next-frame').click();
   await until(()=>page.locator('#original').evaluate((e,t)=>!e.seeking&&e.currentTime>t,beforeFullscreenStep),'fullscreen next frame changes actual video');
   const timelineBox=await page.locator('#original-position').boundingBox();
-  await page.mouse.move(timelineBox.x+timelineBox.width*.8,timelineBox.y+timelineBox.height/2);await page.mouse.down();await page.mouse.move(timelineBox.x+timelineBox.width*.3,timelineBox.y+timelineBox.height/2,{steps:6});await page.mouse.up();
+  const zeroFraction=await page.locator('#original-position').evaluate(e=>(-Number(e.min))/(Number(e.max)-Number(e.min)));
+  await page.mouse.move(timelineBox.x+timelineBox.width*(zeroFraction+(1-zeroFraction)*.8),timelineBox.y+timelineBox.height/2);await page.mouse.down();await page.mouse.move(timelineBox.x+timelineBox.width*(zeroFraction+(1-zeroFraction)*.3),timelineBox.y+timelineBox.height/2,{steps:6});await page.mouse.up();
   await until(()=>page.locator('#original-clock').innerText().then(t=>t.includes('12:00:00.')&&!t.includes('正在定位')),'fullscreen timeline updates Timy3 and elapsed');
   assert.match(await page.locator('#original-clock').innerText(),/本组用时：\d/);
   assert.ok(await page.locator('#video-stage').evaluate(e=>e.clientHeight/innerHeight>=.7),'fullscreen reserves at least 70% height for video');
@@ -161,7 +165,7 @@ try{
   await page.locator('#playback-rate').selectOption('1');
   const positionBeforeG=await page.locator('#original').evaluate(e=>e.currentTime);
   await page.locator('#photocell-frame').click();
-  await until(()=>page.locator('#runner-status').textContent().then(t=>t.includes('没有可定位')),'missing photocell keeps playback position');
+  await until(()=>page.locator('#runner-status').textContent().then(t=>t.includes('匹配')||t.includes('同组起跑')),'missing photocell keeps playback position');
   assert.equal(await page.locator('#original').evaluate(e=>e.currentTime),positionBeforeG);
   const lineBox=await page.locator('#original-finish-line').boundingBox(),surfaceBox=await page.locator('#original-surface').boundingBox();
   await page.mouse.move(lineBox.x+lineBox.width/2,lineBox.y+lineBox.height/2);await page.mouse.down();await page.mouse.move(surfaceBox.x+surfaceBox.width*.6,lineBox.y+lineBox.height/2,{steps:6});await page.mouse.up();
@@ -222,15 +226,18 @@ try{
   await until(()=>page.locator('#original').evaluate((e,t)=>!e.seeking&&Math.abs(e.currentTime-t)<.05,draftSeconds),'reload restores actual playback position');
   assert.equal(await page.locator('#manual-runner').inputValue(),savedReview.runId);assert.equal(await page.locator('#original-rotation').inputValue(),'90');assert.equal(await page.locator('#original-line-position').inputValue(),'700');
   pass('tab pause releases live demand while preserving draft; reload restores selected original, runner, note and exact position');
-  await page.locator('#adopt-review').click();
-  await until(()=>page.locator('#adoption-status').innerText().then(t=>t.includes('确认未完成')),'unsigned synthetic timing cannot be adopted');
+  assert.equal(await page.locator('#adopt-review').isDisabled(),true);
+  const unsignedWorkspace=await api('/api/native-view/recordings/native-video-fixture/reviews');
+  const unsignedRunner=unsignedWorkspace.results.find(result=>result.runId===savedReview.runId);
+  const deniedUnsigned=await fetch(base+`/api/native-view/heats/${heat.id}/manual-results/adopt`,{
+   method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({
+    requestId:'unsigned-adoption',heatId:heat.id,runId:savedReview.runId,reviewId:savedReview.requestId,
+    expectedHeatVersion:unsignedWorkspace.heatVersion,expectedRevision:unsignedRunner.revision,note:''
+   })
+  });
+  assert.equal(deniedUnsigned.status,409);
   assert.equal(await page.locator('#manual-runner').inputValue(),savedReview.runId);
-  assert.equal(await page.locator('#retry-adoption').isVisible(),true);
-  await page.reload();
-  await page.locator('#retry-adoption').waitFor();
-  await page.locator('#archive-adoption').click();
-  await until(()=>page.locator('#adoption-status').innerText().then(t=>t.includes('原记录已保留')),'conflict retained for explicit recheck');
-  pass('failed adoption remains durable across reload; historical unsigned fixture cannot become a valid result and conflicts are retained');
+  pass('unsigned legacy estimates remain available for judging and adoption is blocked in the UI and API');
   await until(()=>page.locator('#set-video-zero').isEnabled(),'ready to test conflicting zero');
   const contested=[];
   await page.route(zeroRoute,async route=>{
@@ -294,26 +301,41 @@ try{
   await command('impulse',{raw:'0001 C0 12:00:00.0000 00'});
   const {deviceClock:anchor,currentHeat}=await command('impulse',{raw:'TIMY: 432100000\r'});
   const start=currentHeat.heat.start;
-  const samples=await phone.evaluate(hostUs=>new Promise((resolve,reject)=>{
-   const ws=window.fixturePhone,samples=[];
-   const timer=setTimeout(()=>reject(Error('signed clock samples timed out')),10000);
+  const clockEpoch='monitor-one-key-epoch',client=anchor.hostUs-1_000_000,offsetUs=1_000_000;
+  const syncReply=await phone.evaluate(({clockEpoch,t1})=>new Promise((resolve,reject)=>{
+   const ws=window.fixturePhone,timer=setTimeout(()=>reject(Error('signed clock request timed out')),10000);
    ws.onmessage=event=>{
     const message=JSON.parse(event.data);if(message.type!=='sync')return;
-    const {id,t1,t2,t3,proof}=message.data;
-    samples.push({id,t1,t2,t3,t4:t1+t3-t2+2000,proof});
-    if(samples.length===5){clearTimeout(timer);resolve(samples);}
+    clearTimeout(timer);resolve(message.data);
    };
-   for(let i=0;i<5;i++)ws.send(JSON.stringify({type:'sync',data:{id:'monitor-one-key-'+i,t1:hostUs-1000000+i}}));
-  }),anchor.hostUs);
-  const offsets=samples.map(({t1,t2,t3,t4})=>(t2-t1+t3-t4)/2).sort((a,b)=>a-b);
-  const offsetUs=offsets[2],client=Math.round(anchor.hostUs-offsetUs);
+   ws.send(JSON.stringify({type:'sync',data:{id:'monitor-live-sample',t1,clockEpoch}}));
+  }),{clockEpoch,t1:client});
+  const key=readFileSync(join(data,'sync-proof.key'));
+  const sign=(id,t1,t2,t3)=>createHmac('sha256',key).update(`native-epoch-v1|${pair.sessionId}|native-fixture|${clockEpoch}|${id}|${t1}|${t2}|${t3}`).digest('hex');
+  assert.equal(syncReply.clockEpoch,clockEpoch);
+  assert.equal(syncReply.proof,sign(syncReply.id,syncReply.t1,syncReply.t2,syncReply.t3));
+  // Deterministic archived samples exercise a full tracking window without
+  // waiting on browser timer scheduling. Sign with this fixture host's key.
+  const sampledClientUs=client+1_000_000;
+  const samples=Array.from({length:101},(_,i)=>{
+   const id=`monitor-sample-${i}`,t4=sampledClientUs+(i-100)*500_000,t1=t4-1_000,t2=t1+500+offsetUs,t3=t2;
+   return {id,t1,t2,t3,t4,proof:sign(id,t1,t2,t3)};
+  });
   await api('/api/native/recordings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
    recordingId:signedId,deviceId:'native-fixture',sessionId:pair.sessionId,heatId:heat.id,createdUtc:new Date().toISOString()
   })});
   await upload('frames',Buffer.from(JSON.stringify({cameraMappingVerified:true,framePtsUs:pts,frameClientUs:pts.map(p=>client+p-pts[0])})),signedId);
-  await upload('alignment',Buffer.from(JSON.stringify({version:2,sessionId:pair.sessionId,clockImplementation:'fixture',
-   maps:[{sessionId:pair.sessionId,sampledClientUs:client,offsetUs,rttUs:2000,jitterUs:offsets.at(-1)-offsets[0],samples}],
+  await upload('alignment',Buffer.from(JSON.stringify({version:3,sessionId:pair.sessionId,clockEpoch,clockImplementation:'fixture',
+   maps:[{sessionId:pair.sessionId,clockEpoch,sampledClientUs,algorithm:'auto-clock-offset-drift-v1',
+    offsetUs,rttUs:1000,jitterUs:0,driftPpm:0,fitResidualUs:0,sampleSpanUs:48_500_000,driftState:'tracking',samples}],
    anchors:[anchor],start})),signedId);
+  await upload('session',Buffer.from(JSON.stringify({captureFingerprint:{
+   phoneModelId:'fixture-iphone',iosVersion:'26.1',appBuild:'fixture+1',formatId:'wide:0:320x180',
+   encoderMode:'fixture-h264',pcAppVersion:(await api('/api/health')).appVersion,
+   algorithmVersion:'native-clock-gate-initial-v1+fixed-zero-pts-v1',cameraMode:'fixture-back:30fps',
+   orientation:1,cropScale:1,stabilization:'off',focusMode:'locked',lensPosition:.5,
+   exposureMode:'locked',minimumExposureUs:1000,maximumExposureUs:1000
+  }})),signedId);
   await upload('video',video,signedId);
   await page.setViewportSize({width:1024,height:741});
   await page.locator(`[data-recording-id="${signedId}"]`).getByRole('button',{name:'回放录像'}).click();
@@ -322,10 +344,42 @@ try{
   assert.equal(await mode.getAttribute('aria-pressed'),'false');
   assert.equal(await oneKey.isVisible(),false);
   await page.locator('#judging-roster button').filter({hasText:/^17 ·/}).click();
+  const navigationMembers=(await api(signedReviews)).members;
+  const finishSnapshot=await command('impulse',{raw:'0001 C1 12:00:10.5000 00'});
+  await command('assign',{heatId:heat.id,eventId:finishSnapshot.currentHeat.heat.finishes[0].impulse.eventId,runId:navigationMembers[0].runId});
+  let delayedNavigation=false;
+  await page.route('**'+signedReviews,async route=>{
+   if(route.request().method()==='GET'&&!delayedNavigation&&await page.locator('#photocell-frame').isDisabled()){delayedNavigation=true;await new Promise(resolve=>setTimeout(resolve,3500));}
+   await route.continue();
+  });
+  await page.locator('#photocell-frame').click();
+  await until(()=>page.locator('#runner-status').innerText().then(t=>t.includes('正在查找')),'optical navigation acknowledges immediately');
+  assert.equal(await page.locator('#photocell-frame').isDisabled(),true);
+  await until(()=>page.locator('#runner-status').innerText().then(t=>t.includes('按录像时钟定位')),'optical navigation works before a zero and survives heartbeat-length delay');
+  await until(()=>page.locator('#original').evaluate(e=>!e.seeking&&e.currentTime>.4&&e.currentTime<.65),'optical navigation moves the actual video');
+  assert.equal((await api(`/api/native-view/recordings/${signedId}/zeros`)).length,0);
+  assert.equal((await api(signedReviews)).results[0].revision,0);
+  assert.equal(await page.locator('#manual-save').isDisabled(),true);
+  await page.unroute('**'+signedReviews);
+  pass('matched photocell moves video before any origin is saved, with immediate feedback and no heartbeat cancellation or invented score');
+  await page.locator('#original-position').evaluate(e=>{e.value='.8';e.dispatchEvent(new Event('input'));});
+  await until(()=>page.locator('#original').evaluate(e=>!e.seeking&&e.currentTime>.75),'late zero test frame');
+  await page.locator('#set-video-zero').click();
+  await until(()=>page.locator('#manual-save').isEnabled(),'late origin saved');
+  const lateZero=(await api(`/api/native-view/recordings/${signedId}/zeros`)).at(-1);
+  await page.locator('#photocell-frame').click();
+  await until(()=>page.locator('#runner-status').innerText().then(t=>t.includes('开始画面之前')),'optical navigation can go before the chosen origin');
+  await until(()=>page.locator('#original-position').inputValue().then(t=>Number(t)<0),'timeline also follows pre-zero optical location');
+  assert.equal(await page.locator('#manual-save').isDisabled(),true);
+  assert.deepEqual((await api(`/api/native-view/recordings/${signedId}/zeros`)).at(-1),lateZero);
+  await page.locator('#original-position').evaluate((e,base)=>{e.value=String(-base/1e6);e.dispatchEvent(new Event('input'));},lateZero.framePtsUs);
+  await until(()=>page.locator('#original').evaluate(e=>!e.seeking&&e.currentTime<.1),'restore first frame after optical navigation');
+  pass('optical location before zero moves both picture and timeline without changing zero or permitting an invalid score');
   await page.locator('#set-video-zero').click();
   await until(()=>page.locator('#manual-save').isEnabled(),'signed zero ready for judgment');
-  const [zero]=await api(`/api/native-view/recordings/${signedId}/zeros`);
-  assert.equal(zero.proof.map.samples.length,5);
+  const zero=(await api(`/api/native-view/recordings/${signedId}/zeros`)).at(-1);
+  assert.ok(zero.proof.map.samples.length>=10);
+  assert.equal(zero.syncBounds?.clockEpoch,clockEpoch);
   const {members:[first,second]}=await api(signedReviews);
   const seed=await otherJudge.request.post(base+signedReviews,{data:{
    requestId:'other-window-review',runId:first.runId,framePtsUs:zero.framePtsUs,expectedVersion:0,
@@ -435,6 +489,49 @@ try{
   await page.unroute(saveRoute);await otherJudge.close();
   assert.deepEqual(pageErrors,[]);assert.deepEqual(unexpectedConsole,[]);
   pass('reload after server save recovers the exact review and mode without issuing an adopt request');
+  await page.route(adoptRoute,route=>route.fulfill({status:409,json:{error:'fixture manual adoption conflict'}}));
+  await page.locator('#adopt-review').click();
+  await page.locator('#retry-adoption').waitFor();
+  await page.unroute(adoptRoute);
+  await page.reload();
+  await page.locator('#retry-adoption').waitFor();
+  await page.locator('#archive-adoption').click();
+  await until(()=>page.locator('#adoption-status').innerText().then(text=>text.includes('原记录已保留')),'manual conflict remains durable across reload');
+
+  await command('closeForReview',{heatId:heat.id});
+  const finalized=await api(signedReviews);
+  const deletion=`/api/native-view/heats/${heat.id}/delete`;
+  const deniedDelete=await fetch(base+deletion,{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({expectedVersion:finalized.heatVersion})});
+  assert.equal(deniedDelete.status,409);
+  assert.deepEqual((await api(signedReviews)).results,finalized.results);
+
+  const officiallyAdopted=finalized.results.find(result=>result.runId===first.runId);
+  await api(`/api/native-view/heats/${heat.id}/manual-results/revoke`,{
+   method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+    requestId:'explicit-revoke-for-deletion-test',heatId:heat.id,runId:first.runId,
+    reviewId:officiallyAdopted.adopted.reviewId,expectedHeatVersion:finalized.heatVersion,
+    expectedRevision:officiallyAdopted.revision,note:'fixture explicitly withdraws the result'
+   })
+  });
+  const beforeRemoval=await api(signedReviews);
+  await api(deletion,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expectedVersion:beforeRemoval.heatVersion})});
+  await until(()=>page.locator('#runner-status').innerText().then(text=>text.includes('本组已删除')),'open judging roster becomes read-only after group deletion');
+  assert.equal(await page.locator('#manual-runner option').count(),0);
+  assert.equal(await page.locator('#manual-save').isEnabled(),false);
+  assert.equal(await page.locator('#adopt-review').isEnabled(),false);
+  assert.equal(await page.locator('#original').evaluate(video=>video.videoWidth>0),true);
+  assert.equal((await api('/api/native-view/recordings')).some(row=>row.recordingId===signedId),false);
+  await page.screenshot({path:join(output,'deleted-group-readonly.png')});
+  const managed=(await api('/api/native-view/heat-management')).find(row=>row.id===heat.id);
+  await api(`/api/native-view/heats/${heat.id}/restore`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expectedVersion:managed.version,name:'99'})});
+  await until(()=>page.locator('#manual-runner option').count().then(count=>count===2),'restoring the group restores judging choices');
+  const afterRestore=await api(signedReviews);
+  assert.deepEqual(afterRestore.reviews,beforeRemoval.reviews);
+  assert.deepEqual(afterRestore.results.map(row=>[row.runId,row.revision,row.elapsedUs]),beforeRemoval.results.map(row=>[row.runId,row.revision,row.elapsedUs]));
+  assert.deepEqual(pageErrors,[]);assert.deepEqual(unexpectedConsole,[]);
+  pass('delete disables an already open judging workspace and hides its library entries; restore retains the original video, reviews and results');
+
 
  }finally{clearInterval(timer);}
  writeFileSync(join(output,'native-monitor-results.json'),JSON.stringify({checks,syntheticFixture:true,physicalPhoneValidated:false},null,2));

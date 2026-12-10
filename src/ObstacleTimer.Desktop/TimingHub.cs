@@ -37,6 +37,7 @@ public sealed partial class TimingHub : IAsyncDisposable
     public int Port { get; }
     public int HttpsPort => Port + 1;
     public bool Simulation { get; }
+    public string ComputerId { get; }
     public string DataDirectory => store.DirectoryPath;
     public string LastError { get; private set; } = "";
     public string LastDeviceLine { get; private set; } = "等待 Timy3 计时事件";
@@ -53,6 +54,20 @@ public sealed partial class TimingHub : IAsyncDisposable
         Engine.RigFingerprint = RigId();
         store = new Store(directory); store.Load(Engine);
         LoadNativeTransferCheckpoints();
+        string identityPath = Path.Combine(directory, "usb-computer-id");
+        if (!File.Exists(identityPath))
+        {
+            string temporary = identityPath + "." + Wire.Id();
+            try
+            {
+                File.WriteAllText(temporary, Wire.Id());
+                File.Move(temporary, identityPath);
+            }
+            catch (IOException) when (File.Exists(identityPath)) { }
+            finally { File.Delete(temporary); }
+        }
+        ComputerId = File.ReadAllText(identityPath).Trim();
+        if (!SafeId(ComputerId)) throw new DomainException("电脑USB连接标识损坏，请从备份恢复");
         string proofFile = Path.Combine(directory, "sync-proof.key");
         if (!File.Exists(proofFile)) File.WriteAllBytes(proofFile, RandomNumberGenerator.GetBytes(32));
         syncProofKey = File.ReadAllBytes(proofFile);
@@ -72,17 +87,17 @@ public sealed partial class TimingHub : IAsyncDisposable
     {
         lock (gate) return JsonSerializer.SerializeToElement(new
         {
-            sessionId = Engine.SessionId, timyOnline = Engine.TimyOnline, phoneOnline = Engine.OnlinePhone,
+            sessionId = Engine.SessionId, computerId = ComputerId, timyOnline = Engine.TimyOnline, phoneOnline = Engine.OnlinePhone,
             simulation = Simulation, lastError = LastError,
             visionDiagnostics=visionDiagnostics.Values.Where(d=>deviceId==null||Engine.GetHeat(d.HeatId).DeviceId==deviceId).ToArray(),
-            activeRun = Engine.Runs.LastOrDefault(r => deviceId == null || r.DeviceId == deviceId),
+            activeRun = Engine.Runs.LastOrDefault(r => !r.HeatDeleted && (deviceId == null || r.DeviceId == deviceId)),
             protocol = Wire.Protocol, appVersion=Wire.AppVersion, visionModel = RaceEngine.VisionModelVersion, rigFingerprint = Engine.RigFingerprint,
             deviceClock = GetDeviceClock(),
             validationProfiles = Engine.ValidationProfiles.Select(p=>new{p.Id,p.CaptureFingerprint,p.ClockSource,p.Passes,count=p.Measurements.Count,p.BiasUs,p.P95AbsoluteUs,p.MaxAbsoluteUs}).ToArray(),
             recordingStopRequests=Engine.Heats.Where(h=>h.StopRecordingRequested&&!h.RecordingSaveConfirmed&&(deviceId==null||h.DeviceId==deviceId)).Select(h=>new{heatId=h.Id,recordingId=h.RecordingId}).ToArray(),
-            currentHeat = HeatView(Engine.ActiveHeat is { } activeHeat && (deviceId == null || activeHeat.DeviceId == deviceId) ? activeHeat : Engine.Heats.LastOrDefault(h => deviceId == null || h.DeviceId == deviceId)),
-            heats = deviceId == null ? Engine.Heats.ToArray() : [],
-            runs = deviceId == null ? Engine.Runs.ToArray() : [],
+            currentHeat = HeatView(Engine.ActiveHeat is { } activeHeat && (deviceId == null || activeHeat.DeviceId == deviceId) ? activeHeat : Engine.Heats.LastOrDefault(h => !h.Deleted && (deviceId == null || h.DeviceId == deviceId))),
+            heats = deviceId == null ? Engine.Heats.Where(h => !h.Deleted).ToArray() : [],
+            runs = deviceId == null ? Engine.Runs.Where(r => !r.HeatDeleted).ToArray() : [],
             athletes = deviceId == null ? Engine.Athletes.ToArray() : [],
             hostUs = Wire.NowUs()
         }, Wire.Json);
@@ -127,7 +142,7 @@ public sealed partial class TimingHub : IAsyncDisposable
     });
     public RaceRun Prepare(string athlete) => Mutate("runPrepared", () => Engine.Prepare(athlete));
     public void Arm(string run) => Mutate("runArmed", () => { Engine.Arm(run); return true; });
-    public void SetStatus(string run, RunState state, string note) => Mutate("statusChanged", () => { Engine.SetStatus(run, state, note); return true; });
+    public void SetStatus(string run, RunState state, string note, int? expectedHeatVersion = null, int? expectedRunRevision = null) => Mutate("statusChanged", () => { Engine.SetStatus(run, state, note, expectedHeatVersion, expectedRunRevision); return true; });
     private void NotifyChanged()
     {
         if (Changed is not { } changed) return;
@@ -223,6 +238,7 @@ public sealed partial class TimingHub : IAsyncDisposable
         }
         server.Use(async (ctx, next) =>
         {
+            CancellationTokenSource? leaseRequest = null;
             try
             {
                 if(ctx.Request.Path=="/live"||ctx.Request.Path=="/api/live-view/ws"||ctx.Request.Path.StartsWithSegments("/api/native-view")) { await next(ctx); return; }
@@ -232,11 +248,25 @@ public sealed partial class TimingHub : IAsyncDisposable
                     string token = ctx.Request.Headers.Authorization.ToString();
                     if (ctx.Request.Path == "/api/ws" && ctx.Request.IsHttps && string.IsNullOrEmpty(token)) token = ctx.Request.Query["access_token"].ToString();
                     if (token.StartsWith("Bearer ")) token = token[7..];
-                    if (!tokens.TryGetValue(token, out var device)) { ctx.Response.StatusCode = 401; return; }
+                    string device;
+                    lock(gate){
+                        if(!tokens.TryGetValue(token,out device!)){ctx.Response.StatusCode=401;return;}
+                        if(usbTokens.TryGetValue(token,out var lease)&&
+                            (!lease.Allows(Wire.NowUs(),UsbEndpoint(ctx,lease)) ||
+                             !lease.AllowsPeer(Ipv4(ctx.Connection.RemoteIpAddress)!,ctx.Request.Path=="/api/ws" && ctx.WebSockets.IsWebSocketRequest)))
+                        {ctx.Response.StatusCode=401;return;}
+                        if(lease != null)
+                        {
+                            ctx.Items[typeof(UsbConnectionLease)] = lease;
+                            leaseRequest = lease.Link(ctx.RequestAborted);
+                            ctx.RequestAborted = leaseRequest.Token;
+                        }
+                    }
                     ctx.Items["device"] = device;
                 }
                 await next(ctx);
             }
+            catch (OperationCanceledException) when (leaseRequest?.IsCancellationRequested == true) { ctx.Abort(); }
             catch (DomainException ex) { ctx.Response.StatusCode = 409; await ctx.Response.WriteAsJsonAsync(new { error = ex.Message }, Wire.Json); }
             catch (JsonException) { ctx.Response.StatusCode = 400; await ctx.Response.WriteAsJsonAsync(new { error = "消息格式错误" }, Wire.Json); }
             catch (Exception ex) when (!ctx.Response.HasStarted)
@@ -244,8 +274,9 @@ public sealed partial class TimingHub : IAsyncDisposable
                 LastError = ex.Message; NotifyChanged(); ctx.Response.StatusCode = 500;
                 await ctx.Response.WriteAsJsonAsync(new { error = "操作未保存：" + ex.Message }, Wire.Json);
             }
+            finally { leaseRequest?.Dispose(); }
         });
-        server.MapGet("/api/health", () => new { name = "ObstacleTimer", protocol = Wire.Protocol, appVersion=Wire.AppVersion, databaseSchema=5, nativeApiVersion=2, sessionId = Engine.SessionId });
+        server.MapGet("/api/health", () => new { name = "ObstacleTimer", protocol = Wire.Protocol, appVersion=Wire.AppVersion, databaseSchema=6, nativeApiVersion=2, sessionId = Engine.SessionId });
         server.MapGet("/", () => Results.Redirect("/setup"));
         server.MapGet("/favicon.ico", () => Results.NoContent());
         server.MapGet("/setup", (HttpContext c) => Results.Content(LocalCertificates.SetupHtml(c.Request.Host.Host, HttpsPort), "text/html; charset=utf-8"));
@@ -264,7 +295,7 @@ public sealed partial class TimingHub : IAsyncDisposable
             string access = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
             tokens[access] = p.DeviceId;
             NotifyChanged();
-            await ctx.Response.WriteAsJsonAsync(new { token = access, sessionId = Engine.SessionId, protocol = Wire.Protocol, appVersion=Wire.AppVersion }, Wire.Json);
+            await ctx.Response.WriteAsJsonAsync(new { token = access, sessionId = Engine.SessionId, computerId = ComputerId, protocol = Wire.Protocol, appVersion=Wire.AppVersion }, Wire.Json);
         });
         server.MapGet("/api/state", (HttpContext c) => Results.Json(Snapshot(Device(c)), Wire.Json));
         server.MapMethods("/api/ws", ["GET", "CONNECT"], ServeSocket);
@@ -288,6 +319,7 @@ public sealed partial class TimingHub : IAsyncDisposable
         MapHighFrameRate(server);
         MapNativeManualReview(server);
         await server.StartAsync(lifetime.Token);
+        if(!Simulation)usbHelperTask=Task.Run(()=>WatchUsbPairing(lifetime.Token));
         if (Simulation) Engine.TimyOnline = true;
         else bridgeTask = Task.Run(() => WatchBridge(lifetime.Token));
     }
@@ -313,7 +345,9 @@ public sealed partial class TimingHub : IAsyncDisposable
             if (Engine.OnlinePhone != null && Engine.OnlinePhone != device) throw new DomainException("只允许一台终点手机在线");
         }
         using var socket = await ctx.WebSockets.AcceptWebSocketAsync();
-        var peer = new PhoneSocket(socket);
+        var peer = new PhoneSocket(socket,ctx.Items.ContainsKey(typeof(UsbConnectionLease)));
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted, lifetime.Token);
+        using var abortOnCancel = cancel.Token.Register(peer.Abort);
         PhoneSocket? old;
         lock (gate)
         {
@@ -335,11 +369,12 @@ public sealed partial class TimingHub : IAsyncDisposable
                 using var body = new MemoryStream(); WebSocketReceiveResult received;
                 do
                 {
-                    received = await socket.ReceiveAsync(buffer, lifetime.Token);
+                    received = await socket.ReceiveAsync(buffer, cancel.Token);
                     if (received.MessageType == WebSocketMessageType.Close) return;
                     if (received.MessageType != WebSocketMessageType.Text || body.Length + received.Count > 65536) throw new DomainException("消息过大或类型无效");
                     body.Write(buffer, 0, received.Count);
                 } while (!received.EndOfMessage);
+                CheckRequestLease(ctx);
                 long receivedUs = Wire.NowUs();
                 try
                 {
@@ -349,7 +384,11 @@ public sealed partial class TimingHub : IAsyncDisposable
                     if (type == "sync")
                     {
                         string id=data.GetProperty("id").GetString()!;long t1=data.GetProperty("t1").GetInt64(),t3=Wire.NowUs();
-                        await peer.Send(Wire.Pack("sync",new{id,t1,t2=receivedUs,t3,sessionId=Engine.SessionId,proof=SyncProof(device,id,t1,receivedUs,t3)}),lifetime.Token);
+                        string? epoch = data.TryGetProperty("clockEpoch", out var epochValue) ? epochValue.GetString() : null;
+                        if (epoch != null && !SafeId(epoch)) throw new DomainException("时钟分段标识无效");
+                        string proof = epoch == null ? SyncProof(device,id,t1,receivedUs,t3) :
+                            NativeSyncProof(Engine.SessionId,device,epoch,id,t1,receivedUs,t3);
+                        await peer.Send(Wire.Pack("sync",new{id,t1,t2=receivedUs,t3,sessionId=Engine.SessionId,clockEpoch=epoch,proof}),cancel.Token);
                     }
                     else if (type == "recordingReady")
                     {
@@ -454,7 +493,7 @@ public sealed partial class TimingHub : IAsyncDisposable
                 await using var existing = File.OpenRead(path);
                 string actual = Convert.ToHexString(await SHA256.HashDataAsync(existing, ctx.RequestAborted)).ToLowerInvariant();
                 if (actual != hash || existing.Length != total) throw new DomainException("证据已经存在，内容不同");
-                lock (gate) store.AddEvidence(id, kind, runId, hash, total, path);
+                lock (gate) { CheckRequestLease(ctx); store.AddEvidence(id, kind, runId, hash, total, path); }
                 if(shared)Mutate("visionEvidenceRecovered",()=>{UpdateVisionEvidence(runId);return true;});
                 await ctx.Response.WriteAsJsonAsync(new { complete = true, offset = total }, Wire.Json); return;
             }
@@ -472,6 +511,7 @@ public sealed partial class TimingHub : IAsyncDisposable
                         await output.WriteAsync(bytes.AsMemory(0, count), ctx.RequestAborted);
                     }
                     await output.FlushAsync(ctx.RequestAborted);
+                    CheckRequestLease(ctx);
                 }
                 catch { output.SetLength(current); throw; }
             }
@@ -483,8 +523,12 @@ public sealed partial class TimingHub : IAsyncDisposable
                     string actual = Convert.ToHexString(await SHA256.HashDataAsync(input, ctx.RequestAborted)).ToLowerInvariant();
                     if (actual != hash) { input.Close(); File.Delete(partial); throw new DomainException("完整文件校验失败，请重新上传"); }
                 }
-                File.Move(partial, path);
-                lock (gate) store.AddEvidence(id, kind, runId, hash, total, path);
+                lock (gate)
+                {
+                    CheckRequestLease(ctx);
+                    File.Move(partial, path);
+                    store.AddEvidence(id, kind, runId, hash, total, path);
+                }
                 if(shared)Mutate("visionEvidenceReceived",()=>{UpdateVisionEvidence(runId);return true;});
                 Notify();
             }
@@ -562,7 +606,7 @@ public sealed partial class TimingHub : IAsyncDisposable
         lock (gate)
         {
             rows = new List<string> { "组次,组内名次,场次,号码,姓名,队伍,状态,原始微秒,显示秒,精度微秒,舍入,版本,计时质量,终点事件,判读版本,备注,视频事件,视频候选微秒,备份微秒,视频减备份微秒,采用来源,视频核验状态,验证配置,候选来源,原片帧微秒,文件核验状态,人工估算原始微秒,人工估算显示秒,撞线设备时刻估算,人工复核状态,校正前撞线设备微秒,试验固定校正微秒,人工判读标识,原片标识,固定基准标识,固定基准版本,基准原片PTS微秒,基准电计微秒,采用判读标识,待确认新判读" };
-            foreach (var r in Engine.Runs) {
+            foreach (var r in Engine.Runs.Where(r => !r.HeatDeleted)) {
                 var native=LatestNativeReview(r.Id);var adopted=r.Revisions.LastOrDefault()?.ManualVideo;
                 rows.Add(string.Join(',', new[] { Cell(r.HeatId == null ? "旧版记录" : Engine.GetHeat(r.HeatId).Name), RaceEngine.RankOf(r, Engine.Runs.Where(member => member.HeatId == r.HeatId))?.ToString() ?? "", Cell(r.Id), Cell(r.Athlete.Bib), Cell(r.Athlete.Name), Cell(r.Athlete.Team), Cell(r.State.ToString()),
                     r.ElapsedUs?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "", r.ElapsedUs.HasValue ? r.Profile?.Format(r.ElapsedUs.Value) ?? (r.ElapsedUs.Value / 1_000_000d).ToString("F2", System.Globalization.CultureInfo.InvariantCulture) : "",
@@ -579,11 +623,14 @@ public sealed partial class TimingHub : IAsyncDisposable
         try { if (bridge is { HasExited: false }) bridge.Kill(true); } catch (InvalidOperationException) { }
         if (server != null) { await server.StopAsync(); await server.DisposeAsync(); }
         if (bridgeTask != null) await bridgeTask;
+        try{usbHelper?.StandardInput.Close();if(usbHelper is {HasExited:false})usbHelper.Kill(true);}catch(InvalidOperationException){}
+        if(usbHelperTask!=null){try{await usbHelperTask;}catch(OperationCanceledException){}}
         store.Dispose(); certificates.Dispose(); lifetime.Dispose();
     }
     private sealed record PairRequest(string Secret, string DeviceId);
-    private sealed class PhoneSocket(WebSocket socket)
+    private sealed class PhoneSocket(WebSocket socket,bool usb=false)
     {
+        public bool IsUsb { get; }=usb;
         private readonly SemaphoreSlim sendGate = new(1);
         public void Abort() => socket.Abort();
         private long lastStateSequence;

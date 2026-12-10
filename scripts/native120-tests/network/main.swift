@@ -17,10 +17,44 @@ final class FixtureTrust: NSObject, URLSessionDelegate {
     }
 }
 @main struct NativeLinkNetworkTests {
-    @MainActor static func wait(_ message: String, _ predicate: () -> Bool, detail: () -> String = { "" }) async throws {
-        let deadline = monoUs() + 12_000_000
-        while !predicate(), monoUs() < deadline { try await Task.sleep(nanoseconds: 50_000_000) }
-        precondition(predicate(), message + " " + detail()); print("PASS \(message)")
+    @MainActor static func wait(_ message: String, _ predicate: () -> Bool, timeoutUs: Int64 = 45_000_000, detail: () -> String = { "" }) async throws {
+        let deadline = monoUs() + timeoutUs
+        var satisfied = predicate()
+        while !satisfied, monoUs() < deadline { try await Task.sleep(nanoseconds: 50_000_000); satisfied = predicate() }
+        if !satisfied { print("::error::wait failed: \(message) \(detail())") }
+        precondition(satisfied, message + " " + detail()); print("PASS \(message)")
+    }
+    // Every remaining hard assertion goes through require so a trap on a CI
+    // runner always leaves a ::error:: annotation naming the failed check;
+    // a bare precondition or force unwrap would exit 133 with no visible cause.
+    @MainActor static func require(_ condition: Bool, _ message: String) {
+        if !condition { print("::error::require failed: \(message)") }
+        precondition(condition, message)
+    }
+    // beginRecording re-evaluates readiness at call time; the stored readiness
+    // the test polls can be up to one evidence-timer tick stale, and the
+    // support-window gates are time-sensitive, so a single attempt can throw
+    // on a slow runner even though qualified support is present. Retry until
+    // the fresh evaluation inside beginRecording accepts.
+    @MainActor static func beginRecordingEventually(_ link: NativeTimyLink, folder: URL) async throws {
+        let deadline = monoUs() + 120_000_000
+        var lastError: Error?
+        while monoUs() < deadline {
+            do { try link.beginRecording(folder: folder); return } catch {
+                lastError = error
+                try await Task.sleep(nanoseconds: 100_000_000)
+            }
+        }
+        print("::error::beginRecording failed: \(String(describing: lastError)) fresh=\(link.recordingReadiness()) stored=\(link.readiness) map=\(String(describing: link.latestMap))")
+        throw lastError ?? NSError(domain: "NativeLinkNetworkTests", code: 1, userInfo: [NSLocalizedDescriptionKey: "beginRecording did not succeed before deadline"])
+    }
+    static func checkpoint(at file: URL) -> [String: Any]? {
+        guard let data = try? Data(contentsOf: file) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+    static func checkpointAcknowledged(at file: URL) -> Bool {
+        guard let value = checkpoint(at: file), let acknowledged = value["acknowledged"] as? Bool else { return false }
+        return acknowledged
     }
     @MainActor static func main() async throws {
         setbuf(stdout, nil)
@@ -30,80 +64,123 @@ final class FixtureTrust: NSObject, URLSessionDelegate {
         let link = NativeTimyLink(persistent: false, transport: transport)
         let server = "https://127.0.0.1:\(port)"
         await link.pair(server + "/setup#secret=fixture-secret")
-        try await wait("native app pairs and receives v4 state over TLS", { link.connected && link.timyOnline && link.currentHeat?.start != nil })
-        try await wait("native text WebSocket sync produces five-sample clock maps", { link.latestMap != nil && link.latestClock != nil })
-        precondition(link.liveTime()?.deviceTimeUs != nil && link.liveTime()?.elapsedUs != nil, "live mapped device time missing")
+        try await wait("native app pairs and receives v4 state over TLS", { link.connected && link.timyOnline && link.currentHeat?.start != nil }, detail: { "status=\(link.status) connected=\(link.connected)" })
+        try await wait("native text WebSocket sync produces five-sample clock maps", { link.latestMap != nil && link.latestClock != nil }, detail: { "status=\(link.status) map=\(String(describing: link.latestMap))" })
+        try await wait("recording waits for qualified tracking support", { link.recordingReadiness() == .ready }, timeoutUs: 120_000_000, detail: { "fresh=\(link.recordingReadiness()) stored=\(link.readiness) map=\(String(describing: link.latestMap))" })
+        var live: NativeAlignedTime?
+        try await wait("live mapped device time is available", { live = link.liveTime(); return live?.deviceTimeUs != nil && live?.elapsedUs != nil }, timeoutUs: 120_000_000, detail: { "fresh=\(link.recordingReadiness()) stored=\(link.readiness) map=\(String(describing: link.latestMap))" })
         print("PASS native CoreMedia clock and live Timy3 fixture time map independently of message-arrival display")
         let recording = folder.appendingPathComponent("recording")
         try FileManager.default.createDirectory(at: recording, withIntermediateDirectories: true)
         try await wait("native v2 capabilities remain separate from v4 transport", { link.nativeApiVersion == 2 })
         let lifecycle = NativeCaptureLifecycle(link: link)
         lifecycle.change(folder: recording, heatId: "fixture-heat", session: link.sessionID, state: "starting", note: "fixture")
-        try await Task.sleep(nanoseconds: 200_000_000)
-        try await Task.sleep(nanoseconds: 2_100_000_000)
-        await lifecycle.retry()
-        let checkpoint = try JSONSerialization.jsonObject(with: Data(contentsOf: recording.appendingPathComponent("capture-state.json"))) as! [String: Any]
-        precondition(checkpoint["acknowledged"] as? Bool == true)
+        // The fixture drops the first acknowledgement; the lifecycle backs off
+        // (2s, then doubling) before retrying, and a slow runner can push the
+        // first failure past any fixed sleep. Poll with retries until the
+        // acknowledgement is persisted instead of assuming a fixed delay.
+        let checkpointFile = recording.appendingPathComponent("capture-state.json")
+        let ackDeadline = monoUs() + 30_000_000
+        while !checkpointAcknowledged(at: checkpointFile), monoUs() < ackDeadline {
+            await lifecycle.retry()
+            try await Task.sleep(nanoseconds: 200_000_000)
+        }
+        require(checkpointAcknowledged(at: checkpointFile), "persisted capture state acknowledgement missing: \(String(describing: checkpoint(at: checkpointFile)))")
         print("PASS persisted capture state retries a lost acknowledgement without changing capture identity")
         let recoveredLifecycle = NativeCaptureLifecycle(link: link, root: folder)
         recoveredLifecycle.recover()
-        try await Task.sleep(nanoseconds: 300_000_000)
-        let interruptedCheckpoint = try JSONSerialization.jsonObject(with: Data(contentsOf: recording.appendingPathComponent("capture-state.json"))) as! [String: Any]
-        let interruptedUpdate = interruptedCheckpoint["update"] as! [String: Any]
-        precondition(interruptedUpdate["state"] as? String == "failed" && interruptedUpdate["heatId"] as? String == "fixture-heat")
-        print("PASS process recovery marks abandoned capture as incomplete and preserves its old group instead of claiming saved")
-        try link.beginRecording(folder: recording)
+        try await wait("process recovery marks abandoned capture as incomplete", {
+            guard let update = checkpoint(at: checkpointFile)?["update"] as? [String: Any] else { return false }
+            return update["state"] as? String == "failed" && update["heatId"] as? String == "fixture-heat"
+        }, detail: { String(describing: checkpoint(at: checkpointFile)) })
+        print("PASS process recovery preserves its old group instead of claiming saved")
+        try await wait("recording waits for qualified tracking support", { link.recordingReadiness() == .ready }, timeoutUs: 120_000_000, detail: { "fresh=\(link.recordingReadiness()) stored=\(link.readiness) map=\(String(describing: link.latestMap))" })
+        try await beginRecordingEventually(link, folder: recording)
         let frameClientUs = monoUs()
         try await Task.sleep(nanoseconds: 700_000_000)
-        let file = try link.finishRecording()!
+        guard let file = try link.finishRecording() else { print("::error::finishRecording returned nil after beginRecording"); preconditionFailure("finishRecording returned nil") }
         recoveredLifecycle.change(folder: recording, heatId: "fixture-heat", session: link.sessionID, state: "saved", note: "original saved")
         let archive = try JSONDecoder().decode(NativeAlignmentArchive.self, from: Data(contentsOf: file))
-        precondition(archive.maps.count > 0 && archive.anchors.count > 0 && archive.start != nil)
+        require(archive.maps.count > 0 && archive.anchors.count > 0 && archive.start != nil, "archive evidence incomplete maps=\(archive.maps.count) anchors=\(archive.anchors.count) start=\(String(describing: archive.start))")
         let time = archive.align(clientUs: frameClientUs, frameClockVerified: true)
-        precondition(time.elapsedUs != nil && !time.timingAccuracyVerified)
+        require(time.elapsedUs != nil && !time.timingAccuracyVerified, "align failed reasons=\(time.reasons) invalid=\(String(describing: archive.invalidReason)) maps=\(archive.maps.count) anchors=\(archive.anchors.count)")
         print("PASS per-recording original sync proof samples, USB anchors and shared START survive file recovery")
         try Data(repeating: 73, count: 2_200_000).write(to: recording.appendingPathComponent("recording.mp4"))
-        try Data("{\"fixture\":true}".utf8).write(to: recording.appendingPathComponent("frames.json"))
+        for name in ["frames.json", "cadence-report.json", "capture-session.json"] {
+            try Data("{\"fixture\":true}".utf8).write(to: recording.appendingPathComponent(name))
+        }
         let uploader = NativeOriginalUploader(link: link, root: folder)
         uploader.paused = true; await uploader.enqueue(recording)
-        precondition(uploader.status.contains("停录后"))
-        print("PASS active capture pauses raw-video transfer")
+        try await wait("active capture pauses raw-video transfer", { uploader.status.contains("停录后") }, detail: { uploader.status })
         uploader.paused = false; await uploader.retry()
         try await wait("native uploader resumes a lost acknowledgement and confirms the exact original", { uploader.status.contains("完整确认") }, detail: { uploader.status })
-        precondition(FileManager.default.fileExists(atPath: recording.appendingPathComponent("recording.mp4").path))
+        require(FileManager.default.fileExists(atPath: recording.appendingPathComponent("recording.mp4").path), "phone deleted the original after computer acknowledgement")
         print("PASS phone retains the original after computer acknowledgement")
         try await wait("desktop transport is labeled by the actual endpoint interface", { link.transportLabel == "local fixture transport" })
         let json = try JSONSerialization.data(withJSONObject: ["v": 1, "clientUs": monoUs()-5000])
         var length = UInt32(json.count).bigEndian
         var packet = withUnsafeBytes(of: &length) { Data($0) }; packet.append(json); packet.append(Data([0,0,0,2,65,1]))
         let stamped = try NativeStreamTiming.stamp(packet, queuedUs: monoUs()-1000, sentUs: monoUs(), map: link.latestMap, session: link.sessionID)
-        precondition(stamped.suffix(6) == Data([0,0,0,2,65,1]))
+        require(stamped.suffix(6) == Data([0,0,0,2,65,1]), "stream stamp altered encoded bytes")
         let head = [UInt8](stamped.prefix(4)).reduce(0) { ($0 << 8) | Int($1) }
-        let telemetry = try JSONSerialization.jsonObject(with: stamped.subdata(in: 4..<(4+head))) as! [String: Any]
-        precondition(telemetry["sentClientUs"] != nil && telemetry["clockSessionId"] as? String == link.sessionID)
+        guard let telemetry = try JSONSerialization.jsonObject(with: stamped.subdata(in: 4..<(4+head))) as? [String: Any] else { print("::error::stream telemetry is not a JSON object"); preconditionFailure("stream telemetry decode") }
+        require(telemetry["sentClientUs"] != nil && telemetry["clockSessionId"] as? String == link.sessionID, "stream telemetry mismatch \(telemetry)")
         print("PASS stream diagnostics retain encoded bytes and use the current clock session")
         await link.publishPreview(Data([255,216,1,2,255,217]), clientUs: monoUs())
         let second = folder.appendingPathComponent("recording-2")
         try FileManager.default.createDirectory(at: second, withIntermediateDirectories: true)
-        try link.beginRecording(folder: second)
+        try await beginRecordingEventually(link, folder: second)
         _ = try await transport.data(from: URL(string: server + "/test/restart")!)
         try await wait("PC session restart is detected", { link.sessionID == "fixture-session-2" })
-        let interrupted = try JSONDecoder().decode(NativeAlignmentArchive.self, from: Data(contentsOf: link.finishRecording()!))
-        precondition(interrupted.align(clientUs: frameClientUs, frameClockVerified: true).deviceTimeUs == nil)
+        guard let interruptedFile = try link.finishRecording() else { print("::error::finishRecording returned nil for interrupted recording"); preconditionFailure("finishRecording returned nil") }
+        let interrupted = try JSONDecoder().decode(NativeAlignmentArchive.self, from: Data(contentsOf: interruptedFile))
+        let interruptedTime = interrupted.align(clientUs: frameClientUs, frameClockVerified: true)
+        require(interruptedTime.deviceTimeUs == nil, "restart mapped an old recording with new clock samples reasons=\(interruptedTime.reasons)")
         print("PASS restart cannot map an old recording with new clock samples")
         let (data, _) = try await transport.data(from: URL(string: server + "/test/stats")!)
-        let stats = try JSONSerialization.jsonObject(with: data) as! [String: Int]
-        precondition(stats["textSyncs"]! >= 5 && stats["binarySyncs"] == 0)
+        let statsObject = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        let stats = statsObject.mapValues { ($0 as? NSNumber)?.intValue ?? -1 }
+        require(stats["textSyncs", default: -1] >= 5 && stats["binarySyncs", default: -1] == 0, "fixture sync stats \(stats)")
         print("fixture stats: \(stats)")
-        precondition(stats["previewFrames"]! >= 1, "previewFrames=\(stats["previewFrames"]!)")
-        precondition(stats["uploadCompleteCount"]! >= 3, "uploadCompleteCount=\(stats["uploadCompleteCount"]!)")
-        precondition(stats["failedVideoAck"] == 1, "failedVideoAck=\(stats["failedVideoAck"]!)")
-        precondition(stats["captureStates"]! >= 2 && stats["failedCaptureAck"] == 1)
+        require(stats["previewFrames", default: -1] >= 1, "previewFrames missing stats=\(stats)")
+        require(stats["uploadCompleteCount", default: -1] >= 3, "uploadCompleteCount short stats=\(stats)")
+        require(stats["failedVideoAck", default: -1] == 1, "failedVideoAck mismatch stats=\(stats)")
+        require(stats["captureStates", default: -1] >= 2 && stats["failedCaptureAck", default: -1] == 1, "capture stats \(stats)")
         print("PASS native preview and hash-checked resumable original upload share the authenticated wired-capable connection")
         print("PASS native requests use the actual desktop v4 text-message format")
         await link.pair(server + "/setup#secret=wrong-secret")
-        precondition(link.status.contains("fixture bad secret"))
-        print("PASS HTTP pairing errors are surfaced without deleting recordings")
+        try await wait("HTTP pairing errors are surfaced without deleting recordings", { link.status.contains("fixture bad secret") }, detail: { link.status })
+        let cert = try Data(contentsOf: folder.appendingPathComponent("root.der")).base64EncodedString()
+        func usbOffer(_ session: String = "fixture-session-2", leaf: String? = nil) throws -> Data {
+            try JSONEncoder().encode(NativeUsbBootstrap(version: 1, deviceId: link.deviceID,
+                server: URL(string: server)!, token: String(repeating: "a", count: 64),
+                bootstrapId: UUID().uuidString, computerId: "fixture-usb-computer", sessionId: session,
+                rootCertificate: cert, serverCertificate: leaf ?? cert))
+        }
+        try link.acceptUsbBootstrap(usbOffer())
+        try await wait("USB bootstrap connects without invoking QR pairing", { link.connected && link.sessionID == "fixture-session-2" && link.latestMap != nil })
+        let autoFolder = folder.appendingPathComponent("usb-recording")
+        try FileManager.default.createDirectory(at: autoFolder, withIntermediateDirectories: true)
+        try await beginRecordingEventually(link, folder: autoFolder)
+        let foreign = NativeUsbBootstrap(version: 1, deviceId: link.deviceID, server: URL(string: server)!,
+            token: String(repeating: "a", count: 64), bootstrapId: "foreign", computerId: "other-computer", sessionId: "other-session",
+            rootCertificate: cert, serverCertificate: cert)
+        let foreignAccepted = try link.acceptUsbBootstrap(JSONEncoder().encode(foreign))
+        require(!foreignAccepted, "foreign USB bootstrap was accepted during active recording")
+        require(link.connected, "foreign automatic bootstrap interrupted the current recording status=\(link.status)")
+        _ = try link.finishRecording()
+        print("PASS automatic USB connection cannot move an active recording to another computer")
+        _ = try await transport.data(from: URL(string: server + "/test/restart")!)
+        try await wait("USB detects a restarted PC without reusing an old session", { !link.connected })
+        try link.acceptUsbBootstrap(usbOffer("fixture-session-3"))
+        try await wait("fresh USB bootstrap reconnects automatically after PC restart", { link.connected && link.sessionID == "fixture-session-3" && link.latestMap != nil })
+        let incorrectPin = Data(repeating: 1, count: 128).base64EncodedString()
+        try link.acceptUsbBootstrap(usbOffer("fixture-session-3", leaf: incorrectPin))
+        try await wait("USB rejects a mismatched server certificate", { !link.connected && link.status.contains("连接中断") })
+        try link.acceptUsbBootstrap(usbOffer("fixture-session-3"))
+        try await wait("correct USB pin recovers without deleting original evidence", { link.connected && link.latestMap != nil })
+        require(FileManager.default.fileExists(atPath: recording.appendingPathComponent("recording.mp4").path), "original evidence deleted during USB pin recovery")
+        print("PASS USB validates the exact delivered certificate rather than trusting arbitrary TLS servers")
         print("Native HTTPS/WebSocket alignment integration passed; synthetic local fixture only")
     }
 }

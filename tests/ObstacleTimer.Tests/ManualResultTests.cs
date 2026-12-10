@@ -5,13 +5,19 @@ using System.Text.Json;
 
 internal static class ManualResultTests
 {
+    internal static NativeSyncBounds FixtureBounds { get; } =
+        new(NativeClockPrecision.Version, "fixture-epoch", 750, 350, 0, 150, 1250, 40, 6_250_000);
+
     public static void Run(Action<bool,string> check,Action<Action,string> reject)
     {
         long now=1_000_000_000;var e=new RaceEngine("manual-session",()=>now){OnlinePhone="phone",TimyOnline=true};
         for(int i=0;i<100;i++)e.Athletes.Add(new("m"+i,i.ToString(),"manual athlete "+i,""));
         var h=e.PrepareHeat(e.Athletes.Select(a=>a.Id),"100 manual runners",new(10000,RoundingMode.Cut,true));e.ArmHeat(h.Id);
         var start=TimyParser.Parse("0001 C0 12:00:00.0000 00","timy","usb",now+10)!;e.OnImpulse(start);
-        ManualVideoProof Proof(RaceRun r,long us)=>new("original", "review-"+r.Id,"zero",1,8333,43200008333,8333+us,43200008333+us,8333+us,start.EventId,new string('a',64),new string('b',64));
+        ManualVideoProof Proof(RaceRun r,long us)=>new("original", "review-"+r.Id,"zero",1,8333,43200008333,8333+us,43200008333+us,8333+us,start.EventId,new string('a',64),new string('b',64),SyncBounds:FixtureBounds);
+        var firstRunner = e.Members(h).First();
+        reject(() => e.AdoptManualResult(new("legacy-proof",h.Id,firstRunner.Id,h.Version,firstRunner.Revision,"review-"+firstRunner.Id,""),
+            Proof(firstRunner,1_000_000) with { SyncBounds=null }), "a new manual adoption requires a known synchronization bound");
         foreach(var r in e.Members(h).Reverse())e.AdoptManualResult(new("adopt-"+r.Id,h.Id,r.Id,h.Version,r.Revision,"review-"+r.Id,""),Proof(r,1_000_000));
         check(e.Ranking().Count()==100&&e.Members(h).All(r=>r.OfficialSource=="manual-video"&&r.Quality.Contains("精度未验收")),"100 reverse-order manual results share one hardware start and retain unverified quality");
         check(e.Members(h).All(r=>RaceEngine.RankOf(r,e.Members(h))==1),"manual results use the same group CUT profile and competition ties");

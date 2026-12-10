@@ -236,7 +236,8 @@ private enum NativeCapturePhase: Equatable {
             record = nil; alignment = nil; generator = nil; frameImage = nil; alignedTime = nil; replayZero = nil; generation += 1
             decodedFrameIndex = nil; requestedFrameIndex = nil; seeker = NativeFrameSeek()
             status = "正在配置原生120fps相机…"
-            capture.start(folder: folder, mode: mode, orientation: NativeCameraOrientation.current) { [weak self] in
+            capture.start(folder: folder, mode: mode, orientation: NativeCameraOrientation.current,
+                          pcAppVersion: link.pcAppVersion, algorithmVersion: NativeClockPrecision.version + "+fixed-zero-pts-v1") { [weak self] in
                 guard let self, self.phase == .configuring, self.activeFolder == folder else { return "录像配置已取消" }
                 return self.link.recordingStartBlock()
             }
@@ -341,7 +342,7 @@ private enum NativeCapturePhase: Equatable {
             let alignmentFile = try link.finishRecording()
             let archive = try alignmentFile.map { try JSONDecoder().decode(NativeAlignmentArchive.self, from: Data(contentsOf: $0)) }
             try JSONEncoder().encode(result).write(to: file, options: .atomic)
-            exports = [record.video, record.folder.appendingPathComponent("frames.json"), file] + (alignmentFile.map { [$0] } ?? [])
+            exports = [record.video, record.folder.appendingPathComponent("frames.json"), record.folder.appendingPathComponent("capture-session.json"), file] + (alignmentFile.map { [$0] } ?? [])
             openReview(record, alignment: archive)
             status = captureFailure.map { $0 + "；已保存原片和逐帧索引" } ?? "原片和逐帧索引已保存；请选择撞线帧查看Timy3对应时间。"
             if let reason = archive?.invalidReason { status += "；" + reason }
@@ -492,18 +493,22 @@ struct Native120Screen: View {
     }
     private var details: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("120fps · 电脑统一判读 0.5.2").font(.title2.bold())
+            Text("120fps · USB自动连接 0.5.5").font(.title2.bold())
+            Text("App打开时插入USB线，自动连接电脑，无需扫码或选择模式。").font(.callout)
             Text("不使用Safari采集，不插帧，不自动降级。录完后按实际原片PTS检查帧率。").foregroundStyle(.secondary)
             Text(model.link.status).font(.callout)
             Text(model.link.transportLabel).font(.headline)
             Text(model.link.streamStatus).font(.caption).foregroundStyle(.secondary)
             Text(model.uploader.status).font(.callout).foregroundStyle(.secondary)
             if let issue = model.uploader.queueIssue { Text(issue).font(.callout).foregroundStyle(.orange) }
+            DisclosureGroup("备用连接方式") {
             Button("粘贴配对链接") { model.showPairText.toggle() }
                 .buttonStyle(.bordered).disabled(!model.canPair)
             if model.showPairText {
                 TextField("电脑当前完整配对链接", text: $model.pairingText).textInputAutocapitalization(.never).autocorrectionDisabled()
                 Button("连接电脑") { let text = model.pairingText; model.pairingText = ""; Task { await model.link.pair(text) } }.disabled(!model.canPair)
+            }
+            Button("扫码连接") { model.showScanner = true }.buttonStyle(.bordered).disabled(!model.canPair)
             }
             Text("Timy3最新USB读数：\(Native120Model.deviceText(model.link.latestClock?.deviceTimeUs))").monospacedDigit()
             TimelineView(.animation(minimumInterval: 1.0 / 30, paused: model.layoutPreview)) { _ in
@@ -511,6 +516,10 @@ struct Native120Screen: View {
             }
             if let map = model.link.latestMap, map.isFresh(session: model.link.sessionID, now: monoUs()) {
                 Text(String(format: "连接往返 %.2fms · 同步波动 %.2fms", map.rttUs / 1000, map.jitterUs / 1000)).font(.caption)
+                if map.algorithm == NativeClockMap.autoAlgorithm {
+                    Text(map.driftState == "tracking" ? "自动对时中 · 已跟踪走时变化" : map.driftState == "unstable" ? "通信有波动 · 使用最近有效对时" : "自动对时中 · 正在积累走时记录").font(.caption)
+                    Text("USB与相机固定延迟尚未校准；以上数值不代表计时误差").font(.caption).foregroundStyle(.secondary)
+                }
             }
             Text("当前组：\(model.link.currentHeat?.name ?? "未关联") · 起跑 \(Native120Model.deviceText(model.link.currentHeat?.start?.deviceTimeUs))").font(.callout)
             Text(model.status).accessibilityIdentifier("captureStatus")
@@ -577,7 +586,7 @@ private struct NativeCameraControls: View {
                     .lineLimit(1).minimumScaleFactor(0.7)
                 if model.showPairEntry {
                     Spacer(minLength: 0)
-                    Button { model.showScanner = true } label: { Label("扫码配对", systemImage: "qrcode.viewfinder") }
+                    Button { model.showScanner = true } label: { Label("备用连接", systemImage: "qrcode.viewfinder") }
                         .buttonStyle(.bordered).disabled(!model.canPair)
                         .accessibilityIdentifier("cameraPairEntry")
                 }

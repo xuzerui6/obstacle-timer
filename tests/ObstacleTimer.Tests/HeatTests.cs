@@ -65,7 +65,10 @@ internal static class HeatTests
         reject(()=>e.CloseHeat(h.Id,h.Version),"group cannot close before recording is ended or explicitly marked lost");
         e.RecordingUpdate(new(h.Id,h.RecordingId,false,true,"整组完成",100),"phone"); e.CloseHeat(h.Id,h.Version);
         check(h.State==HeatState.Closed&&e.Ranking().Count()==100,"completed group closes and hardware results remain ranked");
-        reject(()=>e.UnassignFinish(h.Id,oldEvent,h.Version,"历史撤销"),"closed heat requires reopening before unassignment");
+        e.UnassignFinish(h.Id,oldEvent,h.Version,"历史撤销");
+        check(h.State==HeatState.Closed&&members[0].FinishEventId==null&&!h.AcceptingFinishes,"closed hardware heat permits audited unassignment while capture remains stopped");
+        e.AssignFinish(h.Id,oldEvent,members[0].Id,h.Version,"赛后重新核对");
+        check(e.Ranking().Count()==100&&h.State==HeatState.Closed,"historical hardware result can be corrected without reopening the group");
         var next=e.PrepareHeat(["a0","a1"],"下一组",cut,true,"timy-device"); check(next.Id!=h.Id,"next group can prepare before previous evidence upload");
         Ready(e,next);now+=11_000_000;
         e.RecordingUpdate(new(next.Id,next.RecordingId,true,false,"",1),"phone");

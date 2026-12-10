@@ -13,6 +13,21 @@ void Reject(Action action, string name) { try { action(); } catch (DomainExcepti
 const long now = 1_000_000_000;
 TimingImpulse Impulse(string raw = "0001 c0 23:59:59.9999 00", long time = now + 1_000_000) => TimyParser.Parse(raw, "usb", "connection", time)!;
 var parsed = Impulse();
+var usbLease=new UsbConnectionLease("phone","https://172.20.10.3:8766",now);
+Check(usbLease.Allows(now+1,true)&&!usbLease.Allows(now+1,false),"automatic USB credentials require the USB endpoint even while both network interfaces are available");
+Check(!usbLease.Allows(now+UsbConnectionLease.LifetimeUs,true)&&!usbLease.Allows(now-1,true),"physical USB presence expires and cannot survive a reversed monotonic clock");
+usbLease.Seen(now+1_000_000);usbLease.Seen(now-1);
+Check(usbLease.Allows(now+UsbConnectionLease.LifetimeUs,true)&&!usbLease.Allows(now+1_000_000+UsbConnectionLease.LifetimeUs,true),"only a fresh physical USB observation renews the connection lease");
+var newUsbLease=new UsbConnectionLease("phone",usbLease.Server,now);
+Check(newUsbLease.Token!=usbLease.Token&&newUsbLease.Id!=usbLease.Id&&newUsbLease.Token.Length==64,"restart issues fresh unpredictable USB credentials without modifying race records");
+using (var hfrCancellation = usbLease.Link(CancellationToken.None))
+using (var uploadCancellation = usbLease.Link(CancellationToken.None))
+{
+    usbLease.Revoke();
+    usbLease.Seen(now + 2_000_000);
+    Check(hfrCancellation.IsCancellationRequested && uploadCancellation.IsCancellationRequested &&
+        !usbLease.Allows(now + 2_000_001, true), "USB revocation cancels both admissions and cannot be renewed under the old token");
+}
 Check(parsed.Channel == "C0" && parsed.DeviceTimeUs == 86_399_999_900 && !parsed.Manual, "hardware C0 and 100us precision");
 Check(Impulse("0015 c0M 15:43:55,62 00").Manual, "manual marker retained");
 Check(Impulse("?0001 C0M 12:34:54.09   00").DeviceTimeUs == 45_294_090_000, "actual captured Timy3 question-mark C0M row");
@@ -32,6 +47,8 @@ reviewHeat.Finishes.Add(reviewFinishEvent);
 var reviewEngine = new RaceEngine("review-session");
 Check(reviewEngine.ReviewPhotocellDeviceUs(reviewHeat, reviewRun) == reviewFinish.DeviceTimeUs,
     "review navigation exposes the bound raw photocell time");
+Check(reviewEngine.ReviewPhotocellNavigation(reviewHeat,reviewRun).BlockReason==null,
+    "usable photocell navigation has no spurious blocker");
 reviewFinishEvent.RunId = "other-run";
 Check(reviewEngine.ReviewPhotocellDeviceUs(reviewHeat, reviewRun) == null,
     "review navigation refuses contradictory runner ownership");
@@ -42,10 +59,15 @@ Check(reviewEngine.ReviewPhotocellDeviceUs(reviewHeat, reviewRun) == null,
 reviewFinishEvent.Impulse = reviewFinish with { Manual = true };
 Check(reviewEngine.ReviewPhotocellDeviceUs(reviewHeat, reviewRun) == null,
     "review navigation refuses manual triggers");
+Check(reviewEngine.ReviewPhotocellNavigation(reviewHeat,reviewRun).BlockReason!.Contains("手动STOP"),
+    "manual backup navigation explains the trigger source instead of silently refusing to move");
 reviewFinishEvent.Impulse = reviewFinish;
 reviewRun.SessionId = "old-session";
 Check(reviewEngine.ReviewPhotocellDeviceUs(reviewHeat, reviewRun) == null,
     "review navigation refuses a run from another heat session");
+reviewRun.SessionId=reviewHeat.SessionId;reviewRun.FinishEventId=null;
+Check(reviewEngine.ReviewPhotocellNavigation(reviewHeat,reviewRun).BlockReason!.Contains("匹配"),
+    "missing backup binding provides an actionable navigation reason");
 var samples = Enumerable.Range(0, 20).Select(i => new SyncSample(1_000_000 + i * 1000, 1_005_100 + i * 1000, 1_005_200 + i * 1000, 1_000_300 + i * 1000));
 var estimate = SyncEstimator.Estimate("s", samples);
 Check(estimate.OffsetUs == 5000 && estimate.RttUs == 200, "four timestamp offset and RTT");
@@ -190,5 +212,10 @@ await NativePhoneTests.Run(Check);
 ManualResultTests.Run(Check,Reject);
 OptionalNotesTests.Run(Check);
 await NativeWorkflowTests.Run(Check);
+NativeAutoSyncTests.Run(Check);
+await ClosedFinishReviewTests.Run(Check,Reject);
+await NativeWorkflowTests.Run(Check, automatic: true);
 await HighFrameRateTests.Run(Check);
+await UsbLeaseTests.Run(Check);
+await HeatManagementTests.Run(Check, Reject);
 Console.WriteLine($"\n{passed} checks passed. Test data: {directory}");

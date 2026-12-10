@@ -1,5 +1,36 @@
 import Foundation
 
+// Delivered through Apple's previously trusted USB documents channel. This is
+// not accepted from a LAN discovery response or an untrusted QR code.
+struct NativeUsbBootstrap: Codable, Equatable {
+    let version: Int
+    let deviceId: String, server: URL, token: String, bootstrapId: String, computerId: String, sessionId: String
+    let rootCertificate: String, serverCertificate: String
+    static let identityFile = "obstacle-usb-identity.json"
+    static let connectionFile = "obstacle-usb-connection.json"
+    static func parse(_ data: Data, deviceID: String, allowLoopback: Bool = false) throws -> Self {
+        func bad() -> NSError { NSError(domain: "NativeUsb", code: 1, userInfo: [NSLocalizedDescriptionKey: "USB连接信息无效，请保持插线并等待电脑重新连接"]) }
+        guard data.count <= 65_536 else { throw bad() }
+        let value = try JSONDecoder().decode(Self.self, from: data)
+        func identifier(_ s: String) -> Bool { !s.isEmpty && s.count <= 100 && s.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil }
+        guard value.version == 1, value.deviceId == deviceID, identifier(value.deviceId), identifier(value.computerId),
+              identifier(value.sessionId), identifier(value.bootstrapId), value.token.count == 64,
+              value.token.range(of: "^[a-f0-9]+$", options: .regularExpression) != nil,
+              let parts = URLComponents(url: value.server, resolvingAgainstBaseURL: false), parts.scheme == "https",
+              parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
+              parts.path.isEmpty || parts.path == "/", let host = parts.host, let port = parts.port, (1...65535).contains(port),
+              let root = Data(base64Encoded: value.rootCertificate), (100...16384).contains(root.count),
+              let leaf = Data(base64Encoded: value.serverCertificate), (100...16384).contains(leaf.count) else { throw bad() }
+        let pieces = host.split(separator: ".", omittingEmptySubsequences: false)
+        let octets = pieces.compactMap { Int($0) }
+        guard octets.count == 4, pieces.count == 4, octets.allSatisfy({ (0...255).contains($0) }),
+              octets[0] == 10 || octets[0] == 172 && (16...31).contains(octets[1]) ||
+              octets[0] == 192 && octets[1] == 168 || octets[0] == 169 && octets[1] == 254 ||
+              allowLoopback && octets == [127,0,0,1] else { throw bad() }
+        return value
+    }
+}
+
 struct NativeSyncSample: Codable {
     let id: String, proof: String
     let t1: Int64, t2: Int64, t3: Int64, t4: Int64
@@ -12,13 +43,65 @@ struct NativeClockMap: Codable {
     let sampledClientUs: Int64
     let offsetUs: Double, rttUs: Double, jitterUs: Double
     let samples: [NativeSyncSample]
-    static func make(session: String, samples: [NativeSyncSample], now: Int64) -> NativeClockMap? {
-        let recent = samples.filter { $0.valid && $0.t4 <= now && Double(now) - Double($0.t4) <= Double(NativeSyncLimits.mapAgeUs) }
-        guard !session.isEmpty, recent.count >= 5 else { return nil }
-        let best = Array(recent.sorted { $0.rtt < $1.rtt }.prefix(5))
+    var algorithm: String? = nil
+    var driftPpm: Double? = nil
+    var fitResidualUs: Double? = nil
+    var sampleSpanUs: Int64? = nil
+    var driftState: String? = nil
+    var clockEpoch: String? = nil
+    static let autoAlgorithm = "auto-clock-offset-drift-v1"
+    func offset(at clientUs: Int64) -> Double {
+        offsetUs + (algorithm == Self.autoAlgorithm ? (driftPpm ?? 0) / 1_000_000 * (Double(clientUs) - Double(sampledClientUs)) : 0)
+    }
+    static func make(session: String, samples: [NativeSyncSample], now: Int64, epoch: String? = nil) -> NativeClockMap? {
+        // Same procedure as NativeAutoSync.Estimate on Windows. Signed evidence
+        // is retained so desktop adoption recomputes rather than trusts this fit.
+        guard !session.isEmpty, now > 0, now <= 9_000_000_000_000_000, samples.count <= 120,
+              samples.allSatisfy({ !$0.id.isEmpty && !$0.proof.isEmpty }), Set(samples.map(\.id)).count == samples.count else { return nil }
+        let history = samples.filter { $0.valid && $0.t3 <= 9_000_000_000_000_000 && $0.t4 <= now && now - $0.t4 <= NativeSyncLimits.historyUs }
+        func ranked(_ values: [NativeSyncSample]) -> [NativeSyncSample] {
+            values.sorted { a, b in a.rtt != b.rtt ? a.rtt < b.rtt : a.t4 != b.t4 ? a.t4 < b.t4 : a.id < b.id }
+        }
+        func mid(_ s: NativeSyncSample) -> Double { Double(s.t1) + (Double(s.t4) - Double(s.t1)) / 2 }
+        func median(_ values: [Double]) -> Double { values.sorted()[values.count / 2] }
+        let recent = history.filter { now - $0.t4 <= NativeSyncLimits.mapAgeUs }
+        guard recent.count >= 5 else { return nil }
+        let best = Array(ranked(recent).prefix(5))
         let offsets = best.map(\.offset).sorted()
+        let rtt = best.map(\.rtt).min()!
+        let buckets = Dictionary(grouping: history, by: { (now - $0.t4) / 2_000_000 }).values.map { values in
+            values.sorted { a, b in a.rtt != b.rtt ? a.rtt < b.rtt : a.t4 != b.t4 ? a.t4 < b.t4 : a.id < b.id }.first!
+        }
+        let support = history.filter { Double(now - $0.t4) <= NativeClockPrecision.supportAge && $0.rtt <= NativeClockPrecision.maxRtt }
+            .sorted { $0.t4 != $1.t4 ? $0.t4 > $1.t4 : $0.id < $1.id }.prefix(3)
+        var evidenceByID: [String: NativeSyncSample] = [:]
+        for sample in buckets + best + Array(support) { evidenceByID[sample.id] = sample }
+        let evidence = evidenceByID.values.sorted { $0.t4 != $1.t4 ? $0.t4 < $1.t4 : $0.id < $1.id }
+        let points = buckets.filter { $0.rtt <= min(100_000, rtt + 1_000) }.sorted { mid($0) < mid($1) }
+        let span = points.isEmpty ? Int64(0) : Int64(floor(mid(points.last!) - mid(points.first!)))
+        var offset = offsets[2], drift = 0.0, residual = 0.0, state = "collecting"
+        if points.count >= 10 && span >= 20_000_000 {
+            state = "unstable"
+            let continuous = zip(points, points.dropFirst()).allSatisfy { mid($0.1) - mid($0.0) <= 5_000_000 }
+            var slopes: [Double] = []
+            for i in points.indices {
+                for j in points.indices where j > i && mid(points[j]) - mid(points[i]) >= 5_000_000 {
+                    slopes.append((points[j].offset - points[i].offset) / (mid(points[j]) - mid(points[i])))
+                }
+            }
+            let rate = slopes.isEmpty ? Double.nan : median(slopes)
+            if continuous && rate.isFinite && abs(rate) <= 0.0002 {
+                let intercept = median(points.map { $0.offset - rate * (mid($0) - Double(now)) })
+                let errors = points.map { abs($0.offset - intercept - rate * (mid($0) - Double(now))) }.sorted()
+                residual = errors[Int(ceil(Double(errors.count) * 0.95)) - 1]
+                if residual <= 1_000 && abs(intercept - offset) <= 2_000 {
+                    offset = intercept; drift = rate * 1_000_000; state = "tracking"
+                }
+            }
+        }
         return NativeClockMap(id: UUID().uuidString, sessionId: session, sampledClientUs: now,
-            offsetUs: offsets[2], rttUs: best.map(\.rtt).min()!, jitterUs: offsets[4] - offsets[0], samples: best)
+            offsetUs: offset, rttUs: rtt, jitterUs: offsets[4] - offsets[0], samples: evidence,
+            algorithm: autoAlgorithm, driftPpm: drift, fitResidualUs: residual, sampleSpanUs: span, driftState: state, clockEpoch: epoch)
     }
 }
 struct NativeDeviceClock: Codable {
@@ -28,6 +111,7 @@ struct NativeDeviceClock: Codable {
 enum NativeSyncLimits {
     // Provisional windows and quality limits. Revisit with bench and device data.
     static let mapAgeUs: Int64 = 5_000_000
+    static let historyUs: Int64 = 60_000_000
     static let anchorAgeUs: Int64 = 10_000_000
     static let connectionAgeUs: Int64 = 8_000_000
     static let clockJumpUs: Double = 250_000
@@ -36,13 +120,30 @@ enum NativeSyncLimits {
     static let checkpointUs: Int64 = 2_000_000
 }
 
+// Initial values pending bench refill. Mirror NativeClockPrecision in Core.
+enum NativeClockPrecision {
+    static let version = "native-clock-gate-initial-v1"
+    static let minimumPoints = 10, minimumSpan: Int64 = 20_000_000
+    static let maxGap: Double = 5_000_000, supportAge: Double = 1_000_000
+    static let maxRtt: Double = 1_500, spread: Double = 500, fitBudget: Double = 350, rateBudget: Double = 250
+    static let asymmetry = maxRtt / 2, margin: Double = 150, predictionLimit: Double = 1_500, maxHardwareDriftPpm: Double = 200
+    static func mid(_ sample: NativeSyncSample) -> Double {
+        Double(sample.t1) + (Double(sample.t4) - Double(sample.t1)) / 2
+    }
+    static func isStep(_ before: NativeSyncSample, _ after: NativeSyncSample) -> Bool {
+        let gap = mid(after) - mid(before)
+        return gap >= 0 && abs(after.offset - before.offset) > maxRtt + fitBudget + maxHardwareDriftPpm / 1_000_000 * gap
+    }
+}
+
 enum NativeRecordingReadiness: Equatable {
-    case unpaired, connecting, waitingForTimy, waitingForMap, poorMap, waitingForAnchor, ready
+    case unpaired, connecting, unsupportedComputer, waitingForTimy, waitingForMap, poorMap, waitingForAnchor, ready
 
     var reason: String? {
         switch self {
-        case .unpaired: return "请扫描电脑当前二维码"
+        case .unpaired: return "打开电脑0.7.13或更新版本，插入USB线后自动连接"
         case .connecting: return "等待电脑时间连接"
+        case .unsupportedComputer: return "自动对时需要电脑0.7.10或更新版本"
         case .waitingForTimy: return "等待Timy3在线"
         case .waitingForMap: return "等待当前会话的时间映射"
         case .poorMap: return "同步质量下降，等待网络恢复"
@@ -66,7 +167,7 @@ enum NativeRecordingReadiness: Equatable {
         guard authenticated, !session.isEmpty else { return .connecting }
         guard timyOnline else { return .waitingForTimy }
         guard let map, map.isFresh(session: session, now: now) else { return .waitingForMap }
-        guard map.usable else { return .poorMap }
+        guard map.usable(at: now) else { return .poorMap }
         guard let anchor, anchor.sessionId == session, anchor.hostUs > 0,
               !anchor.deviceId.isEmpty, !anchor.connectionId.isEmpty,
               anchor.source == "timy" || (allowSimulation && anchor.source == "simulation"),
@@ -84,16 +185,50 @@ extension NativeClockMap {
         sessionId == session && sampledClientUs > 0 && sampledClientUs <= now &&
             Double(now) - Double(sampledClientUs) <= Double(NativeSyncLimits.mapAgeUs)
     }
-    var usable: Bool {
+    var usable: Bool { usable(at: sampledClientUs) }
+    var replayUsable: Bool {
         samples.count >= 5 && offsetUs.isFinite &&
+            (algorithm == nil || algorithm == Self.autoAlgorithm && (driftPpm ?? .nan).isFinite && abs(driftPpm ?? .nan) <= 200) &&
             (0...NativeSyncLimits.maxRttUs).contains(rttUs) &&
             (0...NativeSyncLimits.maxJitterUs).contains(jitterUs)
     }
+
+    func usable(at clientUs: Int64) -> Bool {
+        let gate = NativeClockPrecision.self
+        guard replayUsable, algorithm == Self.autoAlgorithm, clockEpoch?.isEmpty == false,
+              driftState == "tracking", let driftPpm, let span = sampleSpanUs,
+              (gate.minimumSpan...NativeSyncLimits.historyUs).contains(span),
+              let fitResidualUs, fitResidualUs <= gate.fitBudget, jitterUs <= gate.spread else { return false }
+        // A bucket whose best observation exceeds the RTT budget simply does
+        // not qualify as a fit point; it must not poison the whole map.
+        let points = Dictionary(grouping: samples, by: { (sampledClientUs - $0.t4) / 2_000_000 }).values.compactMap {
+            $0.min { a, b in a.rtt != b.rtt ? a.rtt < b.rtt : a.t4 != b.t4 ? a.t4 < b.t4 : a.id < b.id }
+        }.filter { (0...gate.maxRtt).contains($0.rtt) }.sorted { gate.mid($0) < gate.mid($1) }
+        let recent = samples.filter { sampledClientUs - $0.t4 <= NativeSyncLimits.mapAgeUs }
+            .sorted { a, b in a.rtt != b.rtt ? a.rtt < b.rtt : a.t4 != b.t4 ? a.t4 < b.t4 : a.id < b.id }.prefix(5)
+        guard recent.allSatisfy({ (0...gate.maxRtt).contains($0.rtt) }) else { return false }
+        let qualified = samples.filter { (0...gate.maxRtt).contains($0.rtt) }.sorted { gate.mid($0) < gate.mid($1) }
+        guard points.count >= gate.minimumPoints, let firstPoint = points.first, let lastPoint = points.last,
+              gate.mid(lastPoint) - gate.mid(firstPoint) >= Double(gate.minimumSpan),
+              zip(points, points.dropFirst()).allSatisfy({ gate.mid($0.1) - gate.mid($0.0) <= gate.maxGap }),
+              zip(qualified, qualified.dropFirst()).allSatisfy({ !gate.isStep($0.0, $0.1) }) else { return false }
+        let support = qualified.filter { abs(gate.mid($0) - Double(clientUs)) <= gate.supportAge }
+        guard let closest = support.min(by: { abs(gate.mid($0) - Double(clientUs)) < abs(gate.mid($1) - Double(clientUs)) }),
+              support.map(\.offset).max()! - support.map(\.offset).min()! <= gate.spread else { return false }
+        let mid = gate.mid(closest)
+        let predicted = offsetUs + driftPpm / 1_000_000 * (mid - Double(sampledClientUs))
+        let rate = abs(driftPpm) + 2 * (gate.asymmetry + gate.fitBudget) / Double(span) * 1_000_000
+        let age = rate / 1_000_000 * abs(mid - Double(clientUs))
+        return abs(closest.offset - predicted) <= gate.fitBudget &&
+            age <= gate.rateBudget && gate.asymmetry + gate.fitBudget + age + gate.margin <= gate.predictionLimit
+    }
+
 }
 
 extension NativeDeviceClock {
     func clientTime(using map: NativeClockMap) -> Int64? {
-        Int64(exactly: (Double(hostUs) - map.offsetUs).rounded())
+        let rate = map.algorithm == NativeClockMap.autoAlgorithm ? (map.driftPpm ?? 0) / 1_000_000 : 0
+        return Int64(exactly: (Double(map.sampledClientUs) + (Double(hostUs) - Double(map.sampledClientUs) - map.offsetUs) / (1 + rate)).rounded())
     }
 }
 
@@ -119,6 +254,8 @@ struct NativeAlignmentArchive: Codable {
     let sessionId: String
     let heatId: String?
     var clientDeviceId: String?
+    var computerId: String?
+    var clockEpoch: String?
     var start: NativeRaceStart?
     var maps: [NativeClockMap]
     var anchors: [NativeDeviceClock]
@@ -134,7 +271,7 @@ struct NativeAlignmentArchive: Codable {
     let timingAccuracyVerified = false
 
     init(session: String, heat: NativeHeat?, maps: [NativeClockMap], anchors: [NativeDeviceClock]) {
-        version = 2; clockImplementation = "coremedia-host-us+file-pts-1e6+network-midpoint-usb-envelope-v2+vt-low-latency-v1"
+        version = 3; clockImplementation = "coremedia-host-us+file-pts-1e6+auto-clock-offset-drift-v1+usb-envelope-v2+vt-low-latency-v1"
         let heat = heat?.sessionId == session ? heat : nil
         sessionId = session; heatId = heat?.id; start = heat?.start
         self.maps = maps.filter { $0.sessionId == session }
@@ -162,12 +299,13 @@ struct NativeAlignmentArchive: Codable {
         guard clientUs > 0, recordingStartedClientUs.map({ clientUs >= $0 }) ?? true, invalidFromClientUs.map({ clientUs < $0 }) ?? true else {
             return missing(invalidReason ?? "录像时钟会话已中断")
         }
-        let eligible = maps.filter { $0.sessionId == sessionId && $0.usable &&
-            abs(Double(clientUs) - Double($0.sampledClientUs)) <= Double(NativeSyncLimits.mapAgeUs) }
+        let eligible = maps.filter { map in map.sessionId == sessionId && map.replayUsable &&
+            (clockEpoch == nil || map.clockEpoch == clockEpoch && (invalidFromClientUs.map { map.sampledClientUs < $0 } ?? true)) &&
+            abs(Double(clientUs) - Double(map.sampledClientUs)) <= Double(NativeSyncLimits.mapAgeUs) }
         guard let map = eligible.min(by: { abs(Double(clientUs) - Double($0.sampledClientUs)) < abs(Double(clientUs) - Double($1.sampledClientUs)) }) else {
             return missing("缺少所选帧附近的有效网络同步，或RTT/抖动过大")
         }
-        guard let host = Int64(exactly: (Double(clientUs) + map.offsetUs).rounded()) else { return missing("同步时间超出数值范围") }
+        guard let host = Int64(exactly: (Double(clientUs) + map.offset(at: clientUs)).rounded()) else { return missing("同步时间超出数值范围") }
         let nearby = anchors.filter { $0.sessionId == sessionId && $0.hostUs > 0 && $0.deviceTimeUs >= 0 && $0.deviceTimeUs < 86_400_000_000 &&
             abs(Double(host) - Double($0.hostUs)) <= (version >= 2 ? 10_000_000 : 3_000_000) &&
             (start == nil || $0.connectionId == start!.connectionId && $0.deviceId == start!.deviceId && $0.source == start!.source) }

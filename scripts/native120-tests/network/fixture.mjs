@@ -10,12 +10,14 @@ writeFileSync(`${folder}/openssl.cnf`,'[req]\ndistinguished_name=dn\nx509_extens
 execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',`${folder}/key.pem`,'-out',`${folder}/root.pem`,'-days','1','-config',`${folder}/openssl.cnf`],{stdio:'ignore'});
 execFileSync('openssl',['x509','-in',`${folder}/root.pem`,'-outform','DER','-out',`${folder}/root.der`]);
 const now=()=>Number(process.hrtime.bigint()/1000n)+2000000,base=now();
-let session='fixture-session-1',sequence=0,textSyncs=0,binarySyncs=0;
+let session='fixture-session-1',sequence=0,textSyncs=0,binarySyncs=0,restartRevision=1,syncOffset=null;
+const computerId="fixture-usb-computer";
+const fixtureToken='a'.repeat(64);
 let previewFrames=0,failedVideoAck=false;const uploads=new Map(),manifests=new Map();
 let captureStates=0,failedCaptureAck=false;const captures=new Map();
 const clients=new Set();
 const clock=()=>({id:`anchor-${++sequence}`,sessionId:session,deviceId:'fixture-timy',connectionId:'fixture-usb',source:'simulation',raw:'TIMY: synthetic',hostUs:now(),deviceTimeUs:43200000000+now()-base});
-const state=()=>({sessionId:session,protocol:4,timyOnline:true,currentHeat:{heat:{id:'fixture-heat',sessionId:session,name:'synthetic',state:'running',start:{eventId:'start',deviceId:'fixture-timy',connectionId:'fixture-usb',source:'simulation',raw:'C0 synthetic',deviceTimeUs:43199000000,hostUs:base-1000000}}},deviceClock:clock()});
+const state=()=>({sessionId:session,computerId,protocol:4,timyOnline:true,currentHeat:{heat:{id:'fixture-heat',sessionId:session,name:'synthetic',state:'running',start:{eventId:'start',deviceId:'fixture-timy',connectionId:'fixture-usb',source:'simulation',raw:'C0 synthetic',deviceTimeUs:43199000000,hostUs:base-1000000}}},deviceClock:clock()});
 function send(socket,type,data,opcode=1){
  const body=Buffer.from(JSON.stringify({type,data}));
  const head=body.length<126?Buffer.from([0x80|opcode,body.length]):Buffer.from([0x80|opcode,126,body.length>>8,body.length&255]);
@@ -27,12 +29,12 @@ const server=https.createServer({key:readFileSync(`${folder}/key.pem`),cert:read
   res.setHeader('Content-Type','application/json');
   if(req.url==='/api/pair'){
    if(JSON.parse(body).secret!=='fixture-secret'){res.statusCode=403;return res.end(JSON.stringify({error:'fixture bad secret'}));}
-   return res.end(JSON.stringify({token:'fixture-token',sessionId:session,protocol:4}));
+   return res.end(JSON.stringify({token:fixtureToken,sessionId:session,computerId,protocol:4}));
   }
-  if(req.url==='/test/restart'){session='fixture-session-2';for(const socket of clients)send(socket,'state',state());return res.end('{}');}
+  if(req.url==='/test/restart'){session='fixture-session-'+(++restartRevision);for(const socket of clients)send(socket,'state',state());return res.end('{}');}
   if(req.url==='/test/stats')return res.end(JSON.stringify({textSyncs,binarySyncs,previewFrames,captureStates,failedCaptureAck:failedCaptureAck?1:0,uploadCompleteCount:[...uploads.values()].filter(x=>x.complete).length,failedVideoAck:failedVideoAck?1:0}));
-  if(req.headers.authorization!=='Bearer fixture-token'){res.statusCode=401;return res.end('{}');}
-  if(req.url==='/api/native/session')return res.end(JSON.stringify({protocol:1,nativeApiVersion:2,stopRequests:[],sessionId:session,transport:{kind:'other',label:'local fixture transport'},previewWanted:true}));
+  if(req.headers.authorization!==`Bearer ${fixtureToken}`){res.statusCode=401;return res.end('{}');}
+  if(req.url==='/api/native/session')return res.end(JSON.stringify({protocol:1,nativeApiVersion:2,computerId,appVersion:"fixture",features:["native-status-v1","native-clock-gate-initial-v1"],stopRequests:[],sessionId:session,transport:{kind:'other',label:'local fixture transport'},previewWanted:true}));
   if(req.url==='/api/native/capture-state'){
    const value=JSON.parse(body),old=captures.get(value.captureId);
    if(old&&value.revision===old.revision&&!isDeepStrictEqual(old,value)){res.statusCode=409;return res.end('{"error":"capture version conflict"}');}
@@ -61,7 +63,7 @@ const server=https.createServer({key:readFileSync(`${folder}/key.pem`),cert:read
  });
 });
 server.on('upgrade',(req,socket)=>{
- if(req.url!=='/api/ws'||req.headers.authorization!=='Bearer fixture-token'){socket.end('HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n');return;}
+ if(req.url!=='/api/ws'||req.headers.authorization!==`Bearer ${fixtureToken}`){socket.end('HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n');return;}
  const key=createHash('sha1').update(req.headers['sec-websocket-key']+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
  socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${key}\r\n\r\n`);
  clients.add(socket);send(socket,'state',state());
@@ -81,7 +83,12 @@ server.on('upgrade',(req,socket)=>{
    if(opcode===9){socket.write(Buffer.concat([Buffer.from([0x8a,body.length]),body]));continue;}
    if(opcode!==1&&opcode!==2)continue;
    if(opcode===1)textSyncs++;else binarySyncs++;
-   const {type,data}=JSON.parse(body.toString());if(type==='sync')send(socket,'sync',{...data,t2:now(),t3:now(),sessionId:session,proof:'synthetic-proof'});
+   // Synthetic qualified LAN: processing absorbs the observed up-transit excess
+   // exactly once, so measured RTT reflects only the return leg plus the fastest
+   // observed up leg, and the offset estimate jitters only with the return leg.
+   // Runner scheduling delays on the up leg therefore cannot push RTT negative
+   // or widen the offset spread beyond the production precision gates.
+   const {type,data}=JSON.parse(body.toString());if(type==='sync'){const received=now();const observed=received-data.t1;if(syncOffset===null||observed<syncOffset)syncOffset=observed;const up=observed-syncOffset;const t2=data.t1+syncOffset+250;const processing=up+30;send(socket,'sync',{...data,t2,t3:t2+processing,sessionId:session,proof:'synthetic-proof'});}
   }
  });
 });

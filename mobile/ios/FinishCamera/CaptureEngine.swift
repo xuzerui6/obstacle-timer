@@ -1,4 +1,5 @@
 import AVFoundation
+import Darwin
 import UIKit
 import Combine
 import VideoToolbox
@@ -123,6 +124,42 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     private var captureStart: Int64 = 0
     private var captureEnd: Int64 = 0
     private var configuration: CaptureConfiguration?
+    private var fingerprint: [String: Any] = [:]
+    private var requestedExposureUs: Int64?
+    private var minExposureUs: Int64?, maxExposureUs: Int64?
+    private var allExposureReadbacksLocked = true
+
+    private static func phoneModelID() -> String? {
+        var size = 0
+        guard sysctlbyname("hw.machine", nil, &size, nil, 0) == 0, size > 1, size <= 128 else { return nil }
+        var model = [CChar](repeating: 0, count: size)
+        let result = model.withUnsafeMutableBytes { sysctlbyname("hw.machine", $0.baseAddress, &size, nil, 0) }
+        guard result == 0 else { return nil }
+        return String(cString: model)
+    }
+
+    private func observeCamera(_ mode: CaptureMode, connection: AVCaptureConnection) {
+        let device = mode.device, active = device.activeFormat
+        if let exposure = MediaFrameIndex.microseconds(device.exposureDuration), exposure > 0 {
+            minExposureUs = min(minExposureUs ?? exposure, exposure)
+            maxExposureUs = max(maxExposureUs ?? exposure, exposure)
+            allExposureReadbacksLocked = allExposureReadbacksLocked && device.exposureMode == .custom &&
+                (requestedExposureUs.map { abs(exposure - $0) <= 100 } ?? false)
+        } else { allExposureReadbacksLocked = false }
+        guard fingerprint["formatId"] == nil else { return }
+        let dimensions = CMVideoFormatDescriptionGetDimensions(active.formatDescription)
+        let formatIndex = device.formats.firstIndex { $0 == active }
+        if let formatIndex {
+            let subtype = CMFormatDescriptionGetMediaSubType(active.formatDescription)
+            fingerprint["formatId"] = "\(device.deviceType.rawValue):\(formatIndex):\(subtype):\(dimensions.width)x\(dimensions.height)"
+        }
+        fingerprint["cameraMode"] = "\(device.deviceType.rawValue):\(device.position.rawValue):\(mode.fps)fps"
+        fingerprint["orientation"] = connection.videoOrientation.rawValue
+        fingerprint["cropScale"] = Double(connection.videoScaleAndCropFactor * device.videoZoomFactor)
+        fingerprint["stabilization"] = String(connection.activeVideoStabilizationMode.rawValue)
+        fingerprint["focusMode"] = String(device.focusMode.rawValue)
+        fingerprint["lensPosition"] = Double(device.lensPosition)
+    }
     private var acquisition = CaptureCadence(), written = CaptureCadence()
     var onConfiguration: ((CaptureConfiguration) -> Void)?
     var onCadence: ((CaptureCadence, CaptureCadence) -> Void)?
@@ -150,8 +187,13 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         return result.sorted { $0.fps == $1.fps ? $0.dimensions.width * $0.dimensions.height > $1.dimensions.width * $1.dimensions.height : $0.fps > $1.fps }
     }
     func start(folder: URL, mode: CaptureMode, orientation: AVCaptureVideoOrientation = .portrait,
+               pcAppVersion: String? = nil, algorithmVersion: String? = nil,
                approveStart: (@MainActor () -> String?)? = nil) {
         guard !recording else { return }; recording = true
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        let phone = Self.phoneModelID()
+        let os = ProcessInfo.processInfo.operatingSystemVersion
         queue.async {
             var configuring = false
             do {
@@ -159,6 +201,14 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                 self.captureGeneration += 1; self.streamID = UUID().uuidString; self.streamSequence = 0; self.pendingEncodes = 0
                 self.captureOrientation = orientation; self.displayOrientation = orientation; self.rotations = []
                 self.finishLines = []
+                self.fingerprint = ["iosVersion": "\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)",
+                    "encoderMode": "videotoolbox-h264-realtime-no-reordering-assetwriter-passthrough-v1"]
+                self.fingerprint["phoneModelId"] = phone
+                self.fingerprint["appBuild"] = build.map { "\(version ?? "")+\($0)" }
+                self.fingerprint["pcAppVersion"] = pcAppVersion
+                self.fingerprint["algorithmVersion"] = algorithmVersion
+                self.requestedExposureUs = nil; self.minExposureUs = nil; self.maxExposureUs = nil
+                self.allExposureReadbacksLocked = true
                 self.configuration = nil; self.acquisition = CaptureCadence(); self.written = CaptureCadence()
                 self.lastCadenceReportUs = 0
                 self.firstPTS = nil; self.input = nil; self.sourcePTS = []; self.captureTimes = []; self.dropped = 0; self.verified = true; self.muxFailed = false
@@ -173,6 +223,21 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                 mode.device.activeFormat = mode.format
                 mode.device.activeVideoMinFrameDuration = CMTime(value: 1, timescale: CMTimeScale(mode.fps))
                 mode.device.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: CMTimeScale(mode.fps))
+                if mode.device.isExposureModeSupported(.custom) {
+                    let target = CMTime(value: 1, timescale: 1_000)
+                    let shortest = mode.device.activeFormat.minExposureDuration
+                    let formatMaximum = mode.device.activeFormat.maxExposureDuration
+                    let frameDuration = mode.device.activeVideoMaxFrameDuration
+                    let longest = CMTimeCompare(formatMaximum, frameDuration) <= 0 ? formatMaximum : frameDuration
+                    if let lower = MediaFrameIndex.microseconds(shortest),
+                       let upper = MediaFrameIndex.microseconds(longest), lower > 0, upper >= lower {
+                        let duration = CMTimeCompare(shortest, target) > 0 ? shortest :
+                            CMTimeCompare(longest, target) < 0 ? longest : target
+                        let iso = max(mode.device.activeFormat.minISO, min(mode.device.iso, mode.device.activeFormat.maxISO))
+                        mode.device.setExposureModeCustom(duration: duration, iso: iso, completionHandler: nil)
+                        self.requestedExposureUs = MediaFrameIndex.microseconds(duration)
+                    }
+                }
                 mode.device.unlockForConfiguration()
                 let output = AVCaptureVideoDataOutput(); output.alwaysDiscardsLateVideoFrames = true
                 output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange]
@@ -226,6 +291,7 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     }
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard writing, let mode = mode, let writer = writer, CMSampleBufferDataIsReady(sampleBuffer), let image = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        observeCamera(mode, connection: connection)
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         guard let ptsUs = MediaFrameIndex.microseconds(pts) else { reportFailure("相机帧时间戳无效，已保留原片"); return }
         let arrivalUs = monoUs()
@@ -345,6 +411,10 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                             "startClientUs": self.captureStart, "endClientUs": self.captureEnd,
                             "acquisitionCadence": self.acquisition.metadata, "writtenCadence": self.written.metadata]
                         if let configuration = self.configuration { evidence["cameraConfigurationReadback"] = configuration.metadata }
+                        self.fingerprint["exposureMode"] = self.allExposureReadbacksLocked && self.minExposureUs != nil ? "locked" : "measured-unlocked"
+                        self.fingerprint["minimumExposureUs"] = self.minExposureUs
+                        self.fingerprint["maximumExposureUs"] = self.maxExposureUs
+                        evidence["captureFingerprint"] = self.fingerprint
                         try saveJSON(folder.appendingPathComponent("capture-session.json"), evidence)
                         let pts = try MediaFrameIndex.read(video)
                         guard pts.count == self.captureTimes.count, pts.count == self.sourcePTS.count else {

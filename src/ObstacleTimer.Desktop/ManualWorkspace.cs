@@ -13,13 +13,14 @@ public sealed partial class TimingHub
     private object ManualRunView(RaceRun r, Heat? heat, NativeRecording? recording)
     {
         var (latest, adopted) = ManualReviewProgress(r);
+        var photocell=heat!=null&&recording?.SessionId==heat.SessionId?Engine.ReviewPhotocellNavigation(heat,r):
+            new RaceEngine.PhotocellNavigation(null,"录像未关联同组起跑，请先核对组次。");
         return new { runId = r.Id, bib = r.Athlete.Bib, name = r.Athlete.Name, state = r.State,
             revision = r.Revision, source = r.OfficialSource, elapsedUs = r.ElapsedUs,
             display = r.ElapsedUs is long us ? r.Profile?.Format(us) : null,
             backupElapsedUs = r.BackupElapsedUs, rank = RaceEngine.RankOf(r, Engine.Runs.Where(x => x.HeatId == r.HeatId)),
             quality = r.Quality, adopted, latestReview = latest,
-            photocellDeviceUs = heat != null && recording?.SessionId == heat.SessionId
-                ? Engine.ReviewPhotocellDeviceUs(heat, r) : null };
+            photocellDeviceUs=photocell.DeviceUs,photocellBlockReason=photocell.BlockReason };
     }
 
     private (string? Latest, ManualVideoProof? Adopted) ManualReviewProgress(RaceRun run) =>
@@ -51,16 +52,19 @@ public sealed partial class TimingHub
         if(original==null||original.SessionId!=heat.SessionId||original.DeviceId!=actual.DeviceId||original.ConnectionId!=actual.ConnectionId||original.Source!=actual.Source||
             original.HostUs!=anchor.GetProperty("hostUs").GetInt64()||original.DeviceTimeUs!=anchor.GetProperty("deviceTimeUs").GetInt64())
             throw new DomainException("USB锚点未能与电脑原始记录对应");
-        var samples=proof.Map.GetProperty("samples").Deserialize<SignedSyncSample[]>(Wire.Json)??[];
-        if(samples.Length is <5 or >120||samples.Any(s=>s.T1<=0||s.T2<=0||s.T3<s.T2||s.T4<s.T1||s.Proof!=SyncProofFor(heat.SessionId,recording.DeviceId,s.Id,s.T1,s.T2,s.T3)))
-            throw new DomainException("历史同步样本未通过电脑凭据校验");
-        var offsets=samples.Select(s=>((double)s.T2-s.T1+s.T3-s.T4)/2).Order().ToArray();
-        double median=offsets[offsets.Length/2],rtt=samples.Min(s=>(double)s.T4-s.T1-(s.T3-s.T2));
-        if(Math.Abs(proof.Map.GetProperty("offsetUs").GetDouble()-median)>.001||Math.Abs(proof.Map.GetProperty("rttUs").GetDouble()-rtt)>.001||
-            Math.Abs(proof.Map.GetProperty("jitterUs").GetDouble()-(offsets[^1]-offsets[0]))>.001)
-            throw new DomainException("历史映射参数与原同步样本不符");
-        long mapped=(long)Math.Floor(proof.FrameClientUs+median+.5);
-        if(clock.Index.ClientAt(zero.FramePtsUs)!=proof.FrameClientUs||mapped!=proof.MappedHostUs||proof.DelayCorrectionUs!=0||
+        long? epochEnd = ClockEpochEnd(recording, clock.Index.Alignment);
+        var bounds = VerifyZeroBounds(recording, clock.Index.Alignment, proof, epochEnd);
+        if (bounds == null || zero.SyncBounds != bounds || zero.GateVersion != bounds.Version || zero.ClockEpoch != bounds.ClockEpoch)
+            throw new DomainException("固定基准的时钟分段或同步精度待核验，请重新选择开始画面");
+        if (clock.Index.PrecisionClientAt(review.FramePtsUs) is not long finishClientUs ||
+            epochEnd is long step && finishClientUs >= step)
+            throw new DomainException("撞线画面跨越时钟分段，精度待核验");
+        if (!bounds.SupportsDuration(review.FramePtsUs - zero.FramePtsUs) ||
+            !bounds.SupportsDuration(finishClientUs - proof.FrameClientUs))
+            throw new DomainException("撞线画面超出该基准的时钟速率误差预算，精度待核验");
+        double automaticOffset=NativeClockMapping.OffsetAt(proof.Map,proof.FrameClientUs);
+        long mapped=(long)Math.Floor(proof.FrameClientUs+automaticOffset+.5);
+        if(clock.Index.PrecisionClientAt(zero.FramePtsUs)!=proof.FrameClientUs||mapped!=proof.MappedHostUs||proof.DelayCorrectionUs!=0||
             zero.DeviceUs!=original.DeviceTimeUs+mapped-original.HostUs||review.ZeroVersion!=zero.Version||review.ZeroPtsUs!=zero.FramePtsUs||review.ZeroDeviceUs!=zero.DeviceUs)
             throw new DomainException("固定基准与采集帧/原始USB时间不能对应");
         var calculated=clock.Index.FromZero(zero,review.FramePtsUs);
@@ -68,8 +72,11 @@ public sealed partial class TimingHub
         string image=Path.Combine(NativeFolder(recording.RecordingId),"desktop-reviews",review.RequestId+".jpg");
         if(!File.Exists(image)||Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(image))).ToLowerInvariant()!=review.ImageSha256)
             throw new DomainException("判读截图缺失或校验失败");
+        var capture = ReadNativeFingerprint(recording.RecordingId);
+        if (capture?.Complete != true)
+            throw new DomainException("原片采集配置或曝光记录不完整，精度待核验");
         return new(recording.RecordingId,review.RequestId,zero.RequestId,zero.Version,zero.FramePtsUs,zero.DeviceUs!.Value,
-            review.FramePtsUs,review.DeviceUs.Value,review.ElapsedUs.Value,actual.EventId,zero.TimingEvidenceHash,review.ImageSha256);
+            review.FramePtsUs,review.DeviceUs.Value,review.ElapsedUs.Value,actual.EventId,zero.TimingEvidenceHash,review.ImageSha256,SyncBounds:bounds,Capture:capture);
     }
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string,string> verifiedOriginals=[];
     private string OriginalSignature(string recording){string path=NativeFile(NativeFolder(recording),"video");var info=new FileInfo(path);return info.Exists?info.Length+":"+info.LastWriteTimeUtc.Ticks:"missing";}
@@ -102,7 +109,7 @@ public sealed partial class TimingHub
         MapReviewClosingCheck(app);
         app.MapGet("/api/native-view/heats",(HttpContext c)=>{
             if(!NativeViewer(c))return Results.StatusCode(403);
-            lock(gate)return Results.Json(Engine.Heats.Select(h=>new{h.Id,h.Name,h.State,h.Version,hasStart=h.Start!=null}).ToArray(),Wire.Json);
+            lock(gate)return Results.Json(Engine.Heats.Where(h=>!h.Deleted).Select(h=>new{h.Id,h.Name,h.State,h.Version,hasStart=h.Start!=null}).ToArray(),Wire.Json);
         });
         app.MapGet("/api/native-view/heats/{id}/manual-review",(string id,HttpContext c)=>{
             if(!NativeViewer(c))return Results.StatusCode(403);

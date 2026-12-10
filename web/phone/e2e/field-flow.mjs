@@ -1,10 +1,11 @@
+import {freePortPair} from './test-host-port.mjs';
 import {chromium} from 'playwright';
 import {fileURLToPath} from 'node:url';import {tmpdir} from 'node:os';
 import {spawn} from 'node:child_process';
 import {existsSync,readFileSync,writeFileSync,mkdirSync} from 'node:fs';
 import {join} from 'node:path';import assert from 'node:assert/strict';
 const root=fileURLToPath(new URL('../../../',import.meta.url)),output=process.env.E2E_OUTPUT??join(tmpdir(),'obstacle-e2e-'+Date.now());mkdirSync(output,{recursive:true});
-const dotnet=process.env.DOTNET_PATH??(existsSync(join(root,'.tools/dotnet/dotnet.exe'))?join(root,'.tools/dotnet/dotnet.exe'):'dotnet'),port=process.env.E2E_PORT??String(30000+Math.floor(Math.random()*25000));
+const dotnet=process.env.DOTNET_PATH??(existsSync(join(root,'.tools/dotnet/dotnet.exe'))?join(root,'.tools/dotnet/dotnet.exe'):'dotnet'),port=process.env.E2E_PORT??String(await freePortPair());
 const mode=process.env.FORCE_WEBM==='1'?'webm':'mp4',data=join(tmpdir(),'obstacle-qa-'+mode+'-'+Date.now());mkdirSync(data,{recursive:true});
 const host=spawn(process.env.E2E_EXECUTABLE??dotnet,[...(process.env.E2E_EXECUTABLE?[]:[join(root,'src/ObstacleTimer.Desktop/bin/Release/net10.0-windows/ObstacleTimer.dll')]),'--headless','--simulate','--data',data,'--port',port],{stdio:['pipe','pipe','pipe'],windowsHide:true});
 let incoming='',counter=0;const pending=new Map(),checks=[],errors=[],uploads=[];
@@ -46,7 +47,7 @@ try{
   // Fake camera flow deliberately opts into 30fps; it is never a 120fps validation.
   await page.getByLabel('录像帧率',{exact:true}).selectOption('30');
   if(process.env.E2E_PREVIEW==='1')await page.getByLabel('固定延迟校正毫秒').fill('50');
-  const h=await command('prepareHeat',{athleteIds:[a.id,b.id]});await page.getByRole('heading',{name:'网页测试组 · 2 人'}).waitFor();
+  const h=await command('prepareHeat',{athleteIds:[a.id,b.id]});await page.getByRole('heading',{name:`${h.name} · 2 人`}).waitFor();
   const early=process.env.START_AFTER_RECORDING==='1';
   const stamp=us=>{const cs=Math.floor(us/10000);return `${String(Math.floor(cs/360000)).padStart(2,'0')}:${String(Math.floor(cs/6000)%60).padStart(2,'0')}:${String(Math.floor(cs/100)%60).padStart(2,'0')}.${String(cs%100).padStart(2,'0')}`;};
   assert.equal(h.requireRecordingBeforeStart,false);await command('armHeat',{heatId:h.id});const minute=number===1?'00':'01';let actualStart=(12*3600+Number(minute)*60)*1e6;if(!early)await command('impulse',{raw:`0001 C0M ${stamp(actualStart)} 00`});

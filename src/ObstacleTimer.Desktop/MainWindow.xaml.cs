@@ -106,7 +106,7 @@ public partial class MainWindow : Window
         enlargedPanel=restore?null:target;
         foreach(UIElement child in FieldPanels.Children)child.Visibility=enlargedPanel==null||ReferenceEquals(child,enlargedPanel)?Visibility.Visible:Visibility.Collapsed;
         foreach(var panel in panels)if(panel.Header is StackPanel header)
-            foreach(var toggle in header.Children.OfType<Button>())toggle.Content=ReferenceEquals(panel,enlargedPanel)?"还原四块":"放大列表";
+            foreach(var toggle in header.Children.OfType<Button>().Where(b=>b.Tag?.ToString()==panel.Name))toggle.Content=ReferenceEquals(panel,enlargedPanel)?"还原四块":"放大列表";
         if(enlargedPanel!=null){Grid.SetRow(target,0);Grid.SetColumn(target,0);Grid.SetRowSpan(target,3);Grid.SetColumnSpan(target,3);}
     }
     private void UpdateLiveClock()
@@ -144,15 +144,16 @@ public partial class MainWindow : Window
                 foreach(var pick in picks)pick.PropertyChanged+=(_,_)=>UpdateAthleteSelectionCount();
                 AthleteGrid.ItemsSource = picks; ApplyAthleteFilter();
             }
-            selectedHeat ??= heats.LastOrDefault()?.Id; UpdateHeatList(HeatList);UpdateHeatList(VisionHeatList);
+            if (!heats.Any(h=>h.Id==selectedHeat)) selectedHeat=heats.LastOrDefault()?.Id; UpdateHeatList(HeatList);UpdateHeatList(VisionHeatList);
             bool online = state.TimyOnline;
             UsbStatus.Text = online ? "Timy3 USB · 已连接" : "Timy3 USB · 等待连接"; RawLine.Text = hub.LastDeviceLine;
+            PhoneUsbAutoStatus.Text=hub.UsbAutoStatus;
             var h = Current;
             UpdateLiveClock();
             HeatLabel.Text = h == null ? "勾选多人，准备共同起跑" : $"{h.Name} · {h.RunIds.Count} 人 · {HeatNameOf(h.State)}";
             RunStatus.Text = h == null ? "先连接手机；核对 Timy3 的小数位和取整方式后创建组次" :
                 $"起跑：{(h.Start == null ? "等待 START" : TimeOfDay(h.Start.DeviceTimeUs) + " [设备号" + h.Start.DeviceNumber + "]")} · 待匹配 {h.Finishes.Count(f => !f.Ignored && f.RunId == null)} · {h.Profile.UnitUs / 1_000_000m} 秒 / {RoundingName(h.Profile.Rounding)}" +
-                (h.ClosedWithPending ? " · 已结束，未处理记录保留待复核" : "") + (h.EvidenceIncomplete ? " · 录像证据不完整" : "") + (h.Warning.Length > 0 ? "\n" + h.Warning : "");
+                (h.State==HeatState.Closed ? " · 已结束，可继续匹配备份和复核成绩" : "") + (h.EvidenceIncomplete ? " · 录像证据不完整" : "") + (h.Warning.Length > 0 ? "\n" + h.Warning : "");
             ArmButton.Content = h?.RequireRecordingBeforeStart == true ? "旧组：录像就绪 → 待发令" : "进入待发令（无需先录像）";
             QualityLabel.Text = hub.Simulation ? "模拟模式 · 模拟数据不进入排名" : "选择撞线画面并确认成绩后计入排名 · 视频计时精度待检验 · 光电门可作备份";
             var members = h == null ? [] : runs.Where(r => r.HeatId == h.Id).ToArray();
@@ -266,7 +267,7 @@ public partial class MainWindow : Window
     private void ActionSelectionChanged(object sender,SelectionChangedEventArgs e){if(!refreshing)UpdateActionButtons();}
     private void UpdateActionButtons(){
         if(UseCameraButton==null)return;
-        var h=Current;bool editable=h!=null&&h.State!=HeatState.Closed;
+        var h=Current;bool reviewable=h is {Deleted:false};bool editable=reviewable&&h!.State!=HeatState.Closed;
         var member=runs.FirstOrDefault(r=>r.Id==(MemberGrid.SelectedItem as ResultRow)?.Id);
         var runner=runs.FirstOrDefault(r=>r.Id==(VisionRunner.SelectedItem as ResultRow)?.Id);
         var finish=h?.Finishes.FirstOrDefault(f=>f.Id==(FinishGrid.SelectedItem as FinishRow)?.Id);
@@ -278,16 +279,15 @@ public partial class MainWindow : Window
         BindVisionButton.IsEnabled=editable&&available&&visual is {Ignored:false,RunId:null}&&runner!.VisionEventId==null;
         UndoVisionButton.IsEnabled=editable&&visual?.RunId!=null;
         IgnoreVisionButton.IsEnabled=editable&&visual is {Ignored:false};
-        UseBackupButton.IsEnabled=editable&&available&&runner!.BackupElapsedUs.HasValue;
-        UseCameraButton.IsEnabled=editable&&available&&runner!.VisionEventId is {} id&&h!.VisionEvents.Any(v=>v.Id==id&&v.Eligible);
-        AssignFinishButton.IsEnabled=editable&&finish is {Ignored:false,RunId:null}&&member!=null&&member.FinishEventId==null&&member.State is not (RunState.Dns or RunState.Dnf or RunState.Dsq or RunState.Cancelled);
-        UndoFinishButton.IsEnabled=editable&&finish?.RunId!=null;
-        IgnoreFinishButton.IsEnabled=editable&&finish is {RunId:null};
-        ReviewFinishButton.IsEnabled=editable&&finish is {RunId:null,Ignored:false};
-        DnsButton.IsEnabled=DnfButton.IsEnabled=editable&&member!=null;
-        DsqButton.IsEnabled=member!=null&&(editable||member.State==RunState.Confirmed);
-        RestoreButton.IsEnabled=editable&&member!=null&&member.State is RunState.Dns or RunState.Dnf or RunState.Dsq or RunState.Cancelled;
-        SwapButton.IsEnabled=editable&&MemberGrid.SelectedItems.Count==2;
+        UseBackupButton.IsEnabled=reviewable&&available&&runner!.BackupElapsedUs.HasValue;
+        UseCameraButton.IsEnabled=reviewable&&available&&runner!.VisionEventId is {} id&&h!.VisionEvents.Any(v=>v.Id==id&&v.Eligible);
+        AssignFinishButton.IsEnabled=reviewable&&finish is {Ignored:false,RunId:null}&&member!=null&&member.FinishEventId==null&&member.State is not (RunState.Dns or RunState.Dnf or RunState.Dsq or RunState.Cancelled);
+        UndoFinishButton.IsEnabled=reviewable&&finish?.RunId!=null;
+        IgnoreFinishButton.IsEnabled=reviewable&&finish is {RunId:null};
+        ReviewFinishButton.IsEnabled=reviewable&&finish is {RunId:null,Ignored:false};
+        DnsButton.IsEnabled=DnfButton.IsEnabled=DsqButton.IsEnabled=reviewable&&member!=null;
+        RestoreButton.IsEnabled=reviewable&&member!=null&&member.State is RunState.Dns or RunState.Dnf or RunState.Dsq or RunState.Cancelled;
+        SwapButton.IsEnabled=reviewable&&MemberGrid.SelectedItems.Count==2;
         ReopenButton.IsEnabled=h?.State==HeatState.Closed&&fieldStatus?.ActiveHeatId == null;
         RecordingLostButton.IsEnabled=editable;
     }
@@ -320,8 +320,8 @@ public partial class MainWindow : Window
     private void BindVision(object s,RoutedEventArgs e)=>Act(()=>{var h=RequireHeat();hub.AssignVision(h.Id,ChosenVision(),ChosenRunner(),h.Version,VisionNote.Text);});
     private void UndoVision(object s,RoutedEventArgs e)=>Act(()=>{var h=RequireHeat();hub.UnassignVision(h.Id,ChosenVision(),h.Version,VisionNote.Text);});
     private void IgnoreVision(object s,RoutedEventArgs e)=>Act(()=>{var h=RequireHeat();hub.UnassignVision(h.Id,ChosenVision(),h.Version,VisionNote.Text,true);});
-    private void UseBackup(object s,RoutedEventArgs e)=>Act(()=>{var h=RequireHeat();hub.SelectOfficial(h.Id,ChosenRunner(),h.Version,"photocell-backup",VisionNote.Text);});
-    private void UseCamera(object s,RoutedEventArgs e)=>Act(()=>{var h=RequireHeat();hub.SelectOfficial(h.Id,ChosenRunner(),h.Version,"camera",VisionNote.Text);});
+    private void UseBackup(object s,RoutedEventArgs e)=>Act(()=>{var h=RequireHeat();var run=runs.Single(r=>r.Id==ChosenRunner());hub.SelectOfficial(h.Id,run.Id,h.Version,"photocell-backup",VisionNote.Text,run.Revision);});
+    private void UseCamera(object s,RoutedEventArgs e)=>Act(()=>{var h=RequireHeat();var run=runs.Single(r=>r.Id==ChosenRunner());hub.SelectOfficial(h.Id,run.Id,h.Version,"camera",VisionNote.Text,run.Revision);});
     private void ImportValidation(object s,RoutedEventArgs e){var dialog=new OpenFileDialog{Filter="已审核配置 JSON|*.json"};if(dialog.ShowDialog()==true)Act(()=>hub.ImportValidation(dialog.FileName));}
     private void ExportValidationDraft(object s,RoutedEventArgs e)=>Act(()=>{
         var v=RequireHeat().VisionEvents.Single(x=>x.Id==ChosenVision());
@@ -345,7 +345,32 @@ public partial class MainWindow : Window
         try { Refresh(); MessageLabel.Text = "已保存"; }
         catch (Exception ex) { MessageLabel.Text = "已保存，界面刷新失败：" + ex.Message; }
     }
-    private void AddAthlete(object s, RoutedEventArgs e) => Act(() => { hub.AddAthlete(BibInput.Text, NameInput.Text, TeamInput.Text); NameInput.Clear(); if (int.TryParse(BibInput.Text, out int bib)) BibInput.Text = (bib + 1).ToString(); });
+    private void ManageGroups(object sender,RoutedEventArgs e) => new HeatManagementWindow(hub,selectedHeat,id=>{selectedHeat=id;Refresh();}) { Owner=this }.ShowDialog();
+    private void OpenAthleteEntry(object sender,RoutedEventArgs e)
+    {
+        if(string.IsNullOrWhiteSpace(BibInput.Text)||picks.Any(p=>p.Athlete.Bib==BibInput.Text))
+        {int next=1;var used=picks.Select(p=>p.Athlete.Bib).ToHashSet();while(used.Contains(next.ToString()))next++;BibInput.Text=next.ToString();}
+        AthleteEntryPopup.IsOpen=true;NameInput.Focus();
+    }
+    private void AthleteEntryOpened(object sender,EventArgs e)=>NameInput.Focus();
+    private void CloseAthleteEntry(object sender,RoutedEventArgs e)=>AthleteEntryPopup.IsOpen=false;
+    private void AthleteEntryKeyDown(object sender,System.Windows.Input.KeyEventArgs e)
+    {
+        if(e.Key==System.Windows.Input.Key.Escape){AthleteEntryPopup.IsOpen=false;e.Handled=true;}
+        else if(e.Key==System.Windows.Input.Key.Enter){AddAthlete(sender,e);e.Handled=true;}
+    }
+    private void AddAthlete(object sender,RoutedEventArgs e) => Act(() =>
+    {
+        try
+        {
+            var athlete=hub.AddAthlete(BibInput.Text,NameInput.Text,TeamInput.Text);
+            AthleteEntryStatus.Text=$"{athlete.Bib}号 · {athlete.Name} 已添加，请在左侧勾选。";
+            AthleteEntryStatus.Foreground=System.Windows.Media.Brushes.LightGreen;
+            NameInput.Clear();int next=1;var used=hub.Snapshot().GetProperty("athletes").Deserialize<List<Athlete>>(Wire.Json)!.Select(a=>a.Bib).ToHashSet();
+            while(used.Contains(next.ToString()))next++;BibInput.Text=next.ToString();NameInput.Focus();
+        }
+        catch(Exception error){AthleteEntryStatus.Text=error.Message;AthleteEntryStatus.Foreground=System.Windows.Media.Brushes.Orange;throw;}
+    });
     private void PrepareGroup(object s, RoutedEventArgs e) => Act(() => { selectedHeat = hub.PrepareHeat(picks.Where(p => p.Selected).Select(p => p.Athlete.Id).ToArray(), HeatName.Text,
         new TimingProfile(((PrecisionChoice)PrecisionList.SelectedItem).Unit, ((RoundingChoice)RoundingList.SelectedItem).Mode, ProfileConfirmed.IsChecked == true)).Id; });
     private void HeatSelected(object s, SelectionChangedEventArgs e) { if (!refreshing && HeatList.SelectedItem is Heat h) { selectedHeat = h.Id; Refresh(); } }
@@ -362,7 +387,12 @@ public partial class MainWindow : Window
     private void CancelGroup(object s, RoutedEventArgs e) => Act(() =>
     {
         var h = RequireHeat(); if (h.Start != null) throw new DomainException("已经起跑，请逐人选择“未完成”等状态");
-        foreach (var r in runs.Where(r => r.HeatId == h.Id && !r.IsTerminal)) hub.SetStatus(r.Id, RunState.Cancelled, StatusNote.Text);
+        int version = h.Version;
+        foreach (var run in runs.Where(r => r.HeatId == h.Id && !r.IsTerminal).ToArray())
+        {
+            hub.SetStatus(run.Id, RunState.Cancelled, StatusNote.Text, version, run.Revision);
+            version++;
+        }
         var fresh = hub.Snapshot().GetProperty("heats").Deserialize<List<Heat>>(Wire.Json)!.First(x => x.Id == h.Id);
         hub.DeclareRecordingLost(h.Id, fresh.Version, StatusNote.Text);
     });
@@ -374,8 +404,8 @@ public partial class MainWindow : Window
     private void DnsRun(object s, RoutedEventArgs e) => Status(RunState.Dns);
     private void DnfRun(object s, RoutedEventArgs e) => Status(RunState.Dnf);
     private void DsqRun(object s, RoutedEventArgs e) => Status(RunState.Dsq);
-    private void Status(RunState state) => Act(() => hub.SetStatus(RequireMember(), state, StatusNote.Text));
-    private void RestoreRun(object s, RoutedEventArgs e) => Act(() => { var h = RequireHeat(); hub.RestoreRunner(h.Id, RequireMember(), h.Version, StatusNote.Text); });
+    private void Status(RunState state) => Act(() => { var heat=RequireHeat(); var run=runs.Single(r=>r.Id==RequireMember()); hub.SetStatus(run.Id,state,StatusNote.Text,heat.Version,run.Revision); });
+    private void RestoreRun(object s, RoutedEventArgs e) => Act(() => { var h = RequireHeat(); var run = runs.Single(r => r.Id == RequireMember()); hub.RestoreRunner(h.Id, run.Id, h.Version, StatusNote.Text, run.Revision); });
     private void ReopenGroup(object s, RoutedEventArgs e) => Act(() => { var h = RequireHeat(); hub.ReopenHeat(h.Id, h.Version, StatusNote.Text); });
     private void RecordingLost(object s, RoutedEventArgs e) => Act(() => { var h = RequireHeat(); hub.DeclareRecordingLost(h.Id, h.Version, StatusNote.Text); });
     private void SimulateStart(object s, RoutedEventArgs e) => Act(() => hub.Inject($"{++simulatedNumber:0000} C0 {DateTime.Now:HH:mm:ss.ffff} 00"));

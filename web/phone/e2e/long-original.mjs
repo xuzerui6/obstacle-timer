@@ -1,3 +1,4 @@
+import {freePortPair} from './test-host-port.mjs';
 // A 10-minute, 72,000-sample MP4 made by repeating a real encoded 120-frame GOP.
 // Synthetic pixels/timestamps: positioning and performance only, never timing accuracy.
 import {chromium} from 'playwright';
@@ -6,7 +7,7 @@ import {spawn} from 'node:child_process';
 import {mkdtempSync,existsSync,readFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';import {join} from 'node:path';import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';import assert from 'node:assert/strict';
-const root=fileURLToPath(new URL('../../../',import.meta.url)),data=mkdtempSync(join(tmpdir(),'long-original-')),port=30000+Math.floor(Math.random()*20000);
+const root=fileURLToPath(new URL('../../../',import.meta.url)),data=mkdtempSync(join(tmpdir(),'long-original-')),port=await freePortPair();
 const output=process.env.E2E_OUTPUT??join(root,'artifacts/long-original');mkdirSync(output,{recursive:true});
 const dotnet=process.env.DOTNET_PATH??(existsSync(join(root,'.tools/dotnet/dotnet.exe'))?join(root,'.tools/dotnet/dotnet.exe'):'dotnet');
 const host=spawn(dotnet,[join(root,'src/ObstacleTimer.Desktop/bin/Release/net10.0-windows/ObstacleTimer.dll'),'--headless','--simulate','--data',data,'--port',String(port)],{stdio:['pipe','ignore','pipe'],windowsHide:true});

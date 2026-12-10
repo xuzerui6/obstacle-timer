@@ -1,3 +1,4 @@
+import {freePortPair} from './test-host-port.mjs';
 import {chromium} from 'playwright';
 import {spawn} from 'node:child_process';
 import {mkdtempSync,existsSync,readFileSync,mkdirSync,writeFileSync} from 'node:fs';
@@ -7,7 +8,7 @@ import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
 import {createFile} from 'mp4box';
 import assert from 'node:assert/strict';
-const root=fileURLToPath(new URL('../../../',import.meta.url)),data=mkdtempSync(join(tmpdir(),'hfr-monitor-')),port=30000+Math.floor(Math.random()*20000);
+const root=fileURLToPath(new URL('../../../',import.meta.url)),data=mkdtempSync(join(tmpdir(),'hfr-monitor-')),port=await freePortPair();
 const output=process.env.E2E_OUTPUT??join(root,'artifacts/hfr-monitor');mkdirSync(output,{recursive:true});
 const seconds=Number(process.env.HFR_SECONDS??5),frameCount=Math.round(seconds*120);
 const rotationTest=process.env.HFR_ROTATIONS==='1';

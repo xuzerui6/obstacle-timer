@@ -8,7 +8,7 @@ import {requestGeneration,retainedRunner,matchingRunner,judgingRoster,matchingAd
 import {displayRotation,frameRotation,rotatedSize,drawUpright} from './video-orientation.mjs';
 import {deviceTimeText} from './native-playback-time.mjs';
 import {submitZero,resolveZeroConflict} from './zero-save.mjs';
-import {frameAt,stepFrame,presentedFrame,framePresentation,photocellFrame} from './judging-frames.mjs';
+import {frameAt,stepFrame,presentedFrame,framePresentation,photocellLocation} from './judging-frames.mjs';
 import {replayDisplayTime} from './replay-display.mjs';
 import {linePosition,imageFitRect,recordedLine,drawFinishLine} from './finish-line.mjs';
 import {setupReplayFullscreen} from './replay-fullscreen.mjs';
@@ -42,6 +42,7 @@ const bibInput=document.querySelector<HTMLInputElement>('#bib-search')!;
 let selectionGeneration=0;
 const presentation=framePresentation();
 let controlledSeekTime:number|undefined, playbackInteraction=0;
+let locatingPhotocell=false,lastPhotocellReason='';
 function selectionContext(){
  return {recordingId,heatId:workspaceData?.heatId,runId:manualRunner.value,selection:selectionGeneration};
 }
@@ -230,7 +231,13 @@ async function loadManual(id:string,preserveStatus=false,force=false){
   return data;
  }catch(error){
   if(isCurrent()){
-   runnerStatus.textContent='名单刷新失败，可重新打开录像重试。';
+   if((error as {status?:number}).status===410){
+    workspaceData=undefined;workspaceSignature='';manualRows=[];manualRunner.replaceChildren();
+    pendingAdoption=undefined;queuedManual=[];manualHistory.replaceChildren();
+    closingButton.disabled=true;selectionGeneration++;renderRoster();renderAdoption();
+    runnerStatus.textContent='本组已删除，原片保留；请先在管理组次中恢复。';
+    manualStatus.textContent=runnerStatus.textContent;
+   }else runnerStatus.textContent='名单刷新失败，可重新打开录像重试。';
    if(!preserveStatus)manualStatus.textContent=(error as Error).message;
   }
  }finally{if(isCurrent())updateManualButton();}
@@ -451,7 +458,7 @@ function showOriginalTime(seconds:number){
  originalClock.textContent=`Timy3时间（参考）：${deviceTimeText(time.deviceUs)} · 本组用时：${time.elapsedUs==null?'待核验':(time.elapsedUs/1e6).toFixed(3)+'秒'}`;
  document.querySelector('#replay-time-hud')!.textContent=originalClock.textContent;
  clockQuality.textContent=timingIssue||`${time.index==null?'':`帧 ${time.index+1} · PTS ${time.ptsUs}μs · `}${time.reason}`;
- const base=(videoZero?.framePtsUs??0)/1e6;position.max=String(Math.max(0,(timing?.frames?.framePtsUs?.at(-1)/1e6||original.duration||1)-base));position.value=String(Math.max(0,seconds-base));
+ const base=(videoZero?.framePtsUs??0)/1e6;position.min=String((timing?.frames?.framePtsUs?.[0]??0)/1e6-base);position.max=String(Math.max(0,(timing?.frames?.framePtsUs?.at(-1)/1e6||original.duration||1)-base));position.value=String(seconds-base);
  relativeClock.textContent=`录像位置：${seconds.toFixed(3)}秒 · ${time.relativeUs==null?'还没选开始画面':'距开始画面：'+(time.relativeUs/1e6).toFixed(3)+'秒'}`;
 }
 async function openOriginal(row:any){
@@ -603,22 +610,36 @@ for(const [id,delta,unit]of [
  ['back-second',-1,'seconds'],['forward-second',1,'seconds']
 ]as const)document.querySelector('#'+id)!.addEventListener('click',()=>navigateFrames(delta,unit));
 function locatePhotocell(runId:string){
- if(zeroLoading||zeroBusy||pendingZero||zeroChoice||zeroEvidenceChanged||
-    !videoZero||videoZero.requestId!==workspaceData?.zeroId||
-    videoZero.proof?.start?.eventId!==workspaceData?.startEventId||original.readyState<2)return false;
- const member=workspaceData.results.find((row:any)=>row.runId===runId);
- const target=photocellFrame(timing,videoZero,member?.photocellDeviceUs);
- if(target==null||target/1e6>=original.duration)return false;
- seekTo(target/1e6);
+ const blocked=(reason:string)=>{lastPhotocellReason=reason;return false;};
+ const member=workspaceData?.results?.find((row:any)=>row.runId===runId);
+ if(!Number.isSafeInteger(member?.photocellDeviceUs))return blocked(member?.photocellBlockReason||'请先在现场计时页，把光电门备份记录匹配给当前选手。');
+ if(zeroLoading||zeroBusy||pendingZero||zeroChoice)return blocked('开始画面还在读取或保存，请稍后再定位。');
+ if(zeroEvidenceChanged)return blocked('录像时间依据已更新，请先点“重新读取录像时间”并核对。');
+ if(videoZero&&(videoZero.requestId!==workspaceData?.zeroId||videoZero.proof?.start?.eventId!==workspaceData?.startEventId))
+  return blocked('开始画面或本组起跑已改变，请重新打开录像核对。');
+ if(original.readyState<2)return blocked('录像画面还未加载完成，请稍后再定位。');
+ const location=photocellLocation(timing,videoZero,member?.photocellDeviceUs,workspaceData?.startEventId??null);
+ if(location.ptsUs==null)return blocked(member?.photocellBlockReason||location.reason);
+ if(location.ptsUs/1e6>=original.duration)return blocked('光电时间超出了这段录像的可播放范围，请核对原片。');
+ seekTo(location.ptsUs/1e6);
+ lastPhotocellReason=location.beforeZero?'已定位到开始画面之前。请核对撞线画面；要计算成绩，先选择更早的开始画面。':
+  location.method==='archived-clock'?'已按录像时钟定位到光电附近；请逐帧核对，并选择开始画面后保存成绩。':'已定位到光电附近，请逐帧核对撞线画面。';
  return true;
 }
 document.querySelector('#photocell-frame')!.addEventListener('click',async()=>{
- if(!recordingId||adopting||savingManual)return;
+ if(locatingPhotocell)return;
+ if(!recordingId||!manualRunner.value){runnerStatus.textContent='请先打开同组录像并选择一名选手，再点光电定位。';return;}
+ if(adopting||savingManual){runnerStatus.textContent='正在保存判读或成绩，请完成后再定位。';return;}
  const before=selectionContext(),playback=playbackInteraction;
- const refreshed=before.runId?await loadManual(before.recordingId,true):undefined;
- if(before.selection!==selectionGeneration||playback!==playbackInteraction||monitorMode!=='review')return;
- runnerStatus.textContent=refreshed&&locatePhotocell(before.runId)?'已定位选手的光电窗口，请核对撞线帧。':
-  '当前选手没有可定位的光电窗口，请手动选择撞线帧。';
+ const button=document.querySelector<HTMLButtonElement>('#photocell-frame')!;
+ locatingPhotocell=true;button.disabled=true;runnerStatus.textContent='正在查找当前选手的光电画面…';
+ try{
+  const refreshed=await loadManual(before.recordingId,true);
+  if(before.selection!==selectionGeneration||playback!==playbackInteraction||monitorMode!=='review')return;
+  if(!refreshed){runnerStatus.textContent='名单暂未刷新，请稍后重试光电定位；当前画面已保留。';return;}
+  locatePhotocell(before.runId);runnerStatus.textContent=lastPhotocellReason;
+ }catch(error){runnerStatus.textContent=`光电定位未完成：${(error as Error).message}；当前画面已保留。`;}
+ finally{locatingPhotocell=false;button.disabled=false;}
 });
 document.querySelector<HTMLSelectElement>('#playback-rate')!.addEventListener('change',event=>{
  const rate=Number((event.target as HTMLSelectElement).value);
@@ -629,7 +650,7 @@ setInterval(()=>{if(!hostActive||monitorMode!=='live'||highFrameActive)return;if
  cadence.textContent=`接收解码 ${fps==null?'采样中':fps.toFixed(1)+' fps'} · 丢帧 ${r.framesDropped??0}`;
  }}).catch(()=>{});},2000);
 setInterval(()=>void nativeFrame(),200);setInterval(()=>void refreshRecordings(),2000);
-window.addEventListener('pagehide',()=>{selectionGeneration++;void flushDraft().catch(()=>{});closeHighFrameRate?.();clearTimeout(retry);if(nativeURL)URL.revokeObjectURL(nativeURL);const old=ws;ws=undefined;old?.close();clearPeer();});openHfr();connect();void refreshRecordings();void loadHeatFilter();setInterval(()=>void refreshLifecycle(),2000);setInterval(()=>void loadHeatFilter(),5000);setInterval(()=>{if(recordingId&&!savingManual&&!adopting&&!zeroBusy&&!draftRestoring)void loadManual(recordingId,true);},3000);
+window.addEventListener('pagehide',()=>{selectionGeneration++;void flushDraft().catch(()=>{});closeHighFrameRate?.();clearTimeout(retry);if(nativeURL)URL.revokeObjectURL(nativeURL);const old=ws;ws=undefined;old?.close();clearPeer();});openHfr();connect();void refreshRecordings();void loadHeatFilter();setInterval(()=>void refreshLifecycle(),2000);setInterval(()=>void loadHeatFilter(),5000);setInterval(()=>{if(recordingId&&!savingManual&&!adopting&&!zeroBusy&&!draftRestoring&&!locatingPhotocell)void loadManual(recordingId,true);},3000);
 
 function scheduleDraft(){if(draftRestoring||!recordingId)return;clearTimeout(draftTimer);draftTimer=setTimeout(()=>void flushDraft().catch(()=>{}),350);}
 async function flushDraft(){clearTimeout(draftTimer);if(!recordingId||draftRestoring)return;const snapshot={heatId:workspaceData?.heatId,seconds:displayedSeconds??original.currentTime,runner:manualRunner.value,note:manualNote.value,mode:monitorMode,rotation:originalRotation,zoom:originalZoom,finishLine:reviewLineOverride};try{await saveDraft(recordingId,snapshot);document.querySelector('#draft-status')!.textContent='回放位置、号码与备注草稿已保留';}catch(error){document.querySelector('#draft-status')!.textContent=`草稿尚未确认保留：${(error as Error).message}；请勿关闭页面`;throw error;}}
@@ -670,7 +691,7 @@ function renderAdoption(){
  const select=document.querySelector<HTMLSelectElement>('#adoption-review')!,previous=select.value;select.replaceChildren();
  const rows=manualRows.filter(r=>r.runId===manualRunner.value).reverse();for(const r of rows){const o=document.createElement('option');o.value=r.requestId;o.textContent=`第${r.version}次 · ${r.elapsedUs==null?'时间待检查':(r.elapsedUs/1e6).toFixed(3)+'秒'}`;select.append(o);}if([...select.options].some(o=>o.value===previous))select.value=previous;
  const member=workspaceData?.results?.find((r:any)=>r.runId===manualRunner.value),chosen=rows.find(r=>r.requestId===select.value);
- document.querySelector<HTMLButtonElement>('#adopt-review')!.disabled=adopting||savingManual||!!pendingAdoption||!chosen||chosen.elapsedUs==null||chosen.timingMethod!=='fixed-zero-pts-v1'||['dns','dnf','dsq','cancelled'].includes(member?.state)||member?.adopted?.reviewId===chosen.requestId;
+ document.querySelector<HTMLButtonElement>('#adopt-review')!.disabled=adopting||savingManual||!!pendingAdoption||!chosen||chosen.elapsedUs==null||chosen.precisionEligible===false||chosen.timingMethod!=='fixed-zero-pts-v1'||['dns','dnf','dsq','cancelled'].includes(member?.state)||member?.adopted?.reviewId===chosen.requestId;
  document.querySelector<HTMLButtonElement>('#revoke-review')!.disabled=adopting||savingManual||!!pendingAdoption||member?.source!=='manual-video';
  document.querySelector<HTMLButtonElement>('#restore-manual-runner')!.disabled=adopting||savingManual||!!pendingAdoption||!['dns','dnf','dsq','cancelled'].includes(member?.state);
  document.querySelector<HTMLButtonElement>('#adopt-manual-backup')!.disabled=adopting||savingManual||!!pendingAdoption||member?.backupElapsedUs==null||['dns','dnf','dsq','cancelled'].includes(member?.state);

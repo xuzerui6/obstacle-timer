@@ -94,6 +94,7 @@ public sealed partial class RaceEngine
     {
         if(s.Settings==null||s.Issues==null||s.FrameHashes==null||s.FrameHashes.Any(h=>h==null)||s.TrackId==null||s.CaptureFingerprint==null||s.AnalysisRunId==null)throw new DomainException("视觉候选缺少必要字段");
         var h=GetHeat(s.HeatId);
+        if (h.Deleted) throw new DomainException("本组已删除，请先恢复后保存视觉判读");
         if (h.FinishAuthority!="camera-primary" || h.DeviceId!=s.DeviceId || h.RecordingId!=s.RecordingId || h.RecordingId.Length==0)
             throw new DomainException("视觉事件与组次/手机/原片不符");
         var old=VisionEvents.SingleOrDefault(v=>v.Submission.RequestId==s.RequestId || v.Id==s.EventId);
@@ -115,7 +116,7 @@ public sealed partial class RaceEngine
     }
     public void EvaluateVision(VisionEvent v,bool apply=true)
     {
-        var s=v.Submission;var h=GetHeat(s.HeatId);var reasons=new List<string>();v.Eligible=false;v.ValidationId=null;
+        var s=v.Submission;var h=GetHeat(s.HeatId);if(h.Deleted)return;var reasons=new List<string>();v.Eligible=false;v.ValidationId=null;
         if(s.Clock==null || s.Origin!="live"){
             v.EstimatedElapsedUs=null;v.Reasons=["原片补检/人工选帧无有效采集时钟映射",..s.Issues];
             if(!v.EvidenceReceived)v.Reasons.Add("过线证据未完整接收");
@@ -167,13 +168,14 @@ public sealed partial class RaceEngine
         if(v.RunId is { } runId)
         {
             var r=Get(runId);r.VisionStatus=string.Join("；",v.Reasons);
+            if(WasClosedForReview(GetHeat(v.Submission.HeatId)))return;
             if(r.State is RunState.Dns or RunState.Dnf or RunState.Dsq or RunState.Cancelled)return;
             if(r.OfficialSource=="camera" && !v.Eligible)
             {
                 r.Revisions.Add(new ResultRevision(r.Revision+1,Wire.Id(),"pending",null,null,null,v.Id,"视频条件变化："+r.VisionStatus,DateTimeOffset.UtcNow,"","camera-pending"));
                 r.State=RunState.Pending;r.OfficialSource="pending";
             }
-            if(GetHeat(v.Submission.HeatId).State!=HeatState.Closed && r.OfficialSource!="photocell-backup" && !r.SourceReviewRequired && !r.IsTerminal)
+            if(r.OfficialSource!="photocell-backup" && !r.SourceReviewRequired && !r.IsTerminal)
             {
                 if(v.Eligible) ConfirmCamera(r,v,"系统自动核验通过");else r.State=RunState.Pending;
             }
@@ -193,6 +195,7 @@ public sealed partial class RaceEngine
     public void SetFrameCorrespondence(FrameCorrespondence proof,string videoHash)
     {
         var v=GetVision(proof.EventId);
+        if(GetHeat(v.Submission.HeatId).Deleted)throw new DomainException("本组已删除，请先恢复后核验帧");
         var old=v.CorrespondenceHistory.SingleOrDefault(p=>p.RequestId==proof.RequestId);
         if(old!=null){if(System.Text.Json.JsonSerializer.Serialize(old,Wire.Json)!=System.Text.Json.JsonSerializer.Serialize(proof,Wire.Json))throw new DomainException("帧核验重试不能改变");return;}
         if(proof.RecordingSha256!=videoHash || proof.BeforePtsUs<0 || proof.FramePtsUs<=proof.BeforePtsUs || proof.AfterPtsUs<=proof.FramePtsUs ||
@@ -216,13 +219,17 @@ public sealed partial class RaceEngine
         r.Revisions.Add(new ResultRevision(r.Revision+1,Wire.Id(),"confirmed",v.EstimatedElapsedUs,v.Submission.Clock?.MediaUs,v.Submission.Clock?.ClientUs,v.Id,note,DateTimeOffset.UtcNow,"","camera-validated"));
         r.State=RunState.Confirmed;r.OfficialSource="camera";
     }
-    public void SelectOfficialSource(string heatId,string runId,int version,string source,string note)
+    public void SelectOfficialSource(string heatId,string runId,int version,string source,string note,int? expectedRunRevision=null)
     {
         var h=EditableHeat(heatId,version);var r=Get(runId);note=OperationNote(note,source=="photocell-backup"?"裁判启用光电门备份":"裁判采用已核验视频");
-        if(h.State==HeatState.Closed||r.HeatId!=h.Id||h.FinishAuthority!="camera-primary"||r.State is RunState.Dns or RunState.Dnf or RunState.Dsq or RunState.Cancelled)throw new DomainException("选手或计时来源不符");
+        if(r.HeatId!=h.Id||h.FinishAuthority!="camera-primary"||r.State is RunState.Dns or RunState.Dnf or RunState.Dsq or RunState.Cancelled)throw new DomainException("选手或计时来源不符");
+        GuardClosedRunVersion(h, r, version, expectedRunRevision);
         if(source=="photocell-backup")
         {
             if(r.BackupElapsedUs==null||r.FinishEventId==null)throw new DomainException("请先匹配并核验光电门备份事件");
+            var finish=FindFinish(h,r.FinishEventId);
+            if(finish.RunId!=r.Id||finish.Ignored||DeviceElapsed(h,finish)!=r.BackupElapsedUs)
+                throw new DomainException("备份绑定或设备时刻已改变，请重新核对");
             if(r.State==RunState.Confirmed && r.OfficialSource==source && r.ElapsedUs==r.BackupElapsedUs)return;
             r.Revisions.Add(new ResultRevision(r.Revision+1,Wire.Id(),"confirmed",r.BackupElapsedUs,null,null,null,note,DateTimeOffset.UtcNow,"","photocell-backup"));
             r.State=RunState.Confirmed;r.OfficialSource="photocell-backup";

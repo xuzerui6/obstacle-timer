@@ -1,0 +1,5 @@
+# Build inputs for Windows x64 CPython. build-usb-helper.ps1 resolves these
+# against the recorded PyPI cutoff and produces a SHA-256 wheel lock with the
+# exact versions of every direct and transitive dependency.
+pymobiledevice3==11.66.0
+pyinstaller==6.22.3

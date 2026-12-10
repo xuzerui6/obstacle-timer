@@ -81,7 +81,15 @@ internal static class Program
             var packets=JsonSerializer.Deserialize<string[]>(Wait(browser.ExecuteScriptAsync("window.hfrFixture")))!;
             using var producer=new ClientWebSocket();producer.Options.SetRequestHeader("Authorization","Bearer "+token);
             Wait(producer.ConnectAsync(new Uri($"ws://127.0.0.1:{port}/api/native/hfr/ws?sessionId={hub.Engine.SessionId}"),default).ContinueWith(t=>{t.GetAwaiter().GetResult();return true;}));
-            foreach(var packet in packets){Wait(producer.SendAsync(Convert.FromBase64String(packet),WebSocketMessageType.Binary,true,default).ContinueWith(t=>{t.GetAwaiter().GetResult();return true;}));for(int i=0;i<2;i++)Pump();}
+            int delivered=0;
+            foreach(var packet in packets){
+                Wait(producer.SendAsync(Convert.FromBase64String(packet),WebSocketMessageType.Binary,true,default).ContinueWith(t=>{t.GetAwaiter().GetResult();return true;}));
+                // This is a decode-correctness fixture, not a throughput benchmark.
+                // Wait for each real frame so a slow CI decoder does not trigger
+                // the live viewer's intentional latest-frame queue shedding.
+                string expected=JsonSerializer.Serialize((++delivered).ToString());
+                Until(()=>Wait(browser.ExecuteScriptAsync("document.querySelector('#hfr-preview').dataset.decoded"))==expected,"embedded H264 fixture frame "+delivered);
+            }
             Until(()=>Wait(browser.ExecuteScriptAsync("document.querySelector('#hfr-preview').dataset.decoded"))=="\"40\"","HFR decoded in embedded software");
             Check(Wait(browser.ExecuteScriptAsync("document.querySelector('#hfr-preview').dataset.received"))=="\"40\"","all 40 actual H264 frames received and decoded inside WPF WebView2");
             producer.Abort();

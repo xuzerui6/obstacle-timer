@@ -20,7 +20,7 @@ internal static class HeadlessCommands
                 {
                     "athlete" => hub.AddAthlete(root.GetProperty("bib").GetString()!, root.GetProperty("name").GetString()!, "自动测试"),
                     "prepare" => hub.Prepare(root.GetProperty("athleteId").GetString()!),
-                    "prepareHeat" => hub.PrepareHeat(root.GetProperty("athleteIds").Deserialize<string[]>(Wire.Json)!, "网页测试组", new TimingProfile(10_000, RoundingMode.Cut, true)),
+                    "prepareHeat" => hub.PrepareHeat(root.GetProperty("athleteIds").Deserialize<string[]>(Wire.Json)!, hub.Engine.Heats.Any(h=>!h.Deleted && h.Name=="网页测试组") ? $"网页测试组 {hub.Engine.Heats.Count+1}" : "网页测试组", new TimingProfile(10_000, RoundingMode.Cut, true)),
                     "armHeat" => ArmHeat(hub, root.GetProperty("heatId").GetString()!),
                     "assign" => Assign(hub, root),
                     "selectSource" => Source(hub,root),
@@ -54,7 +54,8 @@ internal static class HeadlessCommands
     private static object Source(TimingHub hub,JsonElement root)
     {
         string heat=root.GetProperty("heatId").GetString()!;
-        hub.SelectOfficial(heat,root.GetProperty("runId").GetString()!,hub.Engine.GetHeat(heat).Version,root.GetProperty("source").GetString()!,"自动化测试明确确认备份");return hub.Snapshot();
+        string runId=root.GetProperty("runId").GetString()!;
+        hub.SelectOfficial(heat,runId,hub.Engine.GetHeat(heat).Version,root.GetProperty("source").GetString()!,"自动化测试明确确认备份",hub.Engine.Get(runId).Revision);return hub.Snapshot();
     }
     private static object Impulse(TimingHub hub, string raw) { hub.Inject(raw); return hub.Snapshot(); }
     private static object Close(Action shutdown) { shutdown(); return new { closing = true }; }

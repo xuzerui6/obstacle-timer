@@ -1,11 +1,31 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace ObstacleTimer.Core;
 
 public sealed record ManualVideoProof(string RecordingId,string ReviewId,string ZeroId,int ZeroVersion,
     long ZeroPtsUs,long ZeroDeviceUs,long FramePtsUs,long FinishDeviceUs,long ElapsedUs,string StartEventId,
-    string TimingEvidenceHash,string ImageSha256,string Quality="人工视频／精度未验收");
+    string TimingEvidenceHash,string ImageSha256,string Quality="人工视频／精度未验收",
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] NativeSyncBounds? SyncBounds=null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] NativeCaptureEvidence? Capture=null);
+public sealed record NativeCaptureFingerprint(string? PhoneModelId, string? IosVersion, string? AppBuild,
+    string? FormatId, string? EncoderMode, string? PcAppVersion, string? AlgorithmVersion,
+    string? CameraMode, int? Orientation, double? CropScale, string? Stabilization, string? FocusMode,
+    double? LensPosition, string? ExposureMode, long? MinimumExposureUs, long? MaximumExposureUs)
+{
+    public bool Complete =>
+        new[] { PhoneModelId, IosVersion, AppBuild, FormatId, EncoderMode, PcAppVersion, AlgorithmVersion,
+            CameraMode, Stabilization, FocusMode, ExposureMode }.All(value => !string.IsNullOrWhiteSpace(value)) &&
+        Orientation is > 0 and <= 4 && CropScale is >= 1 && double.IsFinite(CropScale.Value) &&
+        LensPosition is >= 0 and <= 1 && MinimumExposureUs is > 0 && MaximumExposureUs >= MinimumExposureUs;
+}
+
+public sealed record NativeCaptureEvidence(string Sha256, NativeCaptureFingerprint? Fingerprint)
+{
+    public bool Complete => Fingerprint?.Complete == true;
+}
+
 public sealed record ManualResultCommand(string RequestId,string HeatId,string RunId,int ExpectedHeatVersion,
     int ExpectedRevision,string ReviewId,string Note);
 
@@ -37,6 +57,8 @@ public sealed partial class RaceEngine
             proof.FramePtsUs<proof.ZeroPtsUs||proof.ZeroDeviceUs+proof.FramePtsUs-proof.ZeroPtsUs!=proof.FinishDeviceUs||
             proof.ImageSha256.Length!=64||proof.TimingEvidenceHash.Length!=64)
             throw new DomainException("人工视频成绩的起跑、基准或证据不完整");
+        if (proof.SyncBounds?.SupportsDuration(proof.FramePtsUs - proof.ZeroPtsUs) != true)
+            throw new DomainException("判读缺少有效的时钟误差预算，精度待核验");
         if(r.OfficialSource=="manual-video"&&r.State==RunState.Confirmed&&r.Revisions.LastOrDefault() is {} adopted&&adopted.ManualVideo==proof&&
             (string.IsNullOrWhiteSpace(command.Note)||command.Note==adopted.Note))return adopted;
         var revision=new ResultRevision(r.Revision+1,command.RequestId,"confirmed",proof.ElapsedUs,proof.FramePtsUs,null,proof.ReviewId,
@@ -65,19 +87,26 @@ public sealed partial class RaceEngine
         r.Revisions.Add(revision);r.Start=h.Start;r.State=RunState.Pending;r.OfficialSource="pending";r.SourceReviewRequired=true;
         h.Version++;Audit(h,"manualRunnerRestored",note);return revision;
     }
-    public long? ReviewPhotocellDeviceUs(Heat heat, RaceRun run)
+    public sealed record PhotocellNavigation(long? DeviceUs,string? BlockReason);
+    public long? ReviewPhotocellDeviceUs(Heat heat,RaceRun run)=>ReviewPhotocellNavigation(heat,run).DeviceUs;
+    public PhotocellNavigation ReviewPhotocellNavigation(Heat heat, RaceRun run)
     {
-        if (run.HeatId != heat.Id || run.SessionId != heat.SessionId || run.FinishEventId is not { } finishId ||
-            run.State is RunState.Dns or RunState.Dnf or RunState.Dsq or RunState.Cancelled ||
-            heat.Start is not { } start || run.Start?.EventId != start.EventId) return null;
+        PhotocellNavigation Missing(string reason)=>new(null,reason);
+        if(run.HeatId!=heat.Id||run.SessionId!=heat.SessionId)return Missing("选手与当前录像不属于同一组，请重新选择。");
+        if(run.State is RunState.Dns or RunState.Dnf or RunState.Dsq or RunState.Cancelled)return Missing("该选手处于未出发、未完成或取消状态，请先核对并明确恢复。");
+        if(run.FinishEventId is not { } finishId)return Missing("请先在现场计时页，把光电门备份记录匹配给当前选手。");
+        if(heat.Start is not { } start||run.Start?.EventId!=start.EventId)return Missing("缺少本组共同起跑记录，请核对组次。");
         var finish = heat.Finishes.Find(item => item.Id == finishId);
-        if (finish == null || finish.Ignored || finish.RunId != run.Id || finish.Issue.Length != 0 ||
-            finish.Impulse is not { Channel: "C1", Manual: false } impulse ||
-            impulse.DeviceId != start.DeviceId || impulse.ConnectionId != start.ConnectionId ||
-            impulse.Source != start.Source || impulse.DeviceTimeUs <= start.DeviceTimeUs) return null;
+        if(finish==null||finish.Ignored||finish.RunId!=run.Id)return Missing("备份记录已撤销或归属不符，请重新匹配。");
+        if(finish.Impulse is not { Channel:"C1",Manual:false } impulse)return Missing("该备份来自手动STOP，不能作为光电门定位；请手动选择撞线画面。");
+        if(finish.Issue.Length!=0)return Missing("备份记录存在设备异常，无法自动定位，请手动核对画面。");
+        if(impulse.DeviceId!=start.DeviceId||impulse.ConnectionId!=start.ConnectionId||impulse.Source!=start.Source)
+            return Missing("光电门与起跑的设备连接不同，无法自动定位，请手动核对画面。");
+        if(impulse.DeviceTimeUs<=start.DeviceTimeUs)return Missing("备份终点早于起跑或跨午夜，需人工核对画面。");
         var elapsed = impulse.DeviceTimeUs - start.DeviceTimeUs;
-        return elapsed < 86_400_000_000L &&
-            (heat.FinishAuthority != "camera-primary" || run.BackupElapsedUs == elapsed) ? impulse.DeviceTimeUs : null;
+        if(elapsed>=86_400_000_000L||heat.FinishAuthority=="camera-primary"&&run.BackupElapsedUs!=elapsed)
+            return Missing("备份用时与原始事件不符，请重新核对匹配。");
+        return new(impulse.DeviceTimeUs,null);
     }
 
     public ResultRevision AdoptManualBackup(ManualResultCommand command)
