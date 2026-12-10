@@ -8,8 +8,10 @@ using ObstacleTimer.Core;
 using ObstacleTimer.Desktop;
 
 int passed = 0;
-void Check(bool condition, string name) { if (!condition) throw new Exception("FAIL: " + name); Console.WriteLine("PASS " + name); passed++; }
-void Reject(Action action, string name) { try { action(); } catch (DomainException) { Check(true, name); return; } throw new Exception("Should reject: " + name); }
+// Emit a GitHub Actions annotation on failure so the failing check is
+// visible in the run summary even where step logs need sign-in.
+void Check(bool condition, string name) { if (!condition) { Console.WriteLine("::error::FAIL: " + name); throw new Exception("FAIL: " + name); } Console.WriteLine("PASS " + name); passed++; }
+void Reject(Action action, string name) { try { action(); } catch (DomainException) { Check(true, name); return; } Console.WriteLine("::error::Should reject: " + name); throw new Exception("Should reject: " + name); }
 const long now = 1_000_000_000;
 TimingImpulse Impulse(string raw = "0001 c0 23:59:59.9999 00", long time = now + 1_000_000) => TimyParser.Parse(raw, "usb", "connection", time)!;
 var parsed = Impulse();

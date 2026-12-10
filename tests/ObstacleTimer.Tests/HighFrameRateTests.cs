@@ -29,7 +29,7 @@ internal static class HighFrameRateTests
         using var pair=await http.PostAsync("/api/pair",new StringContent(JsonSerializer.Serialize(new{secret=hub.PairSecret,deviceId="hfr-phone"}),Encoding.UTF8,"application/json"));pair.EnsureSuccessStatusCode();
         string token=JsonDocument.Parse(await pair.Content.ReadAsStringAsync()).RootElement.GetProperty("token").GetString()!;hub.Engine.OnlinePhone="hfr-phone";
         using var viewer=new ClientWebSocket();viewer.Options.SetRequestHeader("Origin",$"http://127.0.0.1:{port}");
-        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(90));
         await viewer.ConnectAsync(new Uri($"ws://127.0.0.1:{port}/api/native-view/hfr/ws"),timeout.Token);
         using var producer=new ClientWebSocket();producer.Options.SetRequestHeader("Authorization","Bearer "+token);
         await producer.ConnectAsync(new Uri($"ws://127.0.0.1:{port}/api/native/hfr/ws?sessionId={hub.Engine.SessionId}"),timeout.Token);

@@ -184,7 +184,9 @@ public sealed partial class RaceEngine
     public void AssignVision(string heatId,string eventId,string runId,int version,string note)
     {
         var h=EditableHeat(heatId,version);var v=GetVision(eventId);var r=Get(runId);
-        if(v.Submission.HeatId!=h.Id||r.HeatId!=h.Id||h.State==HeatState.Closed||v.Ignored||v.RunId!=null||r.VisionEventId!=null||
+        // Post-heat review may bind camera events on a closed heat, matching
+        // the photocell backup flow; EditableHeat still guards version/deleted.
+        if(v.Submission.HeatId!=h.Id||r.HeatId!=h.Id||v.Ignored||v.RunId!=null||r.VisionEventId!=null||
             r.State is RunState.Dns or RunState.Dnf or RunState.Dsq or RunState.Cancelled)throw new DomainException("视觉事件或选手已绑定/状态不符");
         v.RunId=r.Id;r.VisionEventId=v.Id;h.Version++;Audit(h,"visionAssigned",note);EvaluateVision(v);
     }
@@ -248,7 +250,7 @@ public sealed partial class RaceEngine
     public void UnassignVision(string heatId,string eventId,int version,string note,bool ignore=false)
     {
         var h=EditableHeat(heatId,version);var v=GetVision(eventId);note=OperationNote(note,ignore?"裁判忽略视频候选":"裁判撤销视频绑定");
-        if(v.Submission.HeatId!=h.Id||h.State==HeatState.Closed)throw new DomainException("请先打开本组");
+        if(v.Submission.HeatId!=h.Id)throw new DomainException("视觉事件不属于本组");
         if(v.RunId==null&&v.Ignored==ignore)return;
         if(v.RunId!=null)
         {

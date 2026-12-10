@@ -56,17 +56,40 @@ internal static class HeatManagementTests
         var slower = engine.Get(free.RunIds.Single()); slower.State = RunState.Confirmed; slower.TimingMethod = "timy-device";
         slower.Start = scored.Start; slower.Revisions.Add(new(1, "slower", "confirmed", 1600000, null, null, null, "fixture", DateTimeOffset.UtcNow));
         check(RaceEngine.RankOf(slower, engine.Runs) == 2, "ranking compares all visible confirmed results");
-        reject(() => engine.RenameHeat(first.Id, first.Version, "finalized"), "closed scored heat cannot be renamed");
-        reject(() => engine.DeleteHeat(first.Id, first.Version), "closed scored heat cannot be deleted");
+        engine.RenameHeat(first.Id, first.Version, "女子预赛（复核）");
+        check(first.Name == "女子预赛（复核）" && RaceEngine.RankOf(scored, engine.Runs) == 1,
+            "closed scored heat can be renamed during post-heat review without touching results");
+        engine.RenameHeat(first.Id, first.Version, "女子预赛");
         reject(() => engine.SetStatus(runId, RunState.Dns, ""), "closed DNS needs expected heat and runner versions");
         reject(() => engine.SetStatus(runId, RunState.Dnf, "", first.Version, scored.Revision - 1), "stale DNF cannot replace a closed score");
         check(!first.Deleted && first.Name == "女子预赛" && scored.ElapsedUs == 1234567 &&
             RaceEngine.RankOf(slower, engine.Runs) == 2 && engine.Ranking().Contains(scored),
             "blocked operations preserve the confirmed result and ranking");
+        engine.DeleteHeat(first.Id, first.Version);
+        check(first.Deleted && scored.ElapsedUs == 1234567 && !engine.Ranking().Contains(scored),
+            "closed scored heat soft-deletes with results retained but hidden");
+        engine.RestoreHeat(first.Id, first.Version, "女子预赛");
+        check(!first.Deleted && first.State == HeatState.Closed && engine.Ranking().Contains(scored) &&
+            RaceEngine.RankOf(slower, engine.Runs) == 2,
+            "restoring a soft-deleted scored heat returns its results to ranking");
 
         engine.CloseHeatForReview(free.Id, free.Version, "fixture complete");
         engine.ReopenHeat(first.Id, first.Version, "review only");
-        reject(() => engine.DeleteHeat(first.Id, first.Version), "reopening for review does not remove ranking protection");
+        engine.DeleteHeat(free.Id, free.Version);
+        var purgeNow = DateTimeOffset.UtcNow;
+        check(engine.PurgeExpiredDeletedHeats(purgeNow.AddDays(29)).Count == 0 && engine.Heats.Contains(free),
+            "deleted heats are retained for the full 30-day window");
+        var purged = engine.PurgeExpiredDeletedHeats(purgeNow.AddDays(31));
+        // The earlier deleted "second" heat crosses the same 30-day boundary.
+        check(purged.Count == 2 && purged.Any(p => p.HeatId == free.Id) && purged.Any(p => p.HeatId == second.Id) &&
+            !engine.Heats.Contains(free) && !engine.Heats.Contains(second) &&
+            engine.Runs.All(r => r.HeatId != free.Id && r.HeatId != second.Id) &&
+            engine.BindingHistory.All(b => b.HeatId != free.Id && b.HeatId != second.Id),
+            "deleted heats purge permanently after 30 days with runs and history");
+        engine.DeleteHeat(first.Id, first.Version); first.DeletedAt = null;
+        check(engine.PurgeExpiredDeletedHeats(purgeNow).Count == 0 && first.DeletedAt != null,
+            "legacy deletions without a timestamp start their retention window at first scan");
+        engine.RestoreHeat(first.Id, first.Version, "女子预赛");
         reject(() => engine.SetStatus(runId, RunState.Dns, ""), "reopening for review does not bypass status version guards");
 
         var recovered=new RaceEngine("recovered-group"){OnlinePhone="phone",TimyOnline=true};

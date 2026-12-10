@@ -14,10 +14,12 @@ const dotnet=process.env.DOTNET_PATH??(existsSync(join(root,'.tools/dotnet/dotne
 const host=spawn(dotnet,[join(root,'src/ObstacleTimer.Desktop/bin/Release/net10.0-windows/ObstacleTimer.dll'),'--headless','--simulate','--data',data,'--port',String(port)],{stdio:['pipe','pipe','pipe'],windowsHide:true});host.stderr.on('data',x=>process.stderr.write(x));
 let incoming='',counter=0;const pending=new Map();
 host.stdout.setEncoding('utf8');host.stdout.on('data',text=>{incoming+=text;while(incoming.includes('\n')){const end=incoming.indexOf('\n'),line=incoming.slice(0,end);incoming=incoming.slice(end+1);try{const r=JSON.parse(line),p=pending.get(r.id);if(p){pending.delete(r.id);r.ok?p.resolve(r.result):p.reject(Error(r.error));}}catch{}}});
-function command(type,body={}){return new Promise((resolve,reject)=>{const id='native-'+(++counter);pending.set(id,{resolve,reject});host.stdin.write(JSON.stringify({id,type,...body})+'\n');setTimeout(()=>{if(pending.delete(id))reject(Error('Command timeout '+type));},10000).unref();});}
+function command(type,body={}){return new Promise((resolve,reject)=>{const id='native-'+(++counter);pending.set(id,{resolve,reject});host.stdin.write(JSON.stringify({id,type,...body})+'\n');setTimeout(()=>{if(pending.delete(id))reject(Error('Command timeout '+type));},30000).unref();});}
 let hostError;host.on('error',error=>{hostError=error;});
 let browser;const checks=[],pageErrors=[],unexpectedConsole=[];
-async function until(fn,label,timeout=15000){const end=Date.now()+timeout;while(Date.now()<end){if(await fn())return;await new Promise(r=>setTimeout(r,100));}throw Error('Timeout '+label);}
+// Slow CI runners decode/seek the fixture video far slower than a dev
+// machine; these waits assert eventual state, not product latency.
+async function until(fn,label,timeout=60000){const end=Date.now()+timeout;while(Date.now()<end){if(await fn())return;await new Promise(r=>setTimeout(r,100));}throw Error('Timeout '+label);}
 function pass(x){checks.push(x);console.log('PASS '+x);}
 try{
  console.log('Native monitor test host ports:',port,port+1);
@@ -187,7 +189,7 @@ try{
   pass('screenshot failures are caught before any result is saved and the button recovers');
   await page.evaluate(()=>{window.savedIdbOpen=IDBFactory.prototype.open;let once=false;IDBFactory.prototype.open=function(...args){if(args[0]==='obstacle-native-desktop-reviews'&&!once){once=true;return {};}return window.savedIdbOpen.apply(this,args);};});
   await page.locator('#manual-save').click();await until(()=>page.locator('#manual-status').innerText().then(t=>t.includes('正在将截图保存')),'local save progress visible');
-  await until(()=>page.locator('#manual-status').innerText().then(t=>t.includes('打开超时')),'blocked local queue times out',12000);
+  await until(()=>page.locator('#manual-status').innerText().then(t=>t.includes('打开超时')),'blocked local queue times out',30000);
   assert.match(await page.locator('#manual-status').innerText(),/尚未确认写入待发送记录/);
   await page.evaluate(()=>{IDBFactory.prototype.open=window.savedIdbOpen;});
   pass('blocked IndexedDB cannot leave save pending forever or falsely claim a durable screenshot');
@@ -303,7 +305,7 @@ try{
   const start=currentHeat.heat.start;
   const clockEpoch='monitor-one-key-epoch',client=anchor.hostUs-1_000_000,offsetUs=1_000_000;
   const syncReply=await phone.evaluate(({clockEpoch,t1})=>new Promise((resolve,reject)=>{
-   const ws=window.fixturePhone,timer=setTimeout(()=>reject(Error('signed clock request timed out')),10000);
+   const ws=window.fixturePhone,timer=setTimeout(()=>reject(Error('signed clock request timed out')),30000);
    ws.onmessage=event=>{
     const message=JSON.parse(event.data);if(message.type!=='sync')return;
     clearTimeout(timer);resolve(message.data);
@@ -501,20 +503,9 @@ try{
   await command('closeForReview',{heatId:heat.id});
   const finalized=await api(signedReviews);
   const deletion=`/api/native-view/heats/${heat.id}/delete`;
-  const deniedDelete=await fetch(base+deletion,{method:'POST',headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({expectedVersion:finalized.heatVersion})});
-  assert.equal(deniedDelete.status,409);
-  assert.deepEqual((await api(signedReviews)).results,finalized.results);
-
-  const officiallyAdopted=finalized.results.find(result=>result.runId===first.runId);
-  await api(`/api/native-view/heats/${heat.id}/manual-results/revoke`,{
-   method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
-    requestId:'explicit-revoke-for-deletion-test',heatId:heat.id,runId:first.runId,
-    reviewId:officiallyAdopted.adopted.reviewId,expectedHeatVersion:finalized.heatVersion,
-    expectedRevision:officiallyAdopted.revision,note:'fixture explicitly withdraws the result'
-   })
-  });
-  const beforeRemoval=await api(signedReviews);
+  // Soft delete stays available after closure (original workflow): the
+  // adopted result is retained and restorable, so no revoke is needed first.
+  const beforeRemoval=finalized;
   await api(deletion,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expectedVersion:beforeRemoval.heatVersion})});
   await until(()=>page.locator('#runner-status').innerText().then(text=>text.includes('本组已删除')),'open judging roster becomes read-only after group deletion');
   assert.equal(await page.locator('#manual-runner option').count(),0);

@@ -53,7 +53,8 @@ public sealed partial class RaceEngine
         var heat = EditableHeat(id, version);
         name = CanonicalHeatName(name);
         if (heat.Name == name) return;
-        ProtectClosedRanking(heat);
+        // Renaming never hides results, so post-heat review may still rename;
+        // only deletion is protected for closed heats with confirmed scores.
         UniqueHeatName(name, id);
         string previous = heat.Name;
         heat.Name = name; heat.Version++;
@@ -65,7 +66,8 @@ public sealed partial class RaceEngine
         var heat = GetHeat(id);
         if (heat.Deleted) return;
         _ = EditableHeat(id, version);
-        ProtectClosedRanking(heat);
+        // Soft delete stays available after closure (original workflow):
+        // results, recordings and history are retained and restorable.
         if (heat.RecordingLive || heat.State is HeatState.Armed or HeatState.Running || heat.AcceptingFinishes && !heat.Interrupted)
             throw new DomainException("本组正在发令、计时或录像，请先结束本组并停止手机录像，再删除");
         heat.State = HeatState.Closed; heat.AcceptingFinishes = false;
@@ -75,10 +77,34 @@ public sealed partial class RaceEngine
         Audit(heat, "heatDeleted", $"删除组次：{heat.Name}；成绩、录像和历史保留，可在已删除组次中恢复");
     }
 
-    private void ProtectClosedRanking(Heat heat)
+    public sealed record PurgedHeat(string HeatId, string[] RunIds, string[] ImpulseIds);
+
+    public static readonly TimeSpan DeletedHeatRetention = TimeSpan.FromDays(30);
+
+    // Permanently removes soft-deleted heats whose retention window expired.
+    // Legacy deletions without a timestamp start their window at first scan.
+    public List<PurgedHeat> PurgeExpiredDeletedHeats(DateTimeOffset now)
     {
-        if (WasClosedForReview(heat) && Members(heat).Any(run => run.State == RunState.Confirmed))
-            throw new DomainException("本组已结束且有确认成绩，不能修改组名或删除");
+        var purged = new List<PurgedHeat>();
+        foreach (var heat in Heats.Where(h => h.Deleted).ToList())
+        {
+            if (heat.DeletedAt == null) { heat.DeletedAt = now; continue; }
+            if (now - heat.DeletedAt.Value < DeletedHeatRetention) continue;
+            var runs = Members(heat).ToList();
+            var impulseIds = new HashSet<string>();
+            if (heat.Start != null) impulseIds.Add(heat.Start.EventId);
+            foreach (var finish in heat.Finishes) impulseIds.Add(finish.Impulse.EventId);
+            var retained = new HashSet<string>(Heats.Where(h => h.Id != heat.Id)
+                .SelectMany(h => h.Finishes.Select(f => f.Impulse.EventId)
+                    .Concat(h.Start == null ? [] : new[] { h.Start.EventId })));
+            impulseIds.ExceptWith(retained);
+            Heats.Remove(heat);
+            Runs.RemoveAll(r => runs.Contains(r));
+            BindingHistory.RemoveAll(b => b.HeatId == heat.Id);
+            DeviceImpulses.RemoveAll(i => impulseIds.Contains(i.EventId));
+            purged.Add(new PurgedHeat(heat.Id, runs.Select(r => r.Id).ToArray(), impulseIds.ToArray()));
+        }
+        return purged;
     }
 
     public void RestoreHeat(string id, int version, string name)

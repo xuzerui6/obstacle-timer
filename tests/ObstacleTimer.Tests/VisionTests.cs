@@ -68,5 +68,11 @@ internal static class VisionTests
         v2.NetworkProofVerified=true;e.ValidationProfiles.Clear();e.EvaluateVision(v2);check(!v2.Eligible,"low RTT alone never replaces end-to-end measured acceptance");
         e.UnassignVision(h.Id,v2.Id,h.Version,"号码复核");check(r2.VisionEventId==null&&v2.RunId==null,"visual unassignment frees both sides atomically");
         e.UnassignFinish(h.Id,h.Finishes[0].Id,h.Version,"撤销备份绑定");check(r.BackupElapsedUs==null,"backup unassignment cannot erase the saved optical impulse");
+        e.CloseHeatForReview(h.Id,h.Version,"fixture complete");
+        e.UnassignVision(h.Id,v.Id,h.Version,"赛后复盘撤销绑定");
+        check(v.RunId==null&&r.VisionEventId==null,"closed heat review can unbind a camera event");
+        e.AssignVision(h.Id,v.Id,r.Id,h.Version,"赛后复盘重新绑定");
+        check(v.RunId==r.Id&&r.VisionEventId==v.Id&&r.State==RunState.Pending,
+            "closed heat review can rebind a camera event without auto-confirming a score");
     }
 }
