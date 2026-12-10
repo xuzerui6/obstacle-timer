@@ -56,7 +56,10 @@ internal static class HeatManagementTests
         var slower = engine.Get(free.RunIds.Single()); slower.State = RunState.Confirmed; slower.TimingMethod = "timy-device";
         slower.Start = scored.Start; slower.Revisions.Add(new(1, "slower", "confirmed", 1600000, null, null, null, "fixture", DateTimeOffset.UtcNow));
         check(RaceEngine.RankOf(slower, engine.Runs) == 2, "ranking compares all visible confirmed results");
-        reject(() => engine.RenameHeat(first.Id, first.Version, "finalized"), "closed scored heat cannot be renamed");
+        engine.RenameHeat(first.Id, first.Version, "女子预赛（复核）");
+        check(first.Name == "女子预赛（复核）" && RaceEngine.RankOf(scored, engine.Runs) == 1,
+            "closed scored heat can be renamed during post-heat review without touching results");
+        engine.RenameHeat(first.Id, first.Version, "女子预赛");
         reject(() => engine.DeleteHeat(first.Id, first.Version), "closed scored heat cannot be deleted");
         reject(() => engine.SetStatus(runId, RunState.Dns, ""), "closed DNS needs expected heat and runner versions");
         reject(() => engine.SetStatus(runId, RunState.Dnf, "", first.Version, scored.Revision - 1), "stale DNF cannot replace a closed score");

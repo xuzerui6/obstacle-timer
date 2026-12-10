@@ -53,7 +53,8 @@ public sealed partial class RaceEngine
         var heat = EditableHeat(id, version);
         name = CanonicalHeatName(name);
         if (heat.Name == name) return;
-        ProtectClosedRanking(heat);
+        // Renaming never hides results, so post-heat review may still rename;
+        // only deletion is protected for closed heats with confirmed scores.
         UniqueHeatName(name, id);
         string previous = heat.Name;
         heat.Name = name; heat.Version++;
@@ -78,7 +79,7 @@ public sealed partial class RaceEngine
     private void ProtectClosedRanking(Heat heat)
     {
         if (WasClosedForReview(heat) && Members(heat).Any(run => run.State == RunState.Confirmed))
-            throw new DomainException("本组已结束且有确认成绩，不能修改组名或删除");
+            throw new DomainException("本组已结束且有确认成绩，不能删除；复盘校对成绩不受影响");
     }
 
     public void RestoreHeat(string id, int version, string name)
