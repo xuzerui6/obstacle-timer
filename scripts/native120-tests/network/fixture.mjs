@@ -83,7 +83,12 @@ server.on('upgrade',(req,socket)=>{
    if(opcode===9){socket.write(Buffer.concat([Buffer.from([0x8a,body.length]),body]));continue;}
    if(opcode!==1&&opcode!==2)continue;
    if(opcode===1)textSyncs++;else binarySyncs++;
-   const {type,data}=JSON.parse(body.toString());if(type==='sync'){const received=now();const observed=received-data.t1;if(syncOffset===null||observed<syncOffset)syncOffset=observed;const up=observed-syncOffset;const t2=data.t1+syncOffset+250;const processing=Math.max(50,2*up-400);send(socket,'sync',{...data,t2,t3:t2+processing,sessionId:session,proof:'synthetic-proof'});}
+   // Synthetic qualified LAN: processing absorbs the observed up-transit excess
+   // exactly once, so measured RTT reflects only the return leg plus the fastest
+   // observed up leg, and the offset estimate jitters only with the return leg.
+   // Runner scheduling delays on the up leg therefore cannot push RTT negative
+   // or widen the offset spread beyond the production precision gates.
+   const {type,data}=JSON.parse(body.toString());if(type==='sync'){const received=now();const observed=received-data.t1;if(syncOffset===null||observed<syncOffset)syncOffset=observed;const up=observed-syncOffset;const t2=data.t1+syncOffset+250;const processing=up+30;send(socket,'sync',{...data,t2,t3:t2+processing,sessionId:session,proof:'synthetic-proof'});}
   }
  });
 });
