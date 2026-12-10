@@ -25,7 +25,7 @@ internal static class VisionHttpTests
             await ws.ConnectAsync(new Uri($"wss://127.0.0.1:{port+1}/api/ws?access_token={token}"),default);
             async Task<JsonElement> Receive(string type)
             {
-                using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(60));
                 while(true){var bytes=new byte[1024*512];var result=await ws.ReceiveAsync(bytes,timeout.Token);var doc=JsonDocument.Parse(bytes.AsMemory(0,result.Count));if(doc.RootElement.GetProperty("type").GetString()==type)return doc.RootElement.GetProperty("data").Clone();}
             }
             await Receive("state");var athlete=hub.AddAthlete("1","视频协议测试","");

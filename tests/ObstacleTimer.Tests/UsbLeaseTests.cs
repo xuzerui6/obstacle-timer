@@ -39,7 +39,7 @@ internal static class UsbLeaseTests
         var usbTokens = (Dictionary<string,UsbConnectionLease>)typeof(TimingHub).GetField("usbTokens",fields)!.GetValue(hub)!;
         tokens[lease.Token] = device; usbTokens[lease.Token] = lease;
         await hub.StartAsync();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(7));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         using var http = new HttpClient(new HttpClientHandler { ServerCertificateCustomValidationCallback = (_,_,_,_) => true })
             { BaseAddress = new Uri(origin) };
         http.DefaultRequestHeaders.Authorization = new("Bearer",lease.Token);

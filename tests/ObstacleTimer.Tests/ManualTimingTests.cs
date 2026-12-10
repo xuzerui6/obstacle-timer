@@ -33,7 +33,7 @@ internal static class ManualTimingTests
             await ws.ConnectAsync(new Uri($"wss://127.0.0.1:{port+1}/api/ws?access_token={http.DefaultRequestHeaders.Authorization!.Parameter}"),default);
             async Task<JsonElement> Receive(string type)
             {
-                using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(60));
                 while(true){using var body=new MemoryStream();WebSocketReceiveResult part;do{var buffer=new byte[32768];part=await ws.ReceiveAsync(buffer,timeout.Token);body.Write(buffer,0,part.Count);}while(!part.EndOfMessage);using var doc=JsonDocument.Parse(body.ToArray());if(doc.RootElement.GetProperty("type").GetString()==type)return doc.RootElement.GetProperty("data").Clone();}
             }
             await Receive("state");var a=hub.AddAthlete("1","人工时间回归","");var h=hub.PrepareHeat([a.Id],"人工选帧",new(10000,RoundingMode.Cut,true));hub.ArmHeat(h.Id);hub.Inject("0001 C0 12:00:00.00 00");

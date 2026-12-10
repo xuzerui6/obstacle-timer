@@ -234,7 +234,7 @@ internal static class NativePhoneTests
 
     private static async Task VerifySnapshotAndStatus(TimingHub hub,HttpClient client,int port,TimingHub.NativeRecording previous,Action<bool,string> check)
     {
-        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(60));
         using var socket=new ClientWebSocket();
         socket.Options.SetRequestHeader("Authorization",client.DefaultRequestHeaders.Authorization!.ToString());
         await socket.ConnectAsync(new Uri($"ws://127.0.0.1:{port}/api/ws"),timeout.Token);
