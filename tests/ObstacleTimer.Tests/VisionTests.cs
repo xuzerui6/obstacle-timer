@@ -28,6 +28,12 @@ internal static class VisionTests
         check(r.BackupElapsedUs==1970000&&r.ElapsedUs==null,"photocell assignment preserves backup independently and cannot create official video score");
         e.SelectOfficialSource(h.Id,r.Id,h.Version,"photocell-backup","");
         check(r.Revisions.Last().Note.Contains("裁判启用"),"explicit backup approval needs no note and records the operation automatically");
+        e.CloseHeatForReview(h.Id,h.Version,"fixture complete");
+        e.UnassignVision(h.Id,v.Id,h.Version,"赛后复盘撤销绑定");
+        check(v.RunId==null&&r.VisionEventId==null,"closed heat review can unbind a camera event");
+        e.AssignVision(h.Id,v.Id,r.Id,h.Version,"赛后复盘重新绑定");
+        check(v.RunId==r.Id&&r.VisionEventId==v.Id&&r.OfficialSource=="photocell-backup",
+            "closed heat review can rebind a camera event without disturbing the adopted backup");
         check(r.ElapsedUs==1970000&&r.OfficialSource=="photocell-backup"&&r.Revision==1,"explicit judge approval activates photocell backup with history");
         reject(()=>e.SelectOfficialSource(h.Id,r.Id,h.Version,"camera","切回"),"unvalidated video cannot be selected as official source");
         e.SetVisionEvidence(v.Id,true);check(r.ElapsedUs==1970000,"later video evidence never silently switches an explicit backup");
