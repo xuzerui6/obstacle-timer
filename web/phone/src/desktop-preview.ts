@@ -69,20 +69,26 @@ function showCurrentZero(zero:any){
  zeroRows.sort((a,b)=>a.version-b.version);
  videoZero=zeroRows.at(-1);
 }
-function restoreZeroPosition(){if(!seekZeroOnOpen||original.readyState<1||desiredSeekSeconds==null&&!videoZero)return;seekZeroOnOpen=false;const target=desiredSeekSeconds??videoZero.framePtsUs/1e6;desiredSeekSeconds=undefined;if(target>0)seekTo(target);}
+function restoreZeroPosition(){if(!seekZeroOnOpen||!timing?.frames?.framePtsUs?.length||original.readyState<1||desiredSeekSeconds==null&&!videoZero)return;seekZeroOnOpen=false;const target=desiredSeekSeconds??videoZero.framePtsUs/1e6;desiredSeekSeconds=undefined;if(target>0)seekTo(target);}
 function frameBlock(saving=false){return manualBlockReason({recordingId,runner:'zero',seconds:displayedSeconds,seeking:original.seeking,paused:original.paused,ready:original.readyState>=2,width:original.videoWidth,height:original.videoHeight,pts:timing?.frames?.framePtsUs,saving})||
  (currentPresentedPts()==null?'当前呈现帧与保存时间不一致，请重新定位。':'');}
 function updateManualButton(){
  manualBlocked=manualBlockReason({recordingId,runner:manualRunner.value,seconds:displayedSeconds,seeking:original.seeking,paused:original.paused,ready:original.readyState>=2,width:original.videoWidth,height:original.videoHeight,pts:timing?.frames?.framePtsUs,saving:savingManual});
+ let needsBasis=false;
  if(!manualBlocked){
   const pts=currentPresentedPts();
   if(pts==null)manualBlocked='当前呈现帧与保存时间不一致，请等待画面更新或重新定位。';
-  else if(zeroBusy||zeroLoading)manualBlocked='正在读取或保存开始画面，请稍候';else if(pendingZero||zeroChoice)manualBlocked='请先确认开始画面的保存结果';else if(zeroEvidenceChanged)manualBlocked='请重新读取录像时间，核对更新后的时间依据';else if(!videoZero)manualBlocked='请先暂停并选择开始画面，点击“从这一帧开始计算”';else if(pts<videoZero.framePtsUs)manualBlocked='当前画面在开始画面之前，请重新选择';}
+  else if(zeroBusy||zeroLoading)manualBlocked='正在读取或保存开始画面，请稍候';else if(pendingZero||zeroChoice)manualBlocked='请先确认开始画面的保存结果';else if(zeroEvidenceChanged)manualBlocked='请重新读取录像时间，核对更新后的时间依据';else if(!videoZero||pts<videoZero.framePtsUs){
+   needsBasis=true;
+   manualBlocked=!videoZero?'请先暂停并选择开始画面，点击“从这一帧开始计算”':'当前画面在开始画面之前，请重新选择';
+  }}
  const retry=retryForSelected();
- oneKeyToggle.disabled=savingManual||adopting;
+ oneKeyToggle.disabled=savingManual||adopting||zeroBusy;
+ oneKeyToggle.textContent=oneKeyEnabled?'高级操作':'返回一键确认';
+ document.querySelector('.quick-judge')?.classList.toggle('simple',oneKeyEnabled&&!pendingZero&&!zeroChoice&&!retry&&!pendingAdoption&&!zeroIssue);
  manualSave.disabled=savingManual||adopting||zeroBusy||!retry&&!!manualBlocked;
  document.querySelector('#manual-blocker')!.textContent=retry&&!savingManual
-  ?`待重试原截图 · PTS ${retry.framePtsUs}μs`:manualBlocked;
+  ?`待重试原截图 · PTS ${retry.framePtsUs}μs`:oneKeyEnabled&&needsBasis?'确认时自动核验时间基准':manualBlocked;
  manualSave.title=retry?'重试发送原截图及其原始帧时间':manualBlocked;
  manualSave.textContent=savingManual?'保存中…':retry?'重试保存':'保存撞线画面';
  oneKeyButton.hidden=!oneKeyEnabled;
@@ -90,12 +96,12 @@ function updateManualButton(){
   const target=reviewTarget(),member=workspaceData?.results?.find((row:any)=>row.runId===target.runId);
   displayedOneKeyTarget=target;
   const reason=retry||queuedManual.some(row=>row.runId===target.runId)?'请先核对待发送截图':
-   pendingAdoption?'请先核对未完成的成绩操作':manualBlocked||
+   pendingAdoption?'请先核对未完成的成绩操作':(needsBasis?'':manualBlocked)||
    (!member||!target.heatId||['dns','dnf','dsq','cancelled'].includes(member.state)?'请先核对选手成绩状态':'');
   oneKeyButton.disabled=savingManual||adopting||!hostActive||!!reason;
   const label=target.runId?` · ${runnerLabel(target.runId)} · PTS ${target.framePtsUs??'—'}μs`:'';
-  oneKeyButton.textContent='保存并采用'+label;
-  oneKeyButton.title=reason||oneKeyButton.textContent;
+  oneKeyButton.textContent='确认成绩'+(target.runId?' · '+runnerLabel(target.runId):'');
+  oneKeyButton.title=reason||'保存并采用'+label;
  }
  const blocked=pendingZero||zeroChoice?(zeroBusy||savingManual?'正在保存，请稍候':''):frameBlock(zeroBusy||savingManual);
  zeroButton.disabled=zeroLoading||zeroEvidenceChanged||!!blocked;zeroButton.title=blocked||zeroIssue;
@@ -103,6 +109,9 @@ function updateManualButton(){
  acceptOtherZero.hidden=!zeroChoice;acceptOtherZero.disabled=zeroBusy;
 }
 function showZero(){
+ if(oneKeyEnabled&&!zeroBusy&&!zeroLoading&&!zeroIssue&&!pendingZero&&!zeroChoice){
+  zeroStatus.textContent='';zeroHistory.textContent='';return;
+ }
  zeroStatus.textContent=zeroBusy?'正在保存开始画面…':zeroLoading?'正在读取开始画面…':zeroIssue||(!videoZero?'还没选开始画面。暂停在想要的位置，点击“从这一帧开始计算”。':`已保存开始画面（第${videoZero.version}次） · Timy3时间 ${deviceTimeText(videoZero.deviceUs)}${videoZero.deviceUs==null?' · 这段录像的时间还需要检查':' · 后面的时间从这张画面接着计算'}`);
  zeroHistory.textContent=zeroRows.length>1?`已保留${zeroRows.length}次设置，更改开始画面不会改动已确认成绩。`:'';
 }
@@ -392,7 +401,7 @@ oneKeyToggle.addEventListener('click',()=>{
  if(savingManual||adopting)return;
  try{
   setOneKeyMode(localStorage,!oneKeyEnabled);
-  oneKeyEnabled=!oneKeyEnabled;
+  oneKeyEnabled=!oneKeyEnabled;showZero();
   oneKeyToggle.setAttribute('aria-pressed',String(oneKeyEnabled));
   updateManualButton();
  }catch{runnerStatus.textContent='此设备无法保存一键模式设置，请使用两步判读。';}
@@ -409,8 +418,30 @@ async function submitOneKey(){
   return;
  }
  const member=workspaceData.results.find((row:any)=>row.runId===target.runId);
+ const expectedHeatVersion=workspaceData.heatVersion, expectedRevision=member.revision;
+ zeroBusy=true;zeroIssue='';updateManualButton();
+ try{
+  manualStatus.textContent='正在核验时间基准…';
+  const request={requestId:newRequestId(),framePtsUs:target.framePtsUs,expectedVersion:target.zeroVersion??0};
+  const zero=await responseJson(await fetch(`/api/native-view/recordings/${id}/zeros?automatic=true`,{
+   method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(request),signal:AbortSignal.timeout(15000)
+  }));
+  if(!sameOneKeyTarget(target,reviewTarget())||monitorMode!=='review'||!hostActive||!original.paused||original.seeking||
+     zero.recordingId!==id||!zero.syncBounds||zero.deviceUs==null||
+     !((zero.requestId===request.requestId&&zero.version===request.expectedVersion+1&&zero.framePtsUs===target.framePtsUs)||
+       (zero.requestId===target.zeroId&&zero.version===target.zeroVersion))){
+   throw Error('画面、人员或时间依据已变化，请重新核对');
+  }
+  showCurrentZero(zero);target.zeroId=zero.requestId;target.zeroVersion=zero.version;
+  showOriginalTime(displayedSeconds??0);
+ }catch(error){
+  manualStatus.textContent='';zeroIssue='未确认成绩：'+(error as Error).message;
+  if((error as any).status!==412)await loadZeros(id,originalVersion);
+  adoptionStatus.textContent='未确认成绩：'+(error as Error).message;
+  revealReceipts();return;
+ }finally{zeroBusy=false;showZero();updateManualButton();}
  const before=Object.freeze({...target,...manualRequest(target),label,adoptId:newRequestId(),
-  expectedHeatVersion:workspaceData.heatVersion,expectedRevision:member.revision});
+  expectedHeatVersion,expectedRevision});
  workspaceRequests.next();savingManual=true;adoptionStatus.textContent='';updateManualButton();renderAdoption();
  try{
   const result=await saveAndAdopt({before,
@@ -448,7 +479,7 @@ async function loadTiming(id:string,version:number){
  timingIssue='';clockQuality.textContent='正在读取录像逐帧时间记录…';
  try{const response=await fetch(`/api/native-view/recordings/${id}/timing`,{cache:'no-store',signal:AbortSignal.timeout(10000)});if(!isCurrent())return;
   if(!response.ok)throw Error(`逐帧时间记录读取失败（HTTP ${response.status}），可点“重新读取录像时间”`);const loaded=await response.json();
-  if(!isCurrent())return;timing=loaded;showOriginalTime(displayedSeconds??0);updateManualButton();
+  if(!isCurrent())return;timing=loaded;restoreZeroPosition();showOriginalTime(displayedSeconds??0);updateManualButton();
  }catch(error){if(isCurrent()){timingIssue=(error as Error).message;clockQuality.textContent=timingIssue;updateManualButton();}}
 }
 document.querySelector('#reload-timing')!.addEventListener('click',()=>{if(!recordingId||zeroBusy||savingManual||adopting)return;timing=undefined;void loadTiming(recordingId,originalVersion);void loadZeros(recordingId,originalVersion);});
@@ -459,7 +490,7 @@ function showOriginalTime(seconds:number){
  document.querySelector('#replay-time-hud')!.textContent=originalClock.textContent;
  clockQuality.textContent=timingIssue||`${time.index==null?'':`帧 ${time.index+1} · PTS ${time.ptsUs}μs · `}${time.reason}`;
  const base=(videoZero?.framePtsUs??0)/1e6;position.min=String((timing?.frames?.framePtsUs?.[0]??0)/1e6-base);position.max=String(Math.max(0,(timing?.frames?.framePtsUs?.at(-1)/1e6||original.duration||1)-base));position.value=String(seconds-base);
- relativeClock.textContent=`录像位置：${seconds.toFixed(3)}秒 · ${time.relativeUs==null?'还没选开始画面':'距开始画面：'+(time.relativeUs/1e6).toFixed(3)+'秒'}`;
+ relativeClock.textContent=`录像位置：${seconds.toFixed(3)}秒 · ${time.relativeUs==null?(oneKeyEnabled?'确认时自动核验时间':'还没选开始画面'):'距开始画面：'+(time.relativeUs/1e6).toFixed(3)+'秒'}`;
 }
 async function openOriginal(row:any){
  if(savingManual||zeroBusy||adopting)return;
@@ -622,7 +653,7 @@ function locatePhotocell(runId:string){
  if(location.ptsUs==null)return blocked(member?.photocellBlockReason||location.reason);
  if(location.ptsUs/1e6>=original.duration)return blocked('光电时间超出了这段录像的可播放范围，请核对原片。');
  seekTo(location.ptsUs/1e6);
- lastPhotocellReason=location.beforeZero?'已定位到开始画面之前。请核对撞线画面；要计算成绩，先选择更早的开始画面。':
+ lastPhotocellReason=oneKeyEnabled?'已定位到光电附近，请逐帧核对撞线画面。':location.beforeZero?'已定位到开始画面之前。请核对撞线画面；要计算成绩，先选择更早的开始画面。':
   location.method==='archived-clock'?'已按录像时钟定位到光电附近；请逐帧核对，并选择开始画面后保存成绩。':'已定位到光电附近，请逐帧核对撞线画面。';
  return true;
 }

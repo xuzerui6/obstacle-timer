@@ -118,6 +118,8 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     private var folder: URL?
     private var mode: CaptureMode?
     private var sourcePTS: [CMTime] = [], captureTimes: [Int64] = []
+    // Diagnostics only. Never shift frame PTS or the official clock by callback latency.
+    private var callbackLagUs: [Int64] = []
     private var firstPTS: CMTime?
     private var verified = true
     private var dropped = 0
@@ -186,10 +188,25 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         }
         return result.sorted { $0.fps == $1.fps ? $0.dimensions.width * $0.dimensions.height > $1.dimensions.width * $1.dimensions.height : $0.fps > $1.fps }
     }
-    func start(folder: URL, mode: CaptureMode, orientation: AVCaptureVideoOrientation = .portrait,
+    private var previewOnly = false
+    var onPreviewFrame: (() -> Void)?
+    var onPreviewFailure: ((String) -> Void)?
+
+    func closePreview() {
+        queue.async {
+            guard self.previewOnly else { return }
+            self.previewOnly = false
+            self.captureGeneration += 1
+            self.session.stopRunning()
+            self.encoder?.finish()
+            self.encoder = nil
+        }
+    }
+
+    func start(folder: URL?, mode: CaptureMode, orientation: AVCaptureVideoOrientation = .portrait,
                pcAppVersion: String? = nil, algorithmVersion: String? = nil,
                approveStart: (@MainActor () -> String?)? = nil) {
-        guard !recording else { return }; recording = true
+        guard !recording else { return }; recording = folder != nil
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         let phone = Self.phoneModelID()
@@ -197,6 +214,11 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         queue.async {
             var configuring = false
             do {
+                if self.previewOnly {
+                    self.previewOnly = false
+                    self.encoder?.finish()
+                    self.encoder = nil
+                }
                 self.folder = folder; self.mode = mode; self.captureStart = monoUs(); self.captureEnd = 0
                 self.captureGeneration += 1; self.streamID = UUID().uuidString; self.streamSequence = 0; self.pendingEncodes = 0
                 self.captureOrientation = orientation; self.displayOrientation = orientation; self.rotations = []
@@ -211,7 +233,7 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                 self.allExposureReadbacksLocked = true
                 self.configuration = nil; self.acquisition = CaptureCadence(); self.written = CaptureCadence()
                 self.lastCadenceReportUs = 0
-                self.firstPTS = nil; self.input = nil; self.sourcePTS = []; self.captureTimes = []; self.dropped = 0; self.verified = true; self.muxFailed = false
+                self.firstPTS = nil; self.input = nil; self.sourcePTS = []; self.captureTimes = []; self.callbackLagUs = []; self.dropped = 0; self.verified = true; self.muxFailed = false
                 self.session.beginConfiguration()
                 configuring = true
                 self.session.inputs.forEach { self.session.removeInput($0) }; self.session.outputs.forEach { self.session.removeOutput($0) }
@@ -265,13 +287,15 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
             }
         }
     }
-    private func startConfiguredSession(folder: URL, mode: CaptureMode, blocked: String?) {
+    private func startConfiguredSession(folder: URL?, mode: CaptureMode, blocked: String?) {
         guard pendingStart else { return }
         pendingStart = false
         if let blocked { startFailed(blocked); return }
         do {
-            writer = try AVAssetWriter(url: folder.appendingPathComponent("recording.mp4"), fileType: .mp4)
-            writing = true; session.startRunning()
+            writer = try folder.map { try AVAssetWriter(url: $0.appendingPathComponent("recording.mp4"), fileType: .mp4) }
+            previewOnly = folder == nil
+            writing = folder != nil
+            if !session.isRunning { session.startRunning() }
             guard session.isRunning else { throw failure("相机会话未能运行") }
             let active = mode.device.activeFormat
             let minimum = mode.device.activeVideoMinFrameDuration, maximum = mode.device.activeVideoMaxFrameDuration
@@ -286,11 +310,18 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         }
     }
     private func startFailed(_ reason: String) {
+        if session.isRunning { session.stopRunning() }
+        previewOnly = false
+        if folder == nil {
+            DispatchQueue.main.async { self.onPreviewFailure?(reason) }
+            return
+        }
         writing = false; pendingStart = false; writer = nil
         DispatchQueue.main.async { self.recording = false; self.onError?(reason) }
     }
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
-        guard writing, let mode = mode, let writer = writer, CMSampleBufferDataIsReady(sampleBuffer), let image = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        let writer = self.writer
+        guard writing || previewOnly, let mode = mode, CMSampleBufferDataIsReady(sampleBuffer), let image = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         observeCamera(mode, connection: connection)
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         guard let ptsUs = MediaFrameIndex.microseconds(pts) else { reportFailure("相机帧时间戳无效，已保留原片"); return }
@@ -324,12 +355,17 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                     guard generation == self.captureGeneration else { return }
                     self.pendingEncodes -= 1
                     guard status == noErr, !flags.contains(.frameDropped), let encoded else { self.dropped += 1; return }
-                    self.appendEncoded(encoded, clientUs: frameTime, mode: mode, writer: writer, rotation: rotation, line: line)
+                    if let writer {
+                        self.appendEncoded(encoded, clientUs: frameTime, arrivalUs: arrivalUs, mode: mode, writer: writer, rotation: rotation, line: line)
+                    } else if self.previewOnly {
+                        if self.streamSequence == 0 { DispatchQueue.main.async { self.onPreviewFrame?() } }
+                        self.publishPreview(encoded, clientUs: frameTime, mode: mode, rotation: rotation, line: line)
+                    }
                 }
             }
         if code != noErr { pendingEncodes -= 1; dropped += 1 }
     }
-    private func appendEncoded(_ sample: CMSampleBuffer, clientUs: Int64, mode: CaptureMode, writer: AVAssetWriter, rotation: Int, line: Double) {
+    private func appendEncoded(_ sample: CMSampleBuffer, clientUs: Int64, arrivalUs: Int64, mode: CaptureMode, writer: AVAssetWriter, rotation: Int, line: Double) {
         guard !muxFailed else { return }
         let pts = CMSampleBufferGetPresentationTimeStamp(sample)
         guard let format = CMSampleBufferGetFormatDescription(sample), CMSampleBufferDataIsReady(sample) else { dropped += 1; return }
@@ -348,11 +384,15 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
             written.observe(ptsUs: ptsUs, arrivalUs: now)
             publishCadence(now: now)
         }
+        callbackLagUs.append(arrivalUs - clientUs)
         sourcePTS.append(pts); captureTimes.append(clientUs); rotations.append(rotation); finishLines.append(line)
         if captureTimes.count == 1 {
             let valid = verified
             DispatchQueue.main.async { self.onFirst?(clientUs, mode, valid) }
         }
+        publishPreview(sample, clientUs: clientUs, mode: mode, rotation: rotation, line: line)
+    }
+    private func publishPreview(_ sample: CMSampleBuffer, clientUs: Int64, mode: CaptureMode, rotation: Int, line: Double) {
         streamSequence += 1
         guard previewEnabled else { return }
         do {
@@ -368,6 +408,11 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     }
     func captureOutput(_ output: AVCaptureOutput, didDrop sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) { dropped += 1 }
     private func reportFailure(_ text: String) {
+        if previewOnly {
+            closePreview()
+            DispatchQueue.main.async { self.onPreviewFailure?(text) }
+            return
+        }
         guard !muxFailed else { return }; muxFailed = true; verified = false
         DispatchQueue.main.async {
             if let onStoppingWithError = self.onStoppingWithError { onStoppingWithError(text) }
@@ -410,6 +455,9 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                             "cameraMappingVerified": self.verified,
                             "startClientUs": self.captureStart, "endClientUs": self.captureEnd,
                             "acquisitionCadence": self.acquisition.metadata, "writtenCadence": self.written.metadata]
+                        if self.verified && self.callbackLagUs.count == self.captureTimes.count {
+                            evidence["frameCallbackLagUs"] = self.callbackLagUs
+                        }
                         if let configuration = self.configuration { evidence["cameraConfigurationReadback"] = configuration.metadata }
                         self.fingerprint["exposureMode"] = self.allExposureReadbacksLocked && self.minExposureUs != nil ? "locked" : "measured-unlocked"
                         self.fingerprint["minimumExposureUs"] = self.minExposureUs

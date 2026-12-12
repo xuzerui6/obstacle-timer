@@ -4,11 +4,19 @@ import argparse
 import os
 import subprocess
 import zipfile
+import re
+import xml.etree.ElementTree as ET
 
 root = Path(__file__).resolve().parent.parent
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--output', type=Path, default=root / 'artifacts' / 'ObstacleTimer-0.7.13-source.zip')
+parser.add_argument('--output', type=Path)
 args = parser.parse_args()
+if args.output is None:
+    project = root / 'src/ObstacleTimer.Desktop/ObstacleTimer.Desktop.csproj'
+    version = ET.parse(project).findtext('./PropertyGroup/Version', '').strip()
+    if not re.fullmatch(r'[0-9]+(?:[.][0-9]+){2}', version):
+        parser.error(f'Invalid desktop version in {project}')
+    args.output = root / 'artifacts' / f'ObstacleTimer-{version}-source.zip'
 excluded = {'.tools', 'artifacts', 'node_modules', 'bin', 'obj', 'build', '.gradle',
             '.git', '.idea', '.vs', 'data', 'xcuserdata', 'DerivedData', '__pycache__'}
 private_suffixes = {'.pfx', '.pem', '.p12', '.p8', '.key', '.keystore', '.user', '.log', '.exe', '.dll', '.mp4', '.mov', '.webm', '.apk', '.ipa'}

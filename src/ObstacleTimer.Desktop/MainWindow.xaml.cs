@@ -197,6 +197,7 @@ public partial class MainWindow : Window
     private void ApplyFieldStatus(TimingHub.FieldStatus state)
     {
         fieldStatus = state;
+        UpdateCamera(state);
         string connections = $"Timy3 {(state.TimyOnline ? "在线" : "离线")} · 手机 {(state.PhoneOnline ? "在线" : "离线")}";
         string active = state.ActiveHeatId == null ? "采集组 无" : $"采集组 {state.ActiveHeatName}";
         bool showViewed = state.ViewedCapture != null && (state.ViewedHeatId != state.ActiveHeatId || ViewedRecordingId != null);
@@ -274,6 +275,7 @@ public partial class MainWindow : Window
         var visual=h?.VisionEvents.FirstOrDefault(v=>v.Id==(VisionGrid.SelectedItem as VisionRow)?.Id);
         bool available=runner!=null&&runner.State is not (RunState.Dns or RunState.Dnf or RunState.Dsq or RunState.Cancelled);
         PrepareButton.IsEnabled=fieldStatus?.ActiveHeatId == null;
+        NextRoster.Visibility=RosterGroups.Items.Count>0 && Current is { RecordingStopped:true, RecordingSaveConfirmed:true, RecordingLive:false, Start:not null } active && active.Id==fieldStatus?.ActiveHeatId ? Visibility.Visible : Visibility.Collapsed;
         CloseGroupButton.IsEnabled=CloseGroupButton2.IsEnabled=editable;
         CancelGroupButton.IsEnabled=editable&&h!.Start==null;
         BindVisionButton.IsEnabled=editable&&available&&visual is {Ignored:false,RunId:null}&&runner!.VisionEventId==null;
@@ -308,7 +310,9 @@ public partial class MainWindow : Window
                 r.Revision, r.Quality, (r.Reviews.Count+hub.NativeReviewCount(r.Id)).ToString(), score ?? long.MaxValue,
                 VideoTime(r), r.BackupElapsedUs.HasValue?(r.BackupElapsedUs.Value/1_000_000m).ToString("F4"):"—", DeltaTime(r),
                 r.OfficialSource switch { "manual-video"=>"人工视频／精度未验收", "camera"=>"视频主成绩", "photocell-backup"=>"裁判确认备份", _=>r.TimingMethod=="timy-device"?"历史设备成绩":"待核验" },
-                (nativeReview?.ElapsedUs??r.Reviews.LastOrDefault()?.Timing?.ElapsedUs) is { } manual ? r.Profile?.Format(manual) ?? (manual/1_000_000m).ToString("F2") : "—");
+                (nativeReview?.ElapsedUs??r.Reviews.LastOrDefault()?.Timing?.ElapsedUs) is { } manual ? r.Profile?.Format(manual) ?? (manual/1_000_000m).ToString("F2") : "—",
+                !r.BackupManual && nativeReview?.ElapsedUs - r.BackupElapsedUs is long diff
+                    ? (diff / 1000m).ToString("+0.000;-0.000;0.000") : "—");
         }).ToArray();
     }
     private VisionEvent? VisionOf(RaceRun r)=>heats.SelectMany(h=>h.VisionEvents).FirstOrDefault(v=>v.Id==r.VisionEventId);
@@ -436,7 +440,7 @@ public partial class MainWindow : Window
     }
     private sealed record RoundingChoice(string Name,RoundingMode Mode);
     private sealed record PrecisionChoice(string Name, long Unit);
-    private sealed record ResultRow(string Id, string Heat, string Rank, string Bib, string Name, string Status, string Time, int Revision, string Quality, string Reviews, long SortUs, string Video, string Backup, string Delta, string Source, string Manual) { public string Label => Bib+" · "+Name; }
+    private sealed record ResultRow(string Id, string Heat, string Rank, string Bib, string Name, string Status, string Time, int Revision, string Quality, string Reviews, long SortUs, string Video, string Backup, string Delta, string Source, string Manual, string ManualDelta) { public string Label => Bib+" · "+Name; }
     private sealed record VisionRow(string Id,string Track,string Bib,string Time,string Status,int Revision);
     private sealed record FinishRow(string Id, int Number, string DeviceTime, string Status);
 }

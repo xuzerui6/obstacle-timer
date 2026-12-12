@@ -2,9 +2,9 @@ name: iOS native 120fps probe
 on:
   push:
     branches: [main]
-    paths: ['mobile/ios/**', 'scripts/native120-tests/**', '.github/workflows/ios-native120.yml']
+    paths: ['mobile/ios/**', 'scripts/native120-tests/**', 'scripts/ipa-notes.py', '.github/workflows/ios-native120.yml']
   pull_request:
-    paths: ['mobile/ios/**', 'scripts/native120-tests/**', '.github/workflows/ios-native120.yml']
+    paths: ['mobile/ios/**', 'scripts/native120-tests/**', 'scripts/ipa-notes.py', '.github/workflows/ios-native120.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -68,7 +68,7 @@ jobs:
           cd artifacts/native120
           ditto -c -k --keepParent Payload Native120Probe-unsigned.ipa
           shasum -a 256 Native120Probe-unsigned.ipa > SHA256.txt
-          printf '%s\n' 'UNSIGNED: sign using the same identity and update without uninstalling.' 'v0.5.5 build15: USB automatically delivers connection credentials and pinned certificates through the previously trusted Apple documents service. Requires Windows0.7.13+; no QR or transport-mode selection in the normal USB workflow.' 'Keep the app open and the existing Apple USB Ethernet link available. iOS trust, unlock and local-network permission remain user-controlled. USB cannot force-launch a terminated camera app.' 'Automatic reconnect preserves originals and marks interrupted clock evidence; it never moves an active recording to a different computer. Existing scores and fixed zero frames remain unchanged.' 'Real 120fps capture, physical plug/replug and a 10ms timing bound require separate device verification.' > READ-BEFORE-INSTALL.txt
+          python3 ../../scripts/ipa-notes.py Native120Probe-unsigned.ipa
       - name: Preserve release symbols for crash diagnosis
         run: |
           DSYM=artifacts/ios-120/Build/Products/Release-iphoneos/Native120Probe.app.dSYM

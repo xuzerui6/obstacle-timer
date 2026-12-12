@@ -33,6 +33,7 @@ try{
   const sha=createHash('sha256').update(value).digest('hex');for(let offset=0;offset<value.length;offset+=1048576)await api(`/api/native/recordings/long-original/${kind}?offset=${offset}&length=${value.length}&sha256=${sha}`,{method:'POST',body:value.subarray(offset,offset+1048576)});
  }
  await page.getByRole('button',{name:'回放录像'}).click();await until(()=>page.locator('#original').evaluate(e=>e.readyState>=2),'MP4 ready');
+ await page.locator('#one-key-toggle').click(); // exercise manual basis on a long recording
  await until(()=>page.locator('#set-video-zero').isEnabled(),'72k index ready');await page.locator('#set-video-zero').click();await until(()=>page.locator('#video-zero-status').innerText().then(t=>t.includes('第1次')),'pending zero saved');
  const durations=[];
  for(let i=0;i<30;i++){

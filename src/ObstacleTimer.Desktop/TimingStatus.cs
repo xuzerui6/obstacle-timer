@@ -11,7 +11,7 @@ public sealed partial class TimingHub
 
     private sealed record NativeSyncStatus(string Quality, double? RttUs, double? JitterUs);
     private sealed record NativeQueueEntry(string CaptureId, string SessionId, string State);
-    private sealed record NativeStatusReport(string SessionId, NativeSyncStatus? Sync, NativeQueueEntry[]? Queue);
+    private sealed record NativeStatusReport(string SessionId, NativeSyncStatus? Sync, NativeQueueEntry[]? Queue, CameraReport? Camera=null);
     private sealed record ReceivedStatus<T>(string DeviceId, string SessionId, long ReceivedUs, T Value);
     private ReceivedStatus<NativeSyncStatus>? nativeSync;
     private ReceivedStatus<NativeQueueEntry[]>? nativeQueue;
@@ -46,6 +46,11 @@ public sealed partial class TimingHub
             if (report.SessionId != Engine.SessionId || Engine.OnlinePhone != device ||
                 !sockets.TryGetValue(device, out var current) || !ReferenceEquals(current, peer))
                 throw new DomainException("手机状态会话已失效");
+            if (report.Camera is {ClientUs: > 0, State: "idle" or "preview" or "waiting" or "recording" or "busy"} camera)
+            {
+                remoteCamera = new(device, report.SessionId, receivedUs, camera);
+                cameraPeer = peer;
+            }
             if (report.Sync is { } syncValue) nativeSync = new(device, report.SessionId, receivedUs, syncValue);
             if (report.Queue is { } queueValue) nativeQueue = new(device, report.SessionId, receivedUs, queueValue);
         }

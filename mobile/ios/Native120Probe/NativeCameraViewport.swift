@@ -43,7 +43,7 @@ struct NativeCameraViewport: View {
     var body: some View {
         ZStack {
             Color.black.accessibilityElement().accessibilityLabel("相机画面区域").accessibilityIdentifier("cameraViewport")
-            if let image = model.frameImage, !model.recording {
+            if let image = model.frameImage, !model.recording, !model.previewOpen {
                 GeometryReader { geometry in
                     let scale = min(geometry.size.width / image.size.width, geometry.size.height / image.size.height)
                     let width = image.size.width * scale, height = image.size.height * scale
@@ -60,7 +60,7 @@ struct NativeCameraViewport: View {
                 }
             } else {
                 Native120Preview(session: model.capture.session, finishLine: $model.finishLine)
-                if !model.captureInProgress && !model.preparing {
+                if !model.captureInProgress && !model.preparing && !model.previewOpen {
                     VStack(spacing: 12) {
                         Image(systemName: "camera").font(.largeTitle)
                         Text("相机尚未开启").font(.headline)
@@ -73,14 +73,14 @@ struct NativeCameraViewport: View {
         .overlay(alignment: .top) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(model.recording ? "● 录像中 · \(model.elapsed)秒" : model.frameImage == nil ? "相机预览" : "原片判读")
+                    Text(model.recording ? "● 录像中 · \(model.elapsed)秒" : model.frameImage == nil || model.previewOpen ? "相机预览" : "原片判读")
                         .font(.callout.bold()).monospacedDigit()
                     if fullScreen {
                         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: model.layoutPreview)) { _ in
                             VStack(alignment: .leading, spacing: 4) {
-                                Text("Timy3估算 \(Native120Model.deviceText(model.frameImage != nil && !model.recording ? model.alignedTime?.deviceTimeUs : model.link.liveTime()?.deviceTimeUs))")
+                                Text("Timy3估算 \(Native120Model.deviceText(model.frameImage != nil && !model.recording && !model.previewOpen ? model.alignedTime?.deviceTimeUs : model.link.liveTime()?.deviceTimeUs))")
                                     .font(.caption).monospacedDigit().accessibilityIdentifier("fullscreenTimyTime")
-                                Text("本组用时 \(Native120Model.elapsedText(model.frameImage != nil && !model.recording ? model.alignedTime?.elapsedUs : model.link.liveTime()?.elapsedUs))")
+                                Text("本组用时 \(Native120Model.elapsedText(model.frameImage != nil && !model.recording && !model.previewOpen ? model.alignedTime?.elapsedUs : model.link.liveTime()?.elapsedUs))")
                                     .font(.caption).monospacedDigit().accessibilityIdentifier("fullscreenElapsedTime")
                             }
                         }

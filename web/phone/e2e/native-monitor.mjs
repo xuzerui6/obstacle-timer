@@ -58,6 +58,8 @@ try{
   await page.route('**/api/native-view/recordings/native-video-fixture/timing',async route=>{timingRequests++;if(timingRequests===1){await route.fulfill({status:409,contentType:'application/json',body:JSON.stringify({error:'synthetic missing index'})});return;}await new Promise(r=>setTimeout(r,1800));await route.continue();});
   await page.getByRole('button',{name:'回放录像'}).click();await until(()=>page.locator('#original').evaluate(e=>e.readyState>=2),'verified MP4 playback');
   await until(()=>page.locator('#original-clock-quality').textContent().then(t=>t.includes('HTTP 409')),'timing failure visible');
+  assert.equal(await page.locator('#one-key-toggle').getAttribute('aria-pressed'),'true');
+  await page.locator('#one-key-toggle').click(); // exercise the explicit two-step fallback
   assert.equal(await page.locator('#manual-save').isDisabled(),true);assert.match(await page.locator('#manual-blocker').innerText(),/逐帧时间/);
   await page.locator('#reload-timing').click();
   await until(()=>page.locator('#set-video-zero').isEnabled(),'paused first frame can set zero after delayed timing recovery');
@@ -223,6 +225,10 @@ try{
   await until(async()=>!(await api('/api/native/session')).previewWanted,'tab pause releases preview demand');
   await page.evaluate(()=>window.obstacleMonitor.resume());
   assert.equal(await page.locator('#manual-note').inputValue(),'draft retained across tabs and reload');
+  // Restore with video metadata arriving before the per-frame index.
+  await page.route('**/native-video-fixture/timing',async route=>{
+   await new Promise(resolve=>setTimeout(resolve,350));await route.continue();
+  },{times:1});
   await page.reload();
   await until(()=>page.locator('#manual-note').inputValue().then(t=>t==='draft retained across tabs and reload'),'reload restores note draft');
   await until(()=>page.locator('#original').evaluate((e,t)=>!e.seeking&&Math.abs(e.currentTime-t)<.05,draftSeconds),'reload restores actual playback position');
@@ -400,7 +406,7 @@ try{
   }
   const targetPts=await clockPts();
   assert.notEqual(targetPts,priorReview.framePtsUs);
-  assert.match(await oneKey.innerText(),new RegExp(`17 · ${first.name} · PTS ${targetPts}μs`));
+  assert.match(await oneKey.getAttribute("title"),new RegExp(`17 · ${first.name} · PTS ${targetPts}μs`));
   const visibleInWindow=locator=>locator.evaluate(e=>{
    const r=e.getBoundingClientRect();
    return r.width>0&&r.height>0&&r.top>=0&&r.bottom<=innerHeight+1&&r.left>=0&&r.right<=innerWidth+1;

@@ -5,7 +5,7 @@ namespace ObstacleTimer.Core;
 
 public sealed partial class RaceEngine
 {
-    private static string CanonicalHeatName(string name)
+    public static string CanonicalHeatName(string name)
     {
         name = name.Trim();
         if (name.Length == 0 || name.Length > 80 || name.Any(char.IsControl))

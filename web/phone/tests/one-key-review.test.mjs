@@ -13,13 +13,13 @@ const saved={saved:true,receipt:review};
 const proof={recordingId:review.recordingId,reviewId:review.requestId,framePtsUs:review.framePtsUs,
  zeroId:review.zeroId,zeroVersion:review.zeroVersion};
 
-test('one-key mode defaults off and persists only in the selected device storage',()=>{
+test('one-key mode defaults on and persists only in the selected device storage',()=>{
  const storage=()=>{const values=new Map();return {getItem:key=>values.get(key),setItem:(key,value)=>values.set(key,value)};};
  const device=storage();
- assert.equal(oneKeyMode(device),false);
+ assert.equal(oneKeyMode(device),true);
  setOneKeyMode(device,true);
  assert.equal(oneKeyMode(device),true);
- assert.equal(oneKeyMode(storage()),false);
+ assert.equal(oneKeyMode(storage()),true);
  setOneKeyMode(device,false);
  assert.equal(oneKeyMode(device),false);
  assert.equal(oneKeyMode({getItem(){throw Error('unavailable');}}),false);

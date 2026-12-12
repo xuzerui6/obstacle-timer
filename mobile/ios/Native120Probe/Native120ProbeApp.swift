@@ -20,6 +20,38 @@ private enum NativeCapturePhase: Equatable {
     private var replayZero: NativeReplayZero?
     private var clientBreaks: [Int] = []
     private var activeFolder: URL?
+    @Published private(set) var previewOpen = false
+    private var previewReady = false
+    private var previewHeat: String?
+
+    func endPreview() {
+        guard previewOpen else { return }
+        previewOpen = false; previewReady = false; previewHeat = nil
+        capture.closePreview()
+        UIApplication.shared.isIdleTimerDisabled = captureInProgress
+        link.cameraChanged()
+    }
+
+    private func remote(_ action: String, heat: String, clip: String?) {
+        guard !layoutPreview, UIApplication.shared.applicationState == .active else { return }
+        switch action {
+        case "preview":
+            guard !captureInProgress, !previewOpen, canPair, !showScanner, let mode = selectedMode else { return }
+            previewOpen = true; previewHeat = heat
+            UIApplication.shared.isIdleTimerDisabled = true
+            status = "正在打开相机…"
+            capture.start(folder: nil, mode: mode, orientation: NativeCameraOrientation.current)
+        case "close": endPreview()
+        case "start":
+            guard previewReady, previewHeat == heat, link.currentHeat?.start != nil else { return }
+            start()
+        case "stop":
+            guard canStop, let clip, clip == activeFolder?.lastPathComponent,
+                  activeSession == link.sessionID, activeHeat == heat else { return }
+            stop()
+        default: break
+        }
+    }
     private var activeHeat: String?
     private var activeSession = ""
     private var backgroundSave: UIBackgroundTaskIdentifier = .invalid
@@ -43,7 +75,7 @@ private enum NativeCapturePhase: Equatable {
     var recording: Bool { phase == .recording }
     var captureInProgress: Bool { phase != .idle }
     var canStop: Bool { phase == .recording || phase == .configuring }
-    var canPair: Bool { !captureInProgress && !link.pairing && !preparing }
+    var canPair: Bool { !previewOpen && !captureInProgress && !link.pairing && !preparing }
     var selectedMode: CaptureMode? { modes.first { $0.id == modeID && $0.fps == 120 } }
     var startBlock: String? {
         if link.pairing { return "正在配对电脑" }
@@ -95,6 +127,24 @@ private enum NativeCapturePhase: Equatable {
         link.$connected.removeDuplicates().filter { $0 }.sink { [weak self] _ in
             Task { await self?.uploader.recover() }
         }.store(in: &observations)
+        link.cameraState = { [weak self] in
+            guard let self else { return ["state": "busy"] }
+            if self.phase == .recording, let folder = self.activeFolder, let heat = self.activeHeat {
+                return ["state": "recording", "captureId": folder.lastPathComponent, "heatId": heat]
+            }
+            if self.captureInProgress || (self.previewOpen && !self.previewReady) { return ["state": "busy"] }
+            if self.previewReady && self.startBlock != nil { return ["state": "waiting"] }
+            return ["state": self.previewReady ? "preview" : "idle"]
+        }
+        link.cameraCommand = { [weak self] action, heat, clip in self?.remote(action, heat: heat, clip: clip) }
+        capture.onPreviewFrame = { [weak self] in
+            guard let self, self.previewOpen else { return }
+            self.previewReady = true; self.status = "取景中 · 尚未录像"; self.link.cameraChanged()
+        }
+        capture.onPreviewFailure = { [weak self] message in
+            guard let self, self.previewOpen else { return }
+            self.endPreview(); self.status = message
+        }
         link.$previewWanted.sink { [weak self] in self?.capture.setPreviewEnabled($0) }.store(in: &observations)
         capture.onStream = { [weak self] bytes, key in Task { @MainActor in self?.link.publishStream(bytes, key: key) } }
         link.$stopCaptureIds.sink { [weak self] ids in
@@ -112,7 +162,7 @@ private enum NativeCapturePhase: Equatable {
         }
         capture.onFirst = { [weak self] _, mode, _ in
             guard let self, self.phase == .configuring, let folder = self.activeFolder else { return }
-            self.phase = .recording; self.started = Date()
+            self.phase = .recording; self.started = Date(); self.link.cameraChanged()
             self.status = "已收到首帧，正在保存原片：\(mode.label)"
             self.lifecycle.change(folder: folder, heatId: self.activeHeat, session: self.activeSession, state: "recording", note: "已收到实际采集帧")
         }
@@ -170,7 +220,7 @@ private enum NativeCapturePhase: Equatable {
         case .configuring: return "停止配置并保留原片"
         case .recording: return "停止录像并检查原片"
         case .finishing: return "正在封装，请稍候"
-        case .idle: return "开启相机并录像"
+        case .idle: return previewOpen ? "开始录像" : "开启相机并录像"
         }
     }
     var cameraActionEnabled: Bool { controlPhase != .finishing && controlBlock == nil }
@@ -226,6 +276,7 @@ private enum NativeCapturePhase: Equatable {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             if let available = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage, available < 268_435_456 { throw failure("可用空间不足256MB，请先保留并转存旧原片，再开始录像") }
             try link.beginRecording(folder: folder)
+            previewOpen = false; previewReady = false; previewHeat = nil
             activeFolder = folder; uploader.activeRecordingFolder = folder; uploader.paused = true
             UIApplication.shared.isIdleTimerDisabled = true
             activeHeat = link.currentHeat?.state == "closed" ? nil : link.currentHeat?.id; activeSession = link.sessionID
@@ -244,6 +295,7 @@ private enum NativeCapturePhase: Equatable {
         } catch { phase = .idle; status = "无法开录：\(error.localizedDescription)" }
     }
     func tick() {
+        if previewOpen && (!link.connected || previewHeat != link.currentHeat?.id || link.currentHeat?.state == "closed") { endPreview() }
         if recording, let start = started { elapsed = Int(Date().timeIntervalSince(start)) }
         let now = monoUs()
         refreshCadence(now: now)
@@ -271,7 +323,7 @@ private enum NativeCapturePhase: Equatable {
     private func clearCapture() {
         endBackgroundSave()
         activeFolder = nil; activeHeat = nil; activeSession = ""
-        phase = .idle; uploader.activeRecordingFolder = nil; uploader.paused = false
+        phase = .idle; link.cameraChanged(); uploader.activeRecordingFolder = nil; uploader.paused = false
         UIApplication.shared.isIdleTimerDisabled = false
     }
     private func failed(_ message: String) {
@@ -478,6 +530,7 @@ struct Native120Screen: View {
             .task { await model.inspect() }
             .onReceive(timer) { _ in model.tick() }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+                model.endPreview()
                 if model.canStop { model.stop() }
             }
             .sheet(isPresented: $model.showExport) { Native120Export(files: model.exports) }
@@ -493,12 +546,10 @@ struct Native120Screen: View {
     }
     private var details: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("120fps · USB自动连接 0.5.5").font(.title2.bold())
-            Text("App打开时插入USB线，自动连接电脑，无需扫码或选择模式。").font(.callout)
-            Text("不使用Safari采集，不插帧，不自动降级。录完后按实际原片PTS检查帧率。").foregroundStyle(.secondary)
+            Text("终点相机 · 120fps").font(.title2.bold())
+            Text(model.previewOpen ? "正在取景，可在电脑上开始录像" : "插入 USB 线后，可在电脑上打开相机和控制录像。").font(.callout)
+            if model.previewOpen { Button("关闭取景") { model.endPreview() } }
             Text(model.link.status).font(.callout)
-            Text(model.link.transportLabel).font(.headline)
-            Text(model.link.streamStatus).font(.caption).foregroundStyle(.secondary)
             Text(model.uploader.status).font(.callout).foregroundStyle(.secondary)
             if let issue = model.uploader.queueIssue { Text(issue).font(.callout).foregroundStyle(.orange) }
             DisclosureGroup("备用连接方式") {
@@ -510,6 +561,9 @@ struct Native120Screen: View {
             }
             Button("扫码连接") { model.showScanner = true }.buttonStyle(.bordered).disabled(!model.canPair)
             }
+            DisclosureGroup("高级设置与对时详情") {
+            Text(model.link.transportLabel).font(.headline)
+            Text(model.link.streamStatus).font(.caption).foregroundStyle(.secondary)
             Text("Timy3最新USB读数：\(Native120Model.deviceText(model.link.latestClock?.deviceTimeUs))").monospacedDigit()
             TimelineView(.animation(minimumInterval: 1.0 / 30, paused: model.layoutPreview)) { _ in
                 Text("对齐估算时间：\(Native120Model.deviceText(model.link.liveTime()?.deviceTimeUs))").font(.headline).monospacedDigit()
@@ -520,6 +574,7 @@ struct Native120Screen: View {
                     Text(map.driftState == "tracking" ? "自动对时中 · 已跟踪走时变化" : map.driftState == "unstable" ? "通信有波动 · 使用最近有效对时" : "自动对时中 · 正在积累走时记录").font(.caption)
                     Text("USB与相机固定延迟尚未校准；以上数值不代表计时误差").font(.caption).foregroundStyle(.secondary)
                 }
+            }
             }
             Text("当前组：\(model.link.currentHeat?.name ?? "未关联") · 起跑 \(Native120Model.deviceText(model.link.currentHeat?.start?.deviceTimeUs))").font(.callout)
             Text(model.status).accessibilityIdentifier("captureStatus")
@@ -532,7 +587,7 @@ struct Native120Screen: View {
             if !model.modes.isEmpty {
                 Picker("120fps模式", selection: $model.modeID) {
                     ForEach(model.modes) { mode in Text(mode.label).tag(mode.id) }
-                }.disabled(model.captureInProgress || model.preparing)
+                }.disabled(model.captureInProgress || model.previewOpen || model.preparing)
             }
             if let configuration = model.configuration {
                 Text(configuration.label).font(.caption).monospacedDigit()
@@ -551,7 +606,7 @@ struct Native120Screen: View {
                     Text("采集/编码丢帧：\(report.dropped.map(String.init) ?? "未知（旧录像）")")
                 }.font(.callout).monospacedDigit()
             }
-            if model.frameCount > 0, !model.captureInProgress {
+            if model.frameCount > 0, !model.captureInProgress, !model.previewOpen {
                 Text(model.replayBasis).font(.caption).foregroundStyle(.secondary)
                 Text(model.frameLabel).font(.caption).monospacedDigit()
                 Slider(value: $model.selectedFrame, in: 0...Double(max(1, model.frameCount - 1)), step: 1)

@@ -67,3 +67,7 @@
 #one-key-review{background:#305944;border-color:#83be77;font-weight:700}
 #replay-player.is-fullscreen #one-key-review{flex:none;white-space:nowrap}
 #replay-player.is-fullscreen #judge-receipts{display:flex;flex-wrap:wrap;column-gap:12px}
+
+.quick-judge.simple :is(#manual-save,#set-video-zero,#adopt-review,#manual-note,label:has(#adoption-review)){display:none}
+.quick-judge.simple #one-key-review{background:#c0f069;color:#10200d;font-weight:700}
+.quick-judge.simple #one-key-toggle{order:10;background:transparent;border-color:#546877;color:#cedce5}

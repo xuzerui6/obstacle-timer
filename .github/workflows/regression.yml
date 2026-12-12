@@ -31,6 +31,10 @@ jobs:
           pnpm --dir web/phone exec playwright install chromium
       - name: Verify bundled models and run web unit checks
         run: ./scripts/build-web.ps1
+      - name: Verify source and IPA package metadata
+        run: python -m unittest discover -s tests -p test_package_metadata.py
+      - name: Verify manual and photocell pairing
+        run: python -m unittest discover -s tests -p test_review_offsets.py
       - name: Measured accuracy report safety checks
         run: python -m unittest discover -s tests -p test_accuracy_report.py
       - name: Trusted USB courier metadata safety

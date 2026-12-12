@@ -61,7 +61,7 @@ public sealed partial class TimingHub
     private void MapNativePhone(WebApplication app)
     {
         MapNativeLifecycle(app);
-        app.MapGet("/api/native/session",(HttpContext c)=>Results.Json(new{protocol=1,nativeApiVersion=2,appVersion=Wire.AppVersion,features=new[]{"capture-state-v1","fixed-zero-pts-v1","manual-video-adoption-v1","native-status-v1","native-auto-sync-v1","native-clock-gate-initial-v1"},sessionId=Engine.SessionId,computerId=ComputerId,
+        app.MapGet("/api/native/session",(HttpContext c)=>Results.Json(new{protocol=1,nativeApiVersion=2,appVersion=Wire.AppVersion,features=new[]{"capture-state-v1","camera-command-v1","fixed-zero-pts-v1","manual-video-adoption-v1","native-status-v1","native-auto-sync-v1","native-clock-gate-initial-v1"},sessionId=Engine.SessionId,computerId=ComputerId,
             stopRequests=NativeStopRequests(Device(c)),transport=NativeTransport(c),previewWanted=liveViewer?.PhoneId==Device(c)||hfrViewer!=null},Wire.Json));
         app.MapPost("/api/native/preview",async(HttpContext c)=>{
             string device=Device(c),session=c.Request.Query["sessionId"].ToString();

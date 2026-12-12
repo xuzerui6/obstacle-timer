@@ -38,7 +38,9 @@ public sealed partial class TimingHub
             var request = await JsonSerializer.DeserializeAsync<NativeZeroSubmission>(c.Request.Body, Wire.Json, c.RequestAborted)
                 ?? throw new DomainException("缺少片段基准");
             if (!SafeId(request.RequestId) || request.ExpectedVersion < 0) throw new DomainException("片段基准请求无效");
+            bool automatic = c.Request.Query["automatic"] == "true";
             string hash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(request, Wire.Json))).ToLowerInvariant();
+            if (automatic) hash = "automatic:" + hash;
 
             IResult? Replay()
             {
@@ -84,6 +86,23 @@ public sealed partial class TimingHub
                     candidateEpoch = alignment.TryGetProperty("clockEpoch", out var epoch) && epoch.ValueKind == JsonValueKind.String ? epoch.GetString() : null;
                     long? frame = clock.Index.PrecisionClientAt(request.FramePtsUs);
                     long? step = ClockEpochEnd(recording, alignment);
+                    if (automatic)
+                    {
+                        if (version != request.ExpectedVersion)
+                            return ZeroError(409, "version-stale", "时间基准已更新，请重新读取后核对");
+                        if (startImpulse == null || frame == null || step != null && frame >= step)
+                            return ZeroError(412, "evidence-precondition", "缺少起跑记录或本帧对时中断，请复核");
+                        if (latest is { SyncBounds: {} bounds, Proof: {} prior } &&
+                            latest.TimingEvidenceHash == clock.EvidenceHash &&
+                            latest.StartDeviceUs == startImpulse.DeviceTimeUs &&
+                            prior.Start is {} originalStart && originalStart.GetProperty("eventId").GetString() == startImpulse.EventId &&
+                            latest.FramePtsUs <= request.FramePtsUs &&
+                            bounds.SupportsDuration(request.FramePtsUs - latest.FramePtsUs) &&
+                            bounds.SupportsDuration(frame.Value - prior.FrameClientUs) &&
+                            VerifyZeroBounds(recording,alignment,prior,step) == bounds &&
+                            clock.Index.FromZero(latest,request.FramePtsUs).ElapsedUs != null)
+                            return Results.Json(latest, Wire.Json);
+                    }
                     time = CalculateNativeFrame(clock.Index.Frames, alignment, request.FramePtsUs,
                         map => (step == null || frame < step && map.GetProperty("sampledClientUs").GetInt64() < step) &&
                                VerifiedNativeBounds(recording, alignment, map, frame) != null);
@@ -91,6 +110,8 @@ public sealed partial class TimingHub
                     if (startImpulse != null && (time.Proof?.Start is not { } archivedStart ||
                         !archivedStart.TryGetProperty("eventId", out var startId) || startId.GetString() != startImpulse.EventId))
                         syncBounds = null;
+                    if (automatic && (syncBounds == null || time.ElapsedUs == null))
+                        return ZeroError(412, "evidence-precondition", "当前画面没有可核验的对时记录，请复核或使用独立光电备份");
                     if (syncBounds == null)
                     {
                         // Preserve legacy numerical estimates for judging while recording

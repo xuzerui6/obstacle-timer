@@ -28,6 +28,16 @@ internal static class NativeWorkflowTests
             var athlete=hub.AddAthlete("7","native manual","");var heat=hub.PrepareHeat([athlete.Id],"native workflow",new(10000,RoundingMode.Cut,true));
             heatId=heat.Id;hub.ArmHeat(heat.Id);hub.Inject("0001 C0 12:00:00.0000 00");hub.Inject("TIMY: 432100000\r");
             var clock=hub.GetDeviceClock(heat.Start)!;runId=hub.Engine.Members(heat).Single().Id;
+            var status = Wire.Pack("nativeStatus", new { sessionId=heat.SessionId, camera=new {clientUs=12345, state="idle"} });
+            await ws.SendAsync(Encoding.UTF8.GetBytes(status),WebSocketMessageType.Text,true,default);
+            await ws.SendAsync(Encoding.UTF8.GetBytes(Wire.Pack("ping",new {})),WebSocketMessageType.Text,true,default);
+            await Receive("pong");
+            await hub.CameraCommand("preview",heat.Id,null);
+            var remoteMessage=await Receive("cameraCommand");
+            check(remoteMessage.GetProperty("clientUs").GetInt64()==12345 && remoteMessage.GetProperty("heatId").GetString()==heat.Id &&
+                remoteMessage.GetProperty("action").GetString()=="preview","remote preview binds live socket timestamp and active heat");
+            try { await hub.CameraCommand("stop",heat.Id,"other"); check(false,"wrong capture stop"); }
+            catch(DomainException) { check(true,"remote stop cannot target another recording"); }
             const string epoch = "fixture-epoch";
             long client = clock.HostUs - 1_000_000;
             byte[] key = File.ReadAllBytes(Path.Combine(folder, "sync-proof.key"));
@@ -68,8 +78,10 @@ internal static class NativeWorkflowTests
                   !(fingerprint with { MinimumExposureUs=null }).Complete &&
                   (fingerprint with { ExposureMode="measured-unlocked",MaximumExposureUs=1300 }).Complete,
                 "missing version or actual exposure cannot produce a complete capture fingerprint");
-            var zero=await Post<TimingHub.NativeVideoZero>(http,$"/api/native-view/recordings/{recording}/zeros",new TimingHub.NativeZeroSubmission("native-zero",0,0));
+            var zero=await Post<TimingHub.NativeVideoZero>(http,$"/api/native-view/recordings/{recording}/zeros?automatic=true",new TimingHub.NativeZeroSubmission("native-zero",0,0));
             check(zero.DeviceUs!=null&&zero.Proof!=null&&zero.SyncBounds?.Version==NativeClockPrecision.Version,"native zero retains real PC-issued signed clock samples and audited USB anchor");
+            var reuse=await Post<TimingHub.NativeVideoZero>(http,$"/api/native-view/recordings/{recording}/zeros?automatic=true",new TimingHub.NativeZeroSubmission("automatic-reuse",8333,1));
+            check(reuse.RequestId==zero.RequestId && reuse.Version==1,"one-key reuses a verified historical basis");
             var reviewRequest=new TimingHub.NativeReviewSubmission("native-review",runId,8333,0,"finish",Convert.ToBase64String([255,216,3,4,255,217]),zero.RequestId,zero.Version);
             var review=await Post<TimingHub.NativeManualReview>(http,$"/api/native-view/recordings/{recording}/reviews",reviewRequest);
             var run=hub.Engine.Get(runId);check(run.ElapsedUs==null&&run.Revision==0,"saving a native screenshot alone never adopts a score");
@@ -98,7 +110,7 @@ internal static class NativeWorkflowTests
                 !closing.GetProperty("evidenceGaps").EnumerateArray().Any(item=>item.GetString()!.Contains("截图")),
                 "closing check includes unassigned photocell events and accepts intact adopted screenshots");
             await Post<TimingHub.NativeVideoZero>(http,$"/api/native-view/recordings/{recording}/zeros",new TimingHub.NativeZeroSubmission("new-zero",8333,1));
-            var zeroReplay = await Post<TimingHub.NativeVideoZero>(http,$"/api/native-view/recordings/{recording}/zeros",new TimingHub.NativeZeroSubmission("native-zero",0,0));
+            var zeroReplay = await Post<TimingHub.NativeVideoZero>(http,$"/api/native-view/recordings/{recording}/zeros?automatic=true",new TimingHub.NativeZeroSubmission("native-zero",0,0));
             check(run.Revisions.Last().RequestId==adopted.RequestId && run.Revisions.Last().ElapsedUs==adopted.ElapsedUs && zeroReplay.DeviceUs==zero.DeviceUs && zeroReplay.SyncBounds==zero.SyncBounds &&
                 run.Revisions.Last().ManualVideo!.ZeroId==zero.RequestId,"new zero never rewrites an adopted result or its original fixed zero");
             using(var changed=await http.PostAsync(endpoint+"adopt",Json(adopt with{Note="changed"})))check(changed.StatusCode==HttpStatusCode.Conflict,"immutable adoption rejects changed request contents after successful response");
@@ -118,6 +130,8 @@ internal static class NativeWorkflowTests
                 await Upload("alignment",new{version=3,sessionId=heat.SessionId,clockEpoch=epoch,clockImplementation="fixture-auto-v1",
                     maps=new[]{map,Map(steppedSamples)},anchors=new[]{clock},start=heat.Start},steppedRecording);
                 string stepped = $"/api/native-view/recordings/{steppedRecording}";
+                using var autoBlocked = await http.PostAsync(stepped+"/zeros?automatic=true",Json(new TimingHub.NativeZeroSubmission("denied-auto",0,0)));
+                check(autoBlocked.StatusCode==HttpStatusCode.PreconditionFailed,"automatic basis rejects an interrupted clock before writing a version");
                 var unavailable = await Post<TimingHub.NativeVideoZero>(http,stepped+"/zeros",new TimingHub.NativeZeroSubmission("after-step",0,0));
                 check(unavailable.SyncBounds==null && unavailable.DeviceUs==null,
                     "a signed step ends the epoch even when a concurrent archived map appears to track");

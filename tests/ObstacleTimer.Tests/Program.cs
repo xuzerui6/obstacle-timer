@@ -199,6 +199,7 @@ await using (var hub = new TimingHub(directory, port, true))
 }
 await using (var restored = new TimingHub(directory, port, true))
     Check(restored.Engine.Runs.Single().ElapsedUs == 1000000 && restored.Engine.Runs.Single().Revision == 2, "SQLite reload preserves confirmed result and correction");
+await RosterTests.Run(Check, Reject);
 await HeatTests.Run(Check, Reject);
 VisionTests.Run(Check, Reject);
 await VisionHttpTests.Run(Check);

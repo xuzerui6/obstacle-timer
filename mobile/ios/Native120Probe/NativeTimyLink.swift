@@ -16,6 +16,11 @@ private struct NativeSyncReply: Decodable {
     let t1: Int64, t2: Int64, t3: Int64
 }
 private struct NativeClockPacket: Decodable { let sessionId: String; let reading: NativeDeviceClock }
+private struct RemoteCameraCommand: Decodable {
+    let action: String, sessionId: String, heatId: String, deviceId: String, computerId: String
+    let captureId: String?
+    let clientUs: Int64
+}
 private struct NativeEnvelope: Decodable { let type: String }
 private struct NativeCredentials: Codable, Equatable { let server: URL, token: String; var usb: NativeUsbBootstrap? = nil; var computerId: String? = nil }
 
@@ -86,6 +91,13 @@ struct NativeQueueEntry: Codable, Equatable {
     private var lastCheckpointUs: Int64 = 0
     private var checkpointInFlight = false, checkpointNeedsFlush = false, savedFrozenEvidence = false
     private var lastStatusUs: Int64 = 0
+    private var consumedCameraStamp: Int64 = 0
+    var cameraState: (() -> [String: Any])?
+    var cameraCommand: ((String, String, String?) -> Void)?
+    func cameraChanged() {
+        lastStatusUs = 0
+        Task { await self.reportNativeStatus() }
+    }
     // Run A expires sync at 8s and queue at 15s using server receipt time.
     // Provisional reporting interval. Revisit with bench and device data.
     private static let statusIntervalUs: Int64 = 2_000_000
@@ -225,7 +237,7 @@ struct NativeQueueEntry: Codable, Equatable {
         guard persistent, let folder = usbDocuments else { return }
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            var value: [String: Any] = ["version": 1, "deviceId": deviceID, "appVersion": "0.5.5",
+            var value: [String: Any] = ["version": 1, "deviceId": deviceID, "appVersion": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.5.6",
                                         "connected": connected && credentials?.usb != nil]
             if let usb = credentials?.usb {
                 value["bootstrapId"] = usb.bootstrapId; value["computerId"] = usb.computerId; value["sessionId"] = usb.sessionId
@@ -346,6 +358,15 @@ struct NativeQueueEntry: Codable, Equatable {
                 latestClock = nil; anchors = []
             } else if let clock = state.deviceClock { acceptClock(clock) }
             status = state.timyOnline ? "电脑已连接；持续采样对齐中" : "电脑已连接，等待Timy3在线"
+        case "cameraCommand":
+            guard connected, let command = try? decoder.decode(RemoteCameraCommand.self, from: data),
+                  command.sessionId == sessionID, command.computerId == computerID,
+                  command.deviceId == deviceID, command.heatId == currentHeat?.id, currentHeat?.sessionId == sessionID,
+                  currentHeat?.state != "closed", command.clientUs > consumedCameraStamp,
+                  command.clientUs <= received, received - command.clientUs <= 6_000_000 else { return }
+            consumedCameraStamp = command.clientUs
+            cameraCommand?(command.action, command.heatId, command.captureId)
+            cameraChanged()
         case "deviceClock":
             let packet = try decoder.decode(NativeClockPacket.self, from: data)
             guard connected, timyOnline, packet.sessionId == sessionID else { return }
@@ -498,6 +519,10 @@ struct NativeQueueEntry: Codable, Equatable {
             if map.jitterUs.isFinite, map.jitterUs >= 0 { sync["jitterUs"] = map.jitterUs }
         }
         var body: [String: Any] = ["sessionId": sessionID, "sync": sync]
+        if var camera = cameraState?() {
+            camera["clientUs"] = now
+            body["camera"] = camera
+        }
         if let uploadQueue, let data = try? JSONEncoder().encode(uploadQueue),
            let queue = try? JSONSerialization.jsonObject(with: data) { body["queue"] = queue }
         return try JSONSerialization.data(withJSONObject: ["type": "nativeStatus", "data": body])

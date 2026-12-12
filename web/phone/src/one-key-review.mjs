@@ -4,7 +4,7 @@ const modeKey='obstacle-one-key-review';
 export const savedPending='已保存，待采用';
 
 export function oneKeyMode(storage){
- try{return storage.getItem(modeKey)==='on';}catch{return false;}
+ try{return storage.getItem(modeKey)!=='off';}catch{return false;}
 }
 
 export function setOneKeyMode(storage,enabled){
