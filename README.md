@@ -5,10 +5,10 @@
 **Timy3 共同起跑 · iPhone 120fps 录像 · 电脑人工逐帧判读**
 
 [![自动化检查](https://github.com/xuzerui6/obstacle-timer/actions/workflows/regression.yml/badge.svg)](https://github.com/xuzerui6/obstacle-timer/actions/workflows/regression.yml)
-![Windows 0.7.13](https://img.shields.io/badge/Windows-0.7.13-C0F069?labelColor=14202B)
-![iPhone 0.5.5](https://img.shields.io/badge/iPhone-0.5.5-ADBFCC?labelColor=14202B)
+![Windows 0.7.15](https://img.shields.io/badge/Windows-0.7.15-C0F069?labelColor=14202B)
+![iPhone 0.5.6](https://img.shields.io/badge/iPhone-0.5.6-ADBFCC?labelColor=14202B)
 
-[开始使用](docs/操作指南.md) · [安装与构建](docs/安装与构建.md) · [全部文档](docs/README.md) · [版本记录](CHANGELOG.md) · [反馈问题](https://github.com/xuzerui6/obstacle-timer/issues/new/choose)
+[开始使用](docs/操作指南.md) · [安装与构建](docs/安装与构建.md) · [开发交接](docs/开发交接.md) · [全部文档](docs/README.md) · [版本记录](CHANGELOG.md) · [反馈问题](https://github.com/xuzerui6/obstacle-timer/issues/new/choose)
 
 </div>
 
@@ -20,7 +20,7 @@
 
 *界面预览使用100名虚构测试选手，无真实比赛记录。*
 
-0.7.13配合手机0.5.5实现插USB自动连接，不需要扫码或选择连接模式，详见[USB自动连接](docs/USB自动连接-0.7.13.md)。继续支持[光电定位](docs/光电定位修复-0.7.12.md)、[赛后备份匹配](docs/赛后光电门备份匹配-0.7.11.md)、组次编辑与批量删除恢复。自动对时保留可复算依据；未知USB和相机固定延迟仍未校准，未宣称达到10ms，详见[精度说明](docs/自动对时与精度改进-0.7.10.md)。旧手机仍兼容备用连接；自动USB连接需要覆盖安装0.5.5。
+当前源码为电脑0.7.15、手机0.5.6；版本号不代表已安装或完成现场验收。USB插线自动连接从电脑0.7.13/手机0.5.5起提供，无需扫码或选择模式，详见[USB说明](docs/USB自动连接-0.7.13.md)。继续支持[光电定位](docs/光电定位修复-0.7.12.md)、[赛后备份匹配](docs/赛后光电门备份匹配-0.7.11.md)、组次编辑与批量删除恢复。0.7.15会永久清理软删除满30天的组次及其录像、成绩和证据，升级前请备份，详见[版本记录](CHANGELOG.md)。当前状态、精度边界及接手方法见[开发交接](docs/开发交接.md)。
 
 ## 能做什么
 
@@ -35,7 +35,7 @@
 
 ## 一组比赛怎样完成
 
-1. **连接**：Timy3 通过USB接电脑，手机App扫描电脑当前二维码配对。手机可用USB有线网络，也可用同一局域网；无需互联网。
+1. **连接**：Timy3通过USB接电脑；打开电脑软件与手机App，插入已信任的USB线后自动连接。保持Apple设备以太网可用，扫码仅作备用；无需互联网。
 2. **准备**：在「现场计时」找人并勾选，核对小数位与取整方式，准备整组、进入待发令。
 3. **起跑与录像**：Timy3 START共同起跑；选手接近终点时，手机手动开启相机，整组连续录像。
 4. **选帧**：停录并同步后，在「录像回放」选定开始画面，再逐人选择撞线画面、保存判读。
@@ -55,12 +55,12 @@
 | --- | --- |
 | 电脑 | Windows x64、C#、WPF、.NET10、SQLite |
 | Timy3 接收 | 独立 .NET Framework4.8 x64 进程，官方USB库 |
-| 手机 | iPhone 原生App0.5.5，AVFoundation采集与原片时间戳 |
+| 手机 | iPhone 原生App0.5.6，AVFoundation采集与原片时间戳 |
 | 通信 | 本地HTTPS／WebSocket，USB连接可由Apple设备以太网承载 |
 | 数据 | 本机保存原片、截图、起跑记录、判读和成绩历史 |
 
-[安装与构建说明](docs/安装与构建.md)列明安装包获取现状、开发环境、Timy3 SDK导入、测试与打包步骤。仓库提供源码与构建脚本，**尚未发布公开的Windows安装包**。
+[安装与构建说明](docs/安装与构建.md)列明开发环境、Timy3 SDK导入、测试与打包步骤。安装包请查看[Releases](https://github.com/xuzerui6/obstacle-timer/releases)或目标提交的Actions附件；源码ZIP不能直接安装，若无对应发布则按说明构建。
 
 自动化覆盖核心计时、SQLite／HTTP、WPF列表与操作、内嵌监看、浏览器原片判读和iOS构建。自动化通过不等于真机现场与10ms精度验收；各版本验证范围见[版本记录](CHANGELOG.md)及[文档目录](docs/README.md)。
 
-旧的 `mobile/android` 与 `mobile/ios/FinishCamera` 为早期参考实现；当前iPhone客户端位于 [Native120Probe](mobile/ios/Native120Probe)。
+当前iPhone客户端入口位于 [Native120Probe](mobile/ios/Native120Probe)。`mobile/android`为早期参考；`mobile/ios/FinishCamera`中部分采集/编码文件仍被当前Xcode项目引用，不能整目录删除。
