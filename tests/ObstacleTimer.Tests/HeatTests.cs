@@ -45,6 +45,30 @@ internal static class HeatTests
         check(qualifier.State == RunState.Confirmed && qualifier.ElapsedUs == 42_150_000 &&
             qualifying.State == HeatState.Closed && !qualifying.RecordingStopped && !qualifying.StopRecordingRequested,
             "Timy3 alone produces and closes a qualifying result");
+        var firstFinish = qualifying.Finishes.Single();
+        var optical = firstFinish.Impulse;
+        check(phaseEngine.QualificationReplayNavigation(qualifying, qualifier).DeviceUs == optical.DeviceTimeUs,
+            "qualification replay locates the assigned photocell event");
+        firstFinish.Impulse = optical with { Channel = "C1M", Manual = true };
+        check(phaseEngine.QualificationReplayNavigation(qualifying, qualifier).DeviceUs == optical.DeviceTimeUs &&
+            phaseEngine.ReviewPhotocellDeviceUs(qualifying, qualifier) == null,
+            "qualification manual STOP can guide playback but is never a photocell");
+        firstFinish.Impulse = optical;
+        string replayData = Path.Combine(Path.GetTempPath(), "Obstacle-check-" + Wire.Id());
+        var request = new TimingHub.CheckRequest(Wire.Id(),qualifying.Id,qualifier.Id,qualifying.Version,
+            qualifier.Revision,qualifying.Start!.EventId,"fixture-hash",12345,null);
+        var initial = new TimingHub.QualificationCheck("clip",request,42_151_000,qualifier.ElapsedUs,DateTimeOffset.UtcNow);
+        var corrected = initial with { Request = request with { RequestId=Wire.Id(),PreviousId=request.RequestId,
+            FramePtsUs=20678 }, ElapsedUs=42_159_333 };
+        using (var db = new Store(replayData))
+        {
+            db.AddCheck(initial);
+            check(db.LatestCheck("clip",qualifier.Id)==initial,"qualification review saves the selected frame and original result");
+            db.AddCheck(corrected);
+        }
+        using (var db = new Store(replayData))
+            check(db.LatestCheck("clip",qualifier.Id)==corrected && db.LatestCheck("other",qualifier.Id)==null,
+                "corrected review survives restart and remains scoped to replay and runner");
         foreach (var stage in new[] { HeatPhase.Knockout, HeatPhase.MixedTeam })
         {
             var videoStage = New(2);

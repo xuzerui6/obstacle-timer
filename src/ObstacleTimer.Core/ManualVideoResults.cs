@@ -89,7 +89,16 @@ public sealed partial class RaceEngine
     }
     public sealed record PhotocellNavigation(long? DeviceUs,string? BlockReason);
     public long? ReviewPhotocellDeviceUs(Heat heat,RaceRun run)=>ReviewPhotocellNavigation(heat,run).DeviceUs;
-    public PhotocellNavigation ReviewPhotocellNavigation(Heat heat, RaceRun run)
+    public PhotocellNavigation ReviewPhotocellNavigation(Heat heat, RaceRun run) =>
+        ReviewFinishNavigation(heat, run, false);
+
+    // A manual STOP can guide qualification playback, never serve as a photocell result.
+    public PhotocellNavigation QualificationReplayNavigation(Heat heat, RaceRun run) =>
+        heat.Phase == HeatPhase.Qualification && !heat.Deleted
+            ? ReviewFinishNavigation(heat, run, true)
+            : new(null, "仅限资格赛录像回放");
+
+    private PhotocellNavigation ReviewFinishNavigation(Heat heat, RaceRun run, bool allowManualStop)
     {
         PhotocellNavigation Missing(string reason)=>new(null,reason);
         if(run.HeatId!=heat.Id||run.SessionId!=heat.SessionId)return Missing("选手与当前录像不属于同一组，请重新选择。");
@@ -98,7 +107,9 @@ public sealed partial class RaceEngine
         if(heat.Start is not { } start||run.Start?.EventId!=start.EventId)return Missing("缺少本组共同起跑记录，请核对组次。");
         var finish = heat.Finishes.Find(item => item.Id == finishId);
         if(finish==null||finish.Ignored||finish.RunId!=run.Id)return Missing("备份记录已撤销或归属不符，请重新匹配。");
-        if(finish.Impulse is not { Channel:"C1",Manual:false } impulse)return Missing("该备份来自手动STOP，不能作为光电门定位；请手动选择撞线画面。");
+        var impulse = finish.Impulse;
+        if(impulse is not { Channel:"C1",Manual:false } &&
+            !(allowManualStop && impulse is { Channel:"C1M",Manual:true }))return Missing("该备份来自手动STOP，不能作为光电门定位；请手动选择撞线画面。");
         if(finish.Issue.Length!=0)return Missing("备份记录存在设备异常，无法自动定位，请手动核对画面。");
         if(impulse.DeviceId!=start.DeviceId||impulse.ConnectionId!=start.ConnectionId||impulse.Source!=start.Source)
             return Missing("光电门与起跑的设备连接不同，无法自动定位，请手动核对画面。");

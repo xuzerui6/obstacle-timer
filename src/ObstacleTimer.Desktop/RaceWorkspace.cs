@@ -31,7 +31,10 @@ public partial class MainWindow
     {
         if (WorkspaceTabs is not null && WorkspaceNavigation?.SelectedValue is string name &&
             FindName(name) is TabItem tab && WorkspaceTabs.SelectedItem != tab)
-            WorkspaceTabs.SelectedItem = tab;
+        {
+            if (tab == MonitorTab) OpenRecordingReview(sender, args);
+            else WorkspaceTabs.SelectedItem = tab;
+        }
     }
 
     private void SyncWorkspaceNavigation()

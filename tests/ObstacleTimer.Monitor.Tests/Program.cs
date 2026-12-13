@@ -157,9 +157,21 @@ internal static class Program
             Check(Wait(Dispatcher.CurrentDispatcher.InvokeAsync(()=>view.SaveDraftAsync()).Task.Unwrap()),"embedded close checkpoint confirms draft persistence");
             string output=Environment.GetEnvironmentVariable("E2E_OUTPUT")??Path.Combine(Environment.CurrentDirectory,"artifacts");Directory.CreateDirectory(output);
             using(var screenshot=File.Create(Path.Combine(output,"embedded-monitor.png")))Wait(browser.CoreWebView2.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png,screenshot).ContinueWith(t=>{t.GetAwaiter().GetResult();return true;}));
-            view.Suspend();Check(!view.BrowserCreated,"leaving monitor disposes its view and releases monitoring connection");
             Check(hub.Engine.Runs.Count==0&&hub.Engine.DeviceImpulses.Count==0,"opening and closing monitor does not change race results or device events");
-            Console.WriteLine("30 embedded monitor checks passed; synthetic JPEG/MP4 and actual H264 fixture only");return 0;
+            var nav=(ListBox)window.FindName("WorkspaceNavigation");
+            nav.SelectedValue="FieldTab";
+            var athlete=hub.AddAthlete("27","回放测试","");
+            var heat=hub.PrepareHeat([athlete.Id],"资格赛测试",new TimingProfile(10_000,RoundingMode.Cut,true),phase:HeatPhase.Qualification);
+            Until(()=>((ComboBox)window.FindName("HeatList")).SelectedItem is Heat h && h.Id==heat.Id,"field heat selected");
+            nav.SelectedValue="MonitorTab";
+            Until(()=>Wait(browser.ExecuteScriptAsync($"document.querySelector('#heat-filter').value==='{heat.Id}'&&!document.querySelector('#review-panel').hidden"))=="true","sidebar passes qualification heat");
+            Until(()=>Wait(browser.ExecuteScriptAsync("!!document.querySelector('#recordings button')"))=="true","unassigned video remains available");
+            Wait(browser.ExecuteScriptAsync("document.querySelector('#recordings .recording-row button:last-child').click()"));
+            Until(()=>Wait(browser.ExecuteScriptAsync("!!document.querySelector('dialog[open] select')"))=="true","manual association opens a heat chooser");
+            Wait(browser.ExecuteScriptAsync("document.querySelector('dialog[open]').close()"));
+            Check(hub.Engine.DeviceImpulses.Count==0,"review navigation does not generate timing events");
+            view.Suspend();Check(!view.BrowserCreated,"leaving monitor disposes its view and releases monitoring connection");
+            Console.WriteLine("Embedded monitor checks passed");return 0;
         }catch(Exception ex){Console.Error.WriteLine(ex);return 1;}
         finally{view.Dispose();window.Close();Wait(hub.DisposeAsync().AsTask().ContinueWith(t=>{t.GetAwaiter().GetResult();return true;}));app.Shutdown();}
     }

@@ -165,6 +165,45 @@ public sealed partial class Store
         return command.ExecuteScalar() as string;
     }
 
+    public TimingHub.QualificationCheck? LatestCheck(string recording, string run)
+    {
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "SELECT json FROM qualification_checks WHERE recording_id=$id AND run_id=$run ORDER BY rowid DESC LIMIT 1";
+        cmd.Parameters.AddWithValue("$id", recording);
+        cmd.Parameters.AddWithValue("$run", run);
+        return cmd.ExecuteScalar() is string json ? JsonSerializer.Deserialize<TimingHub.QualificationCheck>(json, Wire.Json) : null;
+    }
+
+    public void AddCheck(TimingHub.QualificationCheck check)
+    {
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "INSERT INTO qualification_checks VALUES($key,$id,$run,$json)";
+        cmd.Parameters.AddWithValue("$key", check.Request.RequestId);
+        cmd.Parameters.AddWithValue("$id", check.RecordingId);
+        cmd.Parameters.AddWithValue("$run", check.Request.RunId);
+        cmd.Parameters.AddWithValue("$json", JsonSerializer.Serialize(check, Wire.Json));
+        cmd.ExecuteNonQuery();
+    }
+
+    public Dictionary<string,string> ReplayLinks()
+    {
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "SELECT id, heat_id FROM qualification_replays";
+        using var reader = cmd.ExecuteReader();
+        var links = new Dictionary<string,string>();
+        while (reader.Read()) links.Add(reader.GetString(0), reader.GetString(1));
+        return links;
+    }
+
+    public void LinkReplay(string recording, string heat)
+    {
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "INSERT INTO qualification_replays VALUES($id,$heat) ON CONFLICT(id) DO UPDATE SET heat_id=$heat";
+        cmd.Parameters.AddWithValue("$id", recording);
+        cmd.Parameters.AddWithValue("$heat", heat);
+        cmd.ExecuteNonQuery();
+    }
+
     public T? NativeLink<T>(string recording){using var cmd=db.CreateCommand();cmd.CommandText="SELECT json FROM native_recording_links WHERE id=$id";cmd.Parameters.AddWithValue("$id",recording);return cmd.ExecuteScalar() is string json?JsonSerializer.Deserialize<T>(json,Wire.Json):default;}
     public void SaveNativeState(object row,string id,int version,SqliteTransaction? tx=null){
         if(tx==null){using var own=db.BeginTransaction();SaveNativeState(row,id,version,own);own.Commit();return;}

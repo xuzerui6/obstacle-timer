@@ -36,7 +36,7 @@ public partial class MainWindow : Window
     private async void OpenRecordingReview(object sender, RoutedEventArgs e)
     {
         var heat = Current;
-        await OpenMonitorAsync("review", heat?.Phase == HeatPhase.Qualification ? null : heat?.Id);
+        await OpenMonitorAsync("review", heat?.Id);
     }
 
     private async Task OpenMonitorAsync(string mode, string? heatId)

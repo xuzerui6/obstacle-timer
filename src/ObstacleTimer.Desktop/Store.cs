@@ -47,6 +47,9 @@ public sealed partial class Store : IDisposable
             CREATE TABLE IF NOT EXISTS validation_profiles(id TEXT PRIMARY KEY, json TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS events_kind ON events(kind);
             CREATE TABLE IF NOT EXISTS native_capture_states(id TEXT PRIMARY KEY, version INTEGER NOT NULL, json TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS qualification_checks(id TEXT PRIMARY KEY, recording_id TEXT, run_id TEXT, json TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS qualification_checks_run ON qualification_checks(recording_id,run_id);
+            CREATE TABLE IF NOT EXISTS qualification_replays(id TEXT PRIMARY KEY, heat_id TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS native_recording_links(id TEXT PRIMARY KEY, heat_id TEXT NOT NULL, json TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS native_recordings(id TEXT PRIMARY KEY, heat_id TEXT, created TEXT NOT NULL, json TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS native_recordings_heat ON native_recordings(heat_id,created);

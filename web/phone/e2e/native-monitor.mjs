@@ -158,6 +158,7 @@ try{
   pass('fullscreen retains timeline, frame steps, timing and judgment controls; exit button and embedded Escape fallback restore the same video');
   await until(()=>page.locator('#original').evaluate(e=>['180','270'].includes(e.dataset.rotation)),'replay follows recorded frame direction');
   const clockBeforeRotate=await page.locator('#original-clock').innerText();
+  await page.locator('#player-settings-toggle').click();
   await page.locator('#original-rotation').selectOption('90');
   await until(()=>page.locator('#original').evaluate(e=>e.dataset.rotation==='90'),'old original manual direction override');
   assert.equal(await page.locator('#original-clock').innerText(),clockBeforeRotate);
@@ -196,7 +197,10 @@ try{
   await page.route('**/api/native-view/recordings/native-video-fixture/reviews',async route=>{if(route.request().method()==='POST')await route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'synthetic interrupted submission'})});else await route.continue();});
   await page.locator('#original-fullscreen').click();await until(()=>page.evaluate(()=>document.fullscreenElement?.id==='replay-player'),'fullscreen judgment submission');
   await page.locator('#manual-save').click();await until(()=>page.locator('#manual-status').innerText().then(t=>t.includes('本次截图保留在待发送记录')),'durable failed manual submission');
-  await page.unroute('**/api/native-view/recordings/native-video-fixture/reviews');await page.reload();await page.getByRole('button',{name:'回放录像'}).click();
+  await page.unroute('**/api/native-view/recordings/native-video-fixture/reviews');await page.reload();
+  await page.locator('#recordings button').first().waitFor({state:'attached'});
+  if(await page.locator('#clip-menu').isVisible())await page.locator('#clip-menu').click();
+  await page.getByRole('button',{name:'回放录像'}).click();
   await page.getByRole('button',{name:'重试保存'}).waitFor();await page.getByRole('button',{name:'重试保存'}).click();await until(()=>page.locator('#manual-status').innerText().then(t=>t.includes('已保存')),'manual review save');
   await until(()=>page.locator('#manual-status').evaluate(e=>{const box=e.getBoundingClientRect();return box.top>=0&&box.bottom<=innerHeight;}),'save confirmation visible without manual scrolling');
   const reviews=await api('/api/native-view/recordings/native-video-fixture/reviews');assert.equal(reviews.reviews.length,1);assert.equal(reviews.members[0].bib,'17');
@@ -340,6 +344,7 @@ try{
   }})),signedId);
   await upload('video',video,signedId);
   await page.setViewportSize({width:1024,height:741});
+  if(await page.locator('#clip-menu').isVisible())await page.locator('#clip-menu').click();
   await page.locator(`[data-recording-id="${signedId}"]`).getByRole('button',{name:'回放录像'}).click();
   await until(()=>page.locator('#original').getAttribute('src').then(src=>src?.includes(signedId)),'signed original open');
   const mode=page.locator('#one-key-toggle'),oneKey=page.locator('#one-key-review');
