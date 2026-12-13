@@ -7,13 +7,22 @@ namespace ObstacleTimer.Desktop;
 
 public sealed class LocalCertificates : IDisposable
 {
+    // Wine can export PFX data with 600,000 iterations. Keep the loader bounded
+    // while accepting the application's own certificates, including existing files.
+    private static readonly Pkcs12LoaderLimits LocalPfxLimits = new()
+    {
+        MacIterationLimit = 600_000,
+        IndividualKdfIterationLimit = 600_000,
+        TotalKdfIterationLimit = 1_200_000
+    };
+
     public X509Certificate2 Root { get; }
     public X509Certificate2 Server { get; }
     public LocalCertificates(string dataDirectory)
     {
         string directory = Path.Combine(dataDirectory, "certificates"); Directory.CreateDirectory(directory);
         string rootPath = Path.Combine(directory, "local-camera-ca.pfx");
-        if (File.Exists(rootPath)) Root = X509CertificateLoader.LoadPkcs12FromFile(rootPath, null, X509KeyStorageFlags.Exportable);
+        if (File.Exists(rootPath)) Root = X509CertificateLoader.LoadPkcs12FromFile(rootPath, null, X509KeyStorageFlags.Exportable, LocalPfxLimits);
         else
         {
             using var key = RSA.Create(3072);
@@ -23,7 +32,7 @@ public sealed class LocalCertificates : IDisposable
             request.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(request.PublicKey, false));
             using var created = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(3));
             File.WriteAllBytes(rootPath, created.Export(X509ContentType.Pfx));
-            Root = X509CertificateLoader.LoadPkcs12FromFile(rootPath, null, X509KeyStorageFlags.Exportable);
+            Root = X509CertificateLoader.LoadPkcs12FromFile(rootPath, null, X509KeyStorageFlags.Exportable, LocalPfxLimits);
         }
         File.WriteAllBytes(Path.Combine(directory, "local-camera-ca.cer"), Root.Export(X509ContentType.Cert));
         using var serverKey = RSA.Create(2048);
@@ -38,7 +47,7 @@ public sealed class LocalCertificates : IDisposable
         using var withKey = signed.CopyWithPrivateKey(serverKey);
         // Windows Schannel cannot use every ephemeral CNG key created by CopyWithPrivateKey.
         // Import through the user's key set; the temporary key is cleaned up with the certificate.
-        Server = X509CertificateLoader.LoadPkcs12(withKey.Export(X509ContentType.Pfx), null, X509KeyStorageFlags.UserKeySet);
+        Server = X509CertificateLoader.LoadPkcs12(withKey.Export(X509ContentType.Pfx), null, X509KeyStorageFlags.UserKeySet, LocalPfxLimits);
     }
     public byte[] AppleProfile()
     {

@@ -4,11 +4,12 @@ import {keepManual,acknowledgeManual,pendingManualFor,saveDraft,readDraft,readOn
 import {oneKeyMode,setOneKeyMode,sameOneKeyTarget,saveAndAdopt,recoverOneKey,savedPending} from './one-key-review.mjs';
 import {startHighFrameRate} from './high-frame-rate.mjs';
 import './desktop-preview.css';
+import './review-workspace.css';
 import {requestGeneration,retainedRunner,matchingRunner,judgingRoster,matchingAdoptionReceipt,nextRunnerAfterAdoption,closingSections} from './judging-workspace.mjs';
 import {displayRotation,frameRotation,rotatedSize,drawUpright} from './video-orientation.mjs';
 import {deviceTimeText} from './native-playback-time.mjs';
 import {submitZero,resolveZeroConflict} from './zero-save.mjs';
-import {frameAt,stepFrame,presentedFrame,framePresentation,photocellLocation} from './judging-frames.mjs';
+import {frameAt,stepFrame,presentedFrame,framePresentation,photocellLocation,finishReference} from './judging-frames.mjs';
 import {replayDisplayTime} from './replay-display.mjs';
 import {linePosition,imageFitRect,recordedLine,drawFinishLine} from './finish-line.mjs';
 import {setupReplayFullscreen} from './replay-fullscreen.mjs';
@@ -35,6 +36,9 @@ function retryForSelected(){
 let workspaceData:any,workspaceSignature='',adopting=false,pendingAdoption:any,draftTimer:ReturnType<typeof setTimeout>|undefined,draftRestoring=false,draftRestore:any,desiredSeekSeconds:number|undefined;
 const timingRequests=requestGeneration(), zeroRequests=requestGeneration(), workspaceRequests=requestGeneration(), originalOpens=requestGeneration(),archiveRequests=requestGeneration();
 const roster=document.querySelector('#judging-roster')!, runnerStatus=document.querySelector('#runner-status')!;
+const heatJudgingStatus=document.querySelector<HTMLElement>('#heat-judging-status')!;
+const reviewSelector=document.querySelector<HTMLSelectElement>('#adoption-review')!;
+const reviewFrameButton=document.querySelector<HTMLButtonElement>('#review-frame')!;
 const closingButton=document.querySelector<HTMLButtonElement>('#closing-check')!;
 const closingDialog=document.querySelector<HTMLDialogElement>('#closing-dialog')!;
 const closingRequests=requestGeneration();
@@ -52,6 +56,41 @@ function reviewTarget(){
 }
 let liveLine=.5,phoneLine=.5,liveLineOverride:number|undefined,reviewLine=.5,reviewLineOverride:number|undefined;
 let liveRotation='auto',originalRotation='auto',originalZoom=1,appliedRotation=0;
+type HeatOption={id:string,name:string,phase:string,hasStart:boolean,sessionId:string};
+const heatFilter=document.querySelector<HTMLSelectElement>('#heat-filter')!,heatRequests=requestGeneration();
+const clipMenu=document.querySelector<HTMLButtonElement>('#clip-menu')!;
+const library=document.querySelector<HTMLElement>('.library')!;
+function expandClips(open:boolean){
+ library.classList.toggle('expanded',open);
+ clipMenu.setAttribute('aria-expanded',String(open));
+}
+document.querySelector('#switch-live')!.addEventListener('click',()=>setMonitorMode('live'));
+clipMenu.onclick=()=>expandClips(!library.classList.contains('expanded'));
+document.addEventListener('click',event=>{
+ if(!library.contains(event.target as Node))expandClips(false);
+});
+document.addEventListener('keydown',event=>{
+ if(event.key==='Escape'&&library.classList.contains('expanded')){
+  expandClips(false);clipMenu.focus();
+ }
+});
+const reviewPanel=document.querySelector<HTMLElement>('#review-panel')!;
+let heatOptions:HeatOption[]=[],heatSignature='',playingHeat='',replayTitle='';
+let replayNavigation:any;
+function displayReplay(row:any){
+ clipMenu.textContent='录像 · '+new Date(row.createdUtc).toLocaleTimeString('zh-CN',{hour12:false});
+ clipMenu.title=row.name+' · '+new Date(row.createdUtc).toLocaleString();
+ for(const item of library.querySelectorAll<HTMLElement>('.recording-row'))
+  item.classList.toggle('selected-clip',item.dataset.recordingId===row.recordingId);
+ replayNavigation=row.replayNavigation;
+ playingHeat=row.heatId||row.replayHeatId||'';
+ replayTitle=row.replayHeatId?row.name+' · 资格赛历史录像（只读）':'';
+ reviewPanel.classList.toggle('qualification-replay',!!replayTitle);
+ reviewPanel.classList.remove('different-heat');
+ document.querySelector('#replay-heat')!.textContent=replayTitle||workspaceData?.heatName||'录像回放';
+ renderRoster();
+ if(displayedSeconds!=null&&!original.seeking&&timing)showOriginalTime(displayedSeconds);
+}
 let monitorMode='live',hostActive=true,libraryLimit=50,libraryHeat='';
 const zeroButton=document.querySelector<HTMLButtonElement>('#set-video-zero')!,zeroStatus=document.querySelector('#video-zero-status')!,zeroHistory=document.querySelector('#video-zero-history')!,relativeClock=document.querySelector('#video-relative-time')!;
 const acceptOtherZero=document.querySelector<HTMLButtonElement>('#accept-other-zero')!;
@@ -73,6 +112,7 @@ function restoreZeroPosition(){if(!seekZeroOnOpen||original.readyState<1||desire
 function frameBlock(saving=false){return manualBlockReason({recordingId,runner:'zero',seconds:displayedSeconds,seeking:original.seeking,paused:original.paused,ready:original.readyState>=2,width:original.videoWidth,height:original.videoHeight,pts:timing?.frames?.framePtsUs,saving})||
  (currentPresentedPts()==null?'当前呈现帧与保存时间不一致，请重新定位。':'');}
 function updateManualButton(){
+ reviewFrameButton.disabled=savingManual||adopting||zeroBusy||original.readyState<1||!selectedReviewFrame();
  manualBlocked=manualBlockReason({recordingId,runner:manualRunner.value,seconds:displayedSeconds,seeking:original.seeking,paused:original.paused,ready:original.readyState>=2,width:original.videoWidth,height:original.videoHeight,pts:timing?.frames?.framePtsUs,saving:savingManual});
  if(!manualBlocked){
   const pts=currentPresentedPts();
@@ -246,21 +286,62 @@ function runnerLabel(runId:string){
  const member=workspaceData?.members.find((row:any)=>row.runId===runId);
  return member?`${member.bib} · ${member.name}`:runId;
 }
+let frameTimeLabel='待核验';
+function runnerReference(runId:string){
+ return finishReference(workspaceData?.results?.find((row:any)=>row.runId===runId));
+}
+function updateFinishButton(){
+ const button=document.querySelector<HTMLButtonElement>('#photocell-frame')!;
+ const ref=runnerReference(manualRunner.value);
+ button.textContent=ref.label;
+ button.title=ref.reason||ref.label+' (G)';
+}
 function renderRoster(){
+ updateFinishButton();
  const selected=manualRunner.value;
+ const focused=roster.contains(document.activeElement)?(document.activeElement as HTMLButtonElement).dataset.runId:undefined;
  roster.replaceChildren();
+ if(replayTitle){
+  const r=replayNavigation;
+  if(!r){roster.textContent='请检查组次及起跑记录';return;}
+  const who=document.createElement('strong'),result=document.createElement('div');
+  who.textContent=r.bib+' · '+r.name;
+  const metric=(node:HTMLElement,label:string,value:string)=>{
+   const title=document.createElement('small'),number=document.createElement('strong');
+   node.classList.add('review-metric');title.textContent=label;number.textContent=value;
+   node.append(title,number);
+  };
+  metric(result,'Timy3 原始用时',r.display!=null?r.display+' 秒':'待确认');
+  const current=document.createElement('div');current.id='current-frame-time';
+  metric(current,'当前画面用时',frameTimeLabel);
+  roster.append(who,result,current);
+  const check=r.check,message=document.createElement('small');
+  if(check){
+   const saved=document.createElement('button');
+   const same=check.request.startId===r.start.eventId&&check.request.revision===r.revision;
+   metric(saved,same?'复核用时':'历史复核',(check.elapsedUs/1e6).toFixed(3)+' 秒');
+   saved.title='回到已保存的撞线帧';saved.id='qualification-saved';
+   saved.onclick=()=>seekTo(check.request.framePtsUs/1e6);
+   roster.append(saved);
+  }
+  message.textContent='历史录像仅供查看，正式成绩以 Timy3 为准';
+  roster.append(message);
+  return;
+ }
  for(const row of workspaceData?judgingRoster(workspaceData):[]){
   const button=document.createElement('button'),status=document.createElement('small');
   button.type='button';button.dataset.runId=row.runId;button.dataset.state=row.state;
   button.setAttribute('aria-pressed',String(row.runId===selected));
-  status.textContent=row.newReview?'待采用 · 有新判读待确认':row.state;
+  const time=workspaceData.results.find((result:any)=>result.runId===row.runId)?.display;
+  status.textContent=row.newReview?'有新判读待确认':row.state==='已采用'&&time!=null?`已采用 · ${time} 秒`:row.state;
   button.append(document.createTextNode(`${row.bib} · ${row.name}`),status);
   button.onclick=()=>{selectRunner(row.runId);};roster.append(button);
+  if(row.runId===focused)button.focus({preventScroll:true});
  }
 }
 function selectRunner(runId:string){
  if(!retainedRunner(workspaceData?.members??[],runId))return false;
- manualRunner.value=runId;selectionGeneration++;workspaceRequests.next();runnerStatus.textContent='';
+ manualRunner.value=runId;updateFinishButton();selectionGeneration++;workspaceRequests.next();runnerStatus.textContent='';
  for(const button of roster.querySelectorAll('button')){
   const selected=button.dataset.runId===runId;
   button.setAttribute('aria-pressed',String(selected));
@@ -448,17 +529,28 @@ async function loadTiming(id:string,version:number){
  timingIssue='';clockQuality.textContent='正在读取录像逐帧时间记录…';
  try{const response=await fetch(`/api/native-view/recordings/${id}/timing`,{cache:'no-store',signal:AbortSignal.timeout(10000)});if(!isCurrent())return;
   if(!response.ok)throw Error(`逐帧时间记录读取失败（HTTP ${response.status}），可点“重新读取录像时间”`);const loaded=await response.json();
-  if(!isCurrent())return;timing=loaded;showOriginalTime(displayedSeconds??0);updateManualButton();
- }catch(error){if(isCurrent()){timingIssue=(error as Error).message;clockQuality.textContent=timingIssue;updateManualButton();}}
+  if(!isCurrent())return;timing=loaded;document.querySelector('#replay-player')!.classList.remove('timing-error');showOriginalTime(displayedSeconds??0);updateManualButton();
+ }catch(error){if(isCurrent()){document.querySelector('#replay-player')!.classList.add('timing-error');timingIssue=(error as Error).message;clockQuality.textContent=timingIssue;updateManualButton();}}
 }
 document.querySelector('#reload-timing')!.addEventListener('click',()=>{if(!recordingId||zeroBusy||savingManual||adopting)return;timing=undefined;void loadTiming(recordingId,originalVersion);void loadZeros(recordingId,originalVersion);});
 function showOriginalTime(seconds:number){
  layoutOriginal(seconds);
- const time=replayDisplayTime(timing,videoZero,seconds);
+ const a=timing?.alignment,target=replayNavigation;
+ const valid=target?.start&&a&&a.sessionId===target.sessionId&&(!a.start||a.start.eventId===target.start.eventId);
+ const time=replayTitle
+  ?replayDisplayTime(valid?{...timing,alignment:{...a,start:target.start}}:undefined,undefined,seconds)
+  :replayDisplayTime(timing,videoZero,seconds);
+ frameTimeLabel=time.elapsedUs==null?'待核验':(time.elapsedUs/1e6).toFixed(3)+' 秒';
+ const frameLabel=roster.querySelector('#current-frame-time strong');
+ if(frameLabel&&frameLabel.textContent!==frameTimeLabel)frameLabel.textContent=frameTimeLabel;
  originalClock.textContent=`Timy3时间（参考）：${deviceTimeText(time.deviceUs)} · 本组用时：${time.elapsedUs==null?'待核验':(time.elapsedUs/1e6).toFixed(3)+'秒'}`;
  document.querySelector('#replay-time-hud')!.textContent=originalClock.textContent;
  clockQuality.textContent=timingIssue||`${time.index==null?'':`帧 ${time.index+1} · PTS ${time.ptsUs}μs · `}${time.reason}`;
  const base=(videoZero?.framePtsUs??0)/1e6;position.min=String((timing?.frames?.framePtsUs?.[0]??0)/1e6-base);position.max=String(Math.max(0,(timing?.frames?.framePtsUs?.at(-1)/1e6||original.duration||1)-base));position.value=String(seconds-base);
+ if(replayTitle){
+  relativeClock.textContent='录像位置：'+seconds.toFixed(3)+' 秒 · '+(time.elapsedUs!=null?'按本组 Timy3 起跑计算，当前帧时间仅供复核':valid?time.reason:'未找到同一会话的起跑记录，请核对组次');
+  return;
+ }
  relativeClock.textContent=`录像位置：${seconds.toFixed(3)}秒 · ${time.relativeUs==null?'还没选开始画面':'距开始画面：'+(time.relativeUs/1e6).toFixed(3)+'秒'}`;
 }
 async function openOriginal(row:any){
@@ -466,8 +558,9 @@ async function openOriginal(row:any){
  const opening=originalOpens.next();
  try{await flushDraft();}catch{return;}
  if(!originalOpens.accepts(opening)||savingManual||zeroBusy||adopting)return;
+ expandClips(false);frameTimeLabel='待核验';
  const version=++originalVersion;draftRestoring=true;draftRestore=undefined;selectionGeneration++;workspaceSignature='';workspaceData=undefined;closingDialog.close();closingButton.disabled=true;pendingAdoption=undefined;
- seekZeroOnOpen=true;videoZero=undefined;zeroRows=[];zeroIssue='';pendingZero=undefined;zeroChoice=undefined;zeroEvidenceChanged=false;zeroRejected=false;zeroBusy=false;timing=undefined;timingIssue='';recordingId=row.recordingId;try{pendingZero=JSON.parse(sessionStorage.getItem('obstacle-pending-zero:'+recordingId)??'null')??undefined;}catch{}displayedSeconds=undefined;controlledSeekTime=undefined;presentation.reset();queuedManual=[];manualStatus.textContent='';manualRows=[];manualRunner.replaceChildren();manualHistory.replaceChildren();manualNote.value='';bibInput.value='';runnerStatus.textContent='正在读取本组名单…';document.querySelector('#adoption-status')!.textContent='';renderRoster();renderAdoption();updateManualButton();setMonitorMode('review');
+ seekZeroOnOpen=true;videoZero=undefined;zeroRows=[];zeroIssue='';pendingZero=undefined;zeroChoice=undefined;zeroEvidenceChanged=false;zeroRejected=false;zeroBusy=false;timing=undefined;timingIssue='';recordingId=row.recordingId;displayReplay(row);try{pendingZero=JSON.parse(sessionStorage.getItem('obstacle-pending-zero:'+recordingId)??'null')??undefined;}catch{}displayedSeconds=undefined;controlledSeekTime=undefined;presentation.reset();queuedManual=[];manualStatus.textContent='';manualRows=[];manualRunner.replaceChildren();manualHistory.replaceChildren();manualNote.value='';bibInput.value='';runnerStatus.textContent='正在读取本组名单…';document.querySelector('#adoption-status')!.textContent='';renderRoster();renderAdoption();updateManualButton();setMonitorMode('review');
  try{const saved=await readDraft(recordingId);if(version!==originalVersion)return;draftRestore=saved;}catch(error){if(version===originalVersion)document.querySelector('#draft-status')!.textContent=`草稿读取未完成：${(error as Error).message}`;}
  if(version!==originalVersion)return;desiredSeekSeconds=draftRestore?.seconds;manualNote.value=draftRestore?.note??'';originalRotation=draftRestore?.rotation??'auto';originalZoom=draftRestore?.zoom??1;reviewLineOverride=typeof draftRestore?.finishLine==='number'?linePosition(draftRestore.finishLine):undefined;(document.querySelector('#original-rotation') as HTMLSelectElement).value=originalRotation;(document.querySelector('#original-zoom') as HTMLSelectElement).value=String(originalZoom);
  watchPresentedFrame();
@@ -492,15 +585,21 @@ async function nativeFrame(){
 }
 async function refreshRecordings(){
  const request=archiveRequests.next(),opening=originalOpens.current;
- try{const response=await fetch(`/api/native-view/recordings?limit=${libraryLimit}&heatId=${encodeURIComponent(libraryHeat)}`,{cache:'no-store',signal:AbortSignal.timeout(3000)});if(!response.ok)return;const rows=await response.json();const issues=await fetch('/api/native-view/manifest-issues',{cache:'no-store',signal:AbortSignal.timeout(3000)}).then(r=>r.ok?r.json():[]).catch(()=>[]);if(!archiveRequests.accepts(request))return;const signature=JSON.stringify([rows,issues]);if(signature===archiveSignature)return;archiveSignature=signature;
-  recordingStatus.textContent=rows.length?`共${rows.length}段录像，选择一段开始回放`:'还没有收到录像。手机停录后会自动传到这里。';recordings.replaceChildren();document.querySelector<HTMLButtonElement>('#load-more')!.hidden=rows.length<libraryLimit;
+ try{const response=await fetch(`/api/native-view/recordings?reviewLibrary=1&limit=${libraryLimit}&heatId=${encodeURIComponent(libraryHeat)}`,{cache:'no-store',signal:AbortSignal.timeout(3000)});if(!response.ok)throw Error();const rows=await response.json();const issues=await fetch('/api/native-view/manifest-issues',{cache:'no-store',signal:AbortSignal.timeout(3000)}).then(r=>r.ok?r.json():[]).catch(()=>[]);if(!archiveRequests.accepts(request))return;const signature=JSON.stringify([rows,issues]);if(signature===archiveSignature)return;archiveSignature=signature;
+  const matches=rows.filter((r:any)=>!libraryHeat||(r.heatId||r.replayHeatId)===libraryHeat);
+  library.classList.toggle('needs-attention',issues.length>0||rows.some((r:any)=>!r.videoComplete||!(r.heatId||r.replayHeatId)));
+  const playing=matches.find((r:any)=>r.recordingId===recordingId);
+  if(playing)displayReplay(playing);
+  recordingStatus.textContent=libraryHeat?'本组 '+matches.length+' 段录像'+(rows.length>matches.length?'，另有未关联录像':''):rows.length?`共${rows.length}段录像，选择一段开始回放`:'还没有收到录像。手机停录后会自动传到这里。';recordings.replaceChildren();document.querySelector<HTMLButtonElement>('#load-more')!.hidden=rows.length<libraryLimit;
   if(issues.length){const details=document.createElement('details'),title=document.createElement('summary');title.textContent=`清单待处理 ${issues.length} 份 · 原录像保留`;details.append(title);for(const issue of issues){const line=document.createElement('p');line.textContent=`${issue.recordingId} · ${issue.directory} · ${issue.reason}`;details.append(line);}recordings.append(details);}
   const uploadLabels:Record<string,string>={'phone-saved':'手机已保存',queued:'电脑接收未齐',verifying:'已收齐校验中',confirmed:'电脑确认',unknown:'上传状态未知'};
-  for(const row of rows){const item=document.createElement('div');item.className='recording-row';item.dataset.recordingId=row.recordingId;const label=document.createElement('span');
+  for(const row of rows){const item=document.createElement('div');item.className='recording-row';item.dataset.recordingId=row.recordingId;item.classList.toggle('selected-clip',row.recordingId===recordingId);const label=document.createElement('span');
    const receipt=row.upload?`${uploadLabels[row.upload.state]??uploadLabels.unknown} · 回执 ${row.upload.confirmedFiles.length}/${row.upload.requiredFiles}${row.upload.queue?` · ${({queued:'排队',uploading:'上传中',paused:'已暂停'} as Record<string,string>)[row.upload.queue]??'队列未知'}`:''}`:row.videoComplete?'录像已收到':'等待录像回执';
-   label.textContent=`${row.name} · ${new Date(row.createdUtc).toLocaleString()} · ${receipt}`;item.append(label);
-   if(row.videoComplete&&row.url){const button=document.createElement('button');button.textContent='回放录像';button.onclick=()=>void openOriginal(row).catch(e=>{document.querySelector('#draft-status')!.textContent=`打开录像未完成：${e.message}`;});item.append(button);}if(!row.heatId&&row.videoComplete){const link=document.createElement('button');link.textContent='选择组次';link.onclick=()=>void associateRecording(row);item.append(link);}recordings.append(item);}
-  if(!recordingId&&!draftRestoring){const last=await readDraft('__last');const row=rows.find((r:any)=>r.recordingId===last?.recordingId);if(row&&!recordingId&&originalOpens.accepts(opening))void openOriginal(row).catch(()=>{});}
+   label.textContent=`${row.name}${row.replayHeatId?' · 历史录像（只读）':''} · ${new Date(row.createdUtc).toLocaleString()} · ${receipt}`;item.append(label);
+   if(row.videoComplete&&row.url){const button=document.createElement('button');button.textContent='回放录像';button.onclick=()=>void openOriginal(row).catch(e=>{document.querySelector('#draft-status')!.textContent=`打开录像未完成：${e.message}`;});item.append(button);}if(!row.heatId&&!row.replayHeatId&&row.videoComplete){const link=document.createElement('button');link.textContent='选择组次';link.onclick=()=>void associateRecording(row);item.append(link);}recordings.append(item);}
+  if(libraryHeat&&monitorMode==='review'&&matches.length===1&&matches[0].videoComplete&&matches[0].url&&
+     matches[0].recordingId!==recordingId&&originalOpens.accepts(opening))await openOriginal(matches[0]);
+  if(!recordingId&&!draftRestoring){const last=await readDraft('__last');const row=matches.find((r:any)=>r.recordingId===last?.recordingId);if(row&&!row.replayHeatId&&!recordingId&&archiveRequests.accepts(request)&&originalOpens.accepts(opening))void openOriginal(row).catch(()=>{});}
  }catch{if(archiveRequests.accepts(request))recordingStatus.textContent='录像列表暂时无法更新，正在重试';}
 }
 let ws:WebSocket|undefined,peer:RTCPeerConnection|undefined,viewerId='',generation='',queued:{generation:string;candidate:RTCIceCandidateInit}[]=[],last={frames:0,time:0},retry:ReturnType<typeof setTimeout>|undefined,revision=0;
@@ -611,34 +710,38 @@ for(const [id,delta,unit]of [
 ]as const)document.querySelector('#'+id)!.addEventListener('click',()=>navigateFrames(delta,unit));
 function locatePhotocell(runId:string){
  const blocked=(reason:string)=>{lastPhotocellReason=reason;return false;};
- const member=workspaceData?.results?.find((row:any)=>row.runId===runId);
- if(!Number.isSafeInteger(member?.photocellDeviceUs))return blocked(member?.photocellBlockReason||'请先在现场计时页，把光电门备份记录匹配给当前选手。');
+ const ref=runnerReference(runId);
+ if(ref.reason||ref.deviceUs==null)return blocked(ref.reason||'缺少终点时间。');
  if(zeroLoading||zeroBusy||pendingZero||zeroChoice)return blocked('开始画面还在读取或保存，请稍后再定位。');
  if(zeroEvidenceChanged)return blocked('录像时间依据已更新，请先点“重新读取录像时间”并核对。');
  if(videoZero&&(videoZero.requestId!==workspaceData?.zeroId||videoZero.proof?.start?.eventId!==workspaceData?.startEventId))
   return blocked('开始画面或本组起跑已改变，请重新打开录像核对。');
  if(original.readyState<2)return blocked('录像画面还未加载完成，请稍后再定位。');
- const location=photocellLocation(timing,videoZero,member?.photocellDeviceUs,workspaceData?.startEventId??null);
- if(location.ptsUs==null)return blocked(member?.photocellBlockReason||location.reason);
- if(location.ptsUs/1e6>=original.duration)return blocked('光电时间超出了这段录像的可播放范围，请核对原片。');
+ const location=photocellLocation(timing,videoZero,ref.deviceUs,workspaceData?.startEventId??null);
+ if(location.ptsUs==null)return blocked(ref.manual?location.reason.replace(/光电/g,"手动 STOP "):location.reason);
+ if(location.ptsUs/1e6>=original.duration)return blocked('终点时间超出了这段录像的可播放范围，请核对原片。');
  seekTo(location.ptsUs/1e6);
- lastPhotocellReason=location.beforeZero?'已定位到开始画面之前。请核对撞线画面；要计算成绩，先选择更早的开始画面。':
+ lastPhotocellReason=ref.manual
+  ? '已定位到手动 STOP 附近，仅供参考，请逐帧核对撞线画面。'+(location.beforeZero?'当前帧早于开始画面。':'')
+  : location.beforeZero?'已定位到开始画面之前。请核对撞线画面；要计算成绩，先选择更早的开始画面。':
   location.method==='archived-clock'?'已按录像时钟定位到光电附近；请逐帧核对，并选择开始画面后保存成绩。':'已定位到光电附近，请逐帧核对撞线画面。';
  return true;
 }
 document.querySelector('#photocell-frame')!.addEventListener('click',async()=>{
  if(locatingPhotocell)return;
- if(!recordingId||!manualRunner.value){runnerStatus.textContent='请先打开同组录像并选择一名选手，再点光电定位。';return;}
+ if(reviewPanel.classList.contains('different-heat'))return;
+ if(replayTitle)return;
+ if(!recordingId||!manualRunner.value){runnerStatus.textContent='请先打开同组录像并选择一名选手，再点定位。';return;}
  if(adopting||savingManual){runnerStatus.textContent='正在保存判读或成绩，请完成后再定位。';return;}
  const before=selectionContext(),playback=playbackInteraction;
  const button=document.querySelector<HTMLButtonElement>('#photocell-frame')!;
- locatingPhotocell=true;button.disabled=true;runnerStatus.textContent='正在查找当前选手的光电画面…';
+ locatingPhotocell=true;button.disabled=true;runnerStatus.textContent='正在查找当前选手的终点画面…';
  try{
   const refreshed=await loadManual(before.recordingId,true);
   if(before.selection!==selectionGeneration||playback!==playbackInteraction||monitorMode!=='review')return;
-  if(!refreshed){runnerStatus.textContent='名单暂未刷新，请稍后重试光电定位；当前画面已保留。';return;}
+  if(!refreshed){runnerStatus.textContent='名单暂未刷新，请稍后重试定位；当前画面已保留。';return;}
   locatePhotocell(before.runId);runnerStatus.textContent=lastPhotocellReason;
- }catch(error){runnerStatus.textContent=`光电定位未完成：${(error as Error).message}；当前画面已保留。`;}
+ }catch(error){runnerStatus.textContent=`终点定位未完成：${(error as Error).message}；当前画面已保留。`;}
  finally{locatingPhotocell=false;button.disabled=false;}
 });
 document.querySelector<HTMLSelectElement>('#playback-rate')!.addEventListener('change',event=>{
@@ -655,9 +758,14 @@ window.addEventListener('pagehide',()=>{selectionGeneration++;void flushDraft().
 function scheduleDraft(){if(draftRestoring||!recordingId)return;clearTimeout(draftTimer);draftTimer=setTimeout(()=>void flushDraft().catch(()=>{}),350);}
 async function flushDraft(){clearTimeout(draftTimer);if(!recordingId||draftRestoring)return;const snapshot={heatId:workspaceData?.heatId,seconds:displayedSeconds??original.currentTime,runner:manualRunner.value,note:manualNote.value,mode:monitorMode,rotation:originalRotation,zoom:originalZoom,finishLine:reviewLineOverride};try{await saveDraft(recordingId,snapshot);document.querySelector('#draft-status')!.textContent='回放位置、号码与备注草稿已保留';}catch(error){document.querySelector('#draft-status')!.textContent=`草稿尚未确认保留：${(error as Error).message}；请勿关闭页面`;throw error;}}
 function closeLive(){closeHighFrameRate?.();closeHighFrameRate=undefined;highFrameActive=false;clearTimeout(retry);const old=ws;ws=undefined;old?.close();clearPeer();}
-function setMonitorMode(mode:string){if(mode!==monitorMode)selectionGeneration++;monitorMode=mode==='review'?'review':'live';(window as any).chrome?.webview?.postMessage({type:'viewedRecording',recordingId:monitorMode==='review'?recordingId||null:null});document.querySelector<HTMLElement>('#live-panel')!.hidden=monitorMode!=='live';document.querySelector<HTMLElement>('#review-panel')!.hidden=monitorMode!=='review';document.querySelector('h1')!.textContent=monitorMode==='live'?'手机实时画面':'录像回放';document.querySelector('#show-live')!.setAttribute('aria-pressed',String(monitorMode==='live'));document.querySelector('#show-review')!.setAttribute('aria-pressed',String(monitorMode==='review'));if(monitorMode==='live'&&hostActive){openHfr();connect();}else closeLive();scheduleDraft();}
+function setMonitorMode(mode:string){if(mode!==monitorMode)selectionGeneration++;monitorMode=mode==='review'?'review':'live';
+ document.body.classList.toggle('review-mode',monitorMode==='review');
+ clipMenu.hidden=monitorMode!=='review';
+ document.querySelector<HTMLButtonElement>('#switch-live')!.hidden=clipMenu.hidden;
+ if(clipMenu.hidden)expandClips(false);
+ (window as any).chrome?.webview?.postMessage({type:'viewedRecording',recordingId:monitorMode==='review'?recordingId||null:null});document.querySelector<HTMLElement>('#live-panel')!.hidden=monitorMode!=='live';document.querySelector<HTMLElement>('#review-panel')!.hidden=monitorMode!=='review';document.querySelector('h1')!.textContent=monitorMode==='live'?'手机实时画面':'录像回放';document.querySelector('#show-live')!.setAttribute('aria-pressed',String(monitorMode==='live'));document.querySelector('#show-review')!.setAttribute('aria-pressed',String(monitorMode==='review'));if(monitorMode==='live'&&hostActive){openHfr();connect();}else closeLive();scheduleDraft();}
 document.querySelector('#show-live')!.addEventListener('click',()=>setMonitorMode('live'));document.querySelector('#show-review')!.addEventListener('click',()=>setMonitorMode('review'));
-(window as any).obstacleMonitor={setMode:setMonitorMode,pause:()=>{if(hostActive)selectionGeneration++;hostActive=false;closeLive();original.pause();return flushDraft();},resume:()=>{hostActive=true;if(monitorMode==='live'){openHfr();connect();}},saveDraft:flushDraft,checkpoint:()=>{(window as any).__draftCheckpoint=0;void flushDraft().then(()=>(window as any).__draftCheckpoint=1,()=>(window as any).__draftCheckpoint=-1);},setHeat:async(id:string)=>{await loadHeatFilter();const select=document.querySelector<HTMLSelectElement>('#heat-filter')!;select.value=id;libraryHeat=id;archiveSignature='';await refreshRecordings();}};
+(window as any).obstacleMonitor={setMode:setMonitorMode,pause:()=>{if(hostActive)selectionGeneration++;hostActive=false;closeLive();original.pause();return flushDraft();},resume:()=>{hostActive=true;if(monitorMode==='live'){openHfr();connect();}},saveDraft:flushDraft,checkpoint:()=>{(window as any).__draftCheckpoint=0;void flushDraft().then(()=>(window as any).__draftCheckpoint=1,()=>(window as any).__draftCheckpoint=-1);},setHeat:selectLibraryHeat};
 document.querySelector('#zero-frame')!.addEventListener('click',()=>seekTo((videoZero?.framePtsUs??0)/1e6));
 const replayFullscreen=setupReplayFullscreen(document.querySelector('#replay-player'),document.querySelector('#original-fullscreen'),()=>requestAnimationFrame(()=>layoutOriginal(displayedSeconds??original.currentTime)));
 (window as any).obstacleMonitor.exitFullscreen=replayFullscreen.close;
@@ -668,7 +776,7 @@ document.querySelector('#player-settings-toggle')!.addEventListener('click',()=>
 });
 document.querySelector<HTMLSelectElement>('#original-zoom')!.addEventListener('change',e=>{originalZoom=Number((e.target as HTMLSelectElement).value);layoutOriginal(displayedSeconds??original.currentTime);scheduleDraft();});
 document.addEventListener('keydown',e=>{
- if(monitorMode!=='review'||!recordingId||e.altKey||e.ctrlKey||e.metaKey||e.isComposing||
+ if(reviewPanel.classList.contains('different-heat')||monitorMode!=='review'||!recordingId||e.altKey||e.ctrlKey||e.metaKey||e.isComposing||
     (e.target as HTMLElement)?.closest('input,textarea,select,[role="slider"],[contenteditable]')||
     document.querySelector('dialog[open]'))return;
  const key=e.key.toLowerCase();
@@ -682,16 +790,77 @@ document.addEventListener('keydown',e=>{
   e.preventDefault();document.querySelector<HTMLButtonElement>('#original-play')!.click();
  }
 });
-let heatSignature='';async function loadHeatFilter(){try{const rows=await responseJson(await fetch('/api/native-view/heats',{signal:AbortSignal.timeout(5000)}));const signature=JSON.stringify(rows.map((r:any)=>[r.id,r.name]));if(signature===heatSignature)return;heatSignature=signature;const select=document.querySelector<HTMLSelectElement>('#heat-filter')!,selected=select.value;select.replaceChildren(new Option('全部组次',''));for(const row of rows){const option=document.createElement('option');option.value=row.id;option.textContent=row.name;select.append(option);}select.value=selected;}catch{document.querySelector('#recording-status')!.textContent='组次筛选暂不可用，录像仍可回放';}}
-document.querySelector<HTMLSelectElement>('#heat-filter')!.addEventListener('change',e=>{libraryHeat=(e.target as HTMLSelectElement).value;libraryLimit=50;archiveSignature='';void refreshRecordings();});
+async function loadHeatFilter(){
+ const request=heatRequests.next();
+ try{
+  const rows:HeatOption[]=await responseJson(await fetch('/api/native-view/heats',{cache:'no-store',signal:AbortSignal.timeout(5000)}));
+  if(!heatRequests.accepts(request))return;
+  const signature=JSON.stringify(rows.map(r=>[r.id,r.name,r.hasStart,r.phase,r.sessionId]));
+  if(signature!==heatSignature){
+   heatSignature=signature;heatOptions=rows;
+   heatFilter.replaceChildren(new Option('全部组次',''),...rows.map(r=>new Option(r.name,r.id)));
+  }
+  heatFilter.value=libraryHeat;
+  if(!recordingId)document.querySelector('#replay-time-hud')!.textContent=rows.length?'请选择比赛录像':'资格赛仅用 Timy3 计时。PK 赛和混合团体赛在此判读。';
+  if(libraryHeat&&!heatFilter.value)await selectLibraryHeat('');
+ }catch{recordingStatus.textContent='组次筛选暂不可用，录像仍可回放';}
+}
+async function selectLibraryHeat(id:string){
+ expandClips(false);
+ if(!id||playingHeat!==id){clipMenu.textContent='选择录像';clipMenu.title='';}
+ libraryHeat=id;libraryLimit=50;archiveSignature='';heatFilter.value=id;
+ if(id&&!heatFilter.value)void loadHeatFilter();
+ if(recordingId&&id&&playingHeat!==id){
+  original.pause();selectionGeneration++;
+  reviewPanel.classList.add('different-heat');
+  (window as any).chrome?.webview?.postMessage({type:'viewedRecording',recordingId:null});
+ }else reviewPanel.classList.remove('different-heat');
+ recordings.replaceChildren();recordingStatus.textContent='正在查找录像…';
+ await refreshRecordings();
+}
+heatFilter.addEventListener('change',()=>void selectLibraryHeat(heatFilter.value));
 document.querySelector('#load-more')!.addEventListener('click',()=>{libraryLimit+=50;archiveSignature='';void refreshRecordings();});
 async function refreshLifecycle(){try{const rows=await responseJson(await fetch('/api/native-view/capture-states',{signal:AbortSignal.timeout(3000)}));const labels:any={starting:'启动中',recording:'录制中',stopping:'正在保存',saved:'手机已保存',failed:'录像失败，检查保留录像'};document.querySelector('#capture-lifecycle')!.textContent=rows.length?rows.slice(-3).map((r:any)=>`${labels[r.state]??r.state} · App ${r.appVersion}`).join('；'):'等待手机报告录像状态';}catch{document.querySelector('#capture-lifecycle')!.textContent='暂时联系不到手机，录像保存情况尚不清楚';}}
-async function associateRecording(row:any){try{const heat=(document.querySelector('#heat-filter') as HTMLSelectElement).value;if(!heat)throw Error('先在左侧筛选中选择要补关联的组次');const note='';await responseJson(await fetch(`/api/native-view/recordings/${row.recordingId}/associate`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({recordingId:row.recordingId,heatId:heat,requestId:crypto.randomUUID().replaceAll('-',''),note}),signal:AbortSignal.timeout(10000)}));archiveSignature='';void refreshRecordings();}catch(error){document.querySelector('#recording-status')!.textContent=(error as Error).message;}}
+async function associateRecording(row:any){
+ await loadHeatFilter();
+ const options=heatOptions.filter(h=>h.hasStart&&h.sessionId===row.sessionId&&h.phase!=='qualification');
+ const dialog=document.createElement('dialog'),select=document.createElement('select'),message=document.createElement('p');
+ const save=document.createElement('button'),cancel=document.createElement('button');
+ select.setAttribute('aria-label','录像关联组次');
+ select.replaceChildren(new Option('请选择组次',''),...options.map(h=>new Option(h.name,h.id)));
+ select.value=options.find(h=>h.id===libraryHeat)?.id??'';
+ const update=()=>{
+  save.disabled=!select.value;
+  message.textContent=!options.length?'没有同一会话中已起跑的视频组次。资格赛仅用 Timy3。':
+   '请核对录像和组次，正式判读关联后不可改组。';
+ };
+ select.onchange=update;update();
+ save.textContent='确认关联';cancel.textContent='取消';cancel.onclick=()=>dialog.close();
+ dialog.onclose=()=>dialog.remove();
+ dialog.append('选择组次 ',select,message,cancel,save);document.body.append(dialog);dialog.showModal();
+ save.onclick=async()=>{
+  const heatId=select.value;if(!heatId)return;
+  save.disabled=select.disabled=cancel.disabled=true;dialog.oncancel=e=>e.preventDefault();
+  try{
+   await responseJson(await fetch('/api/native-view/recordings/'+row.recordingId+'/associate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({recordingId:row.recordingId,heatId,requestId:crypto.randomUUID().replaceAll('-',''),note:''}),signal:AbortSignal.timeout(10000)}));
+   dialog.close();await selectLibraryHeat(heatId);
+   if(recordingId===row.recordingId)await loadManual(recordingId,false,true);
+  }catch(error){message.textContent=(error as Error).message;save.disabled=select.disabled=cancel.disabled=false;dialog.oncancel=null;}
+ };
+}
+function selectedReviewFrame(){
+ const chosen=manualRows.find(row=>row.requestId===reviewSelector.value&&row.runId===manualRunner.value);
+ const pts=timing?.frames?.framePtsUs;
+ if(!chosen||!Number.isSafeInteger(chosen.framePtsUs)||pts?.[frameAt(pts,chosen.framePtsUs)]!==chosen.framePtsUs||
+    chosen.framePtsUs/1e6>=original.duration)return undefined;
+ return chosen;
+}
 function renderAdoption(){
- const select=document.querySelector<HTMLSelectElement>('#adoption-review')!,previous=select.value;select.replaceChildren();
+ const select=reviewSelector,previous=select.value;select.replaceChildren();
  const rows=manualRows.filter(r=>r.runId===manualRunner.value).reverse();for(const r of rows){const o=document.createElement('option');o.value=r.requestId;o.textContent=`第${r.version}次 · ${r.elapsedUs==null?'时间待检查':(r.elapsedUs/1e6).toFixed(3)+'秒'}`;select.append(o);}if([...select.options].some(o=>o.value===previous))select.value=previous;
  const member=workspaceData?.results?.find((r:any)=>r.runId===manualRunner.value),chosen=rows.find(r=>r.requestId===select.value);
- document.querySelector<HTMLButtonElement>('#adopt-review')!.disabled=adopting||savingManual||!!pendingAdoption||!chosen||chosen.elapsedUs==null||chosen.precisionEligible===false||chosen.timingMethod!=='fixed-zero-pts-v1'||['dns','dnf','dsq','cancelled'].includes(member?.state)||member?.adopted?.reviewId===chosen.requestId;
+ const adopt=document.querySelector<HTMLButtonElement>('#adopt-review')!;
+ adopt.disabled=adopting||savingManual||!!pendingAdoption||!chosen||chosen.elapsedUs==null||chosen.precisionEligible===false||chosen.timingMethod!=='fixed-zero-pts-v1'||['dns','dnf','dsq','cancelled'].includes(member?.state)||member?.adopted?.reviewId===chosen.requestId;
  document.querySelector<HTMLButtonElement>('#revoke-review')!.disabled=adopting||savingManual||!!pendingAdoption||member?.source!=='manual-video';
  document.querySelector<HTMLButtonElement>('#restore-manual-runner')!.disabled=adopting||savingManual||!!pendingAdoption||!['dns','dnf','dsq','cancelled'].includes(member?.state);
  document.querySelector<HTMLButtonElement>('#adopt-manual-backup')!.disabled=adopting||savingManual||!!pendingAdoption||member?.backupElapsedUs==null||['dns','dnf','dsq','cancelled'].includes(member?.state);
@@ -699,9 +868,39 @@ function renderAdoption(){
   const button=document.querySelector<HTMLButtonElement>('#'+id)!;
   button.hidden=!pendingAdoption;button.disabled=adopting||savingManual;
  }
- const body=document.querySelector('#manual-results')!;body.replaceChildren();for(const r of workspaceData?.results??[]){const tr=document.createElement('tr');for(const value of [r.bib,r.rank??'—',r.display??'—',`${sourceLabels[r.source]??r.source} · ${stateText(r.state)}`,r.adopted&&r.latestReview!==r.adopted.reviewId?'有新判读待确认':r.adopted?'已明确采用':'待裁判确认']){const td=document.createElement('td');td.textContent=String(value);tr.append(td);}body.append(tr);}
+ const groupReview=workspaceData?.phase==='knockout'||workspaceData?.phase==='mixedTeam';
+ heatJudgingStatus.hidden=!groupReview;
+ reviewFrameButton.hidden=!groupReview;
+ reviewFrameButton.disabled=savingManual||adopting||zeroBusy||original.readyState<1||!selectedReviewFrame();
+ adopt.textContent=groupReview?'确认采用用时':'确认成绩';
+ document.querySelector('#replay-heat')!.textContent=replayTitle||workspaceData?.heatName||'录像回放';
+ document.querySelector('#adoption-heading')!.textContent=groupReview?'本组计时记录':'本组成绩';
+ document.querySelector<HTMLElement>('#time-rank-heading')!.hidden=groupReview;
+ if(groupReview){
+  const todo=workspaceData.reviewList.filter((row:any)=>row.state==='待判').length;
+  const unconfirmed=workspaceData.reviewList.filter((row:any)=>row.state==='待采用').length;
+  document.querySelector('#heat-evidence')!.textContent=`待判 ${todo} 人 · 待确认 ${unconfirmed} 人`;
+ }
+ const body=document.querySelector('#manual-results')!;
+ body.replaceChildren();
+ for(const r of workspaceData?.results??[]){
+  const tr=document.createElement('tr');
+  const values=[`${r.bib} · ${r.name}`];
+  if(!groupReview)values.push(r.rank??'—');
+  values.push(r.display??'—',`${sourceLabels[r.source]??r.source} · ${stateText(r.state)}`,
+   r.adopted&&r.latestReview!==r.adopted.reviewId?'有新判读待确认':r.state==='confirmed'?'已采用用时':'—');
+  for(const value of values){
+   const td=document.createElement('td');td.textContent=String(value);tr.append(td);
+  }
+  body.append(tr);
+ }
 }
-document.querySelector('#adoption-review')!.addEventListener('change',renderAdoption);
+reviewSelector.addEventListener('change',renderAdoption);
+reviewFrameButton.addEventListener('click',()=>{
+ const chosen=selectedReviewFrame();
+ if(!chosen||reviewFrameButton.disabled)return;
+ seekTo(chosen.framePtsUs/1e6);
+});
 async function sendAdoption(id:string,operation:any,valid?:()=>boolean){
  if(!valid)pendingAdoption=operation;
  await keepOperation(id,operation);
@@ -735,7 +934,9 @@ async function sendAdoption(id:string,operation:any,valid?:()=>boolean){
  return {receipt,cleanupError};
 }
 function showAdoptionReceipt(label:string,operation:any,{receipt,cleanupError}:Awaited<ReturnType<typeof sendAdoption>>){
- adoptionStatus.textContent=label+' · '+(operation.action==='adopt'?`已确认成绩，排名已更新（精度待检验） · 成绩 v${receipt.revision}`:
+ const groupReview=workspaceData?.phase==='knockout'||workspaceData?.phase==='mixedTeam';
+ const adoptedText=groupReview?'已确认采用用时':'已确认成绩，计时排名已更新';
+ adoptionStatus.textContent=label+' · '+(operation.action==='adopt'?`${adoptedText}（精度待检验） · 成绩 v${receipt.revision}`:
   operation.action==='revoke'?'已撤销人工视频成绩，历史与录像保留':
   operation.action==='restore'?'已明确恢复选手为待核对；请重新判读并确认成绩':'已明确采用独立光电备份成绩');
  if(cleanupError)adoptionStatus.textContent+='；电脑里的发送记录稍后会整理，重复点击不会重复记成绩';

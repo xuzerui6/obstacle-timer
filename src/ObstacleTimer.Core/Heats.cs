@@ -3,6 +3,7 @@ using System.Globalization;
 namespace ObstacleTimer.Core;
 
 public enum HeatState { Preparing, Ready, Armed, Running, Pending, Closed }
+public enum HeatPhase { Legacy, Qualification, Knockout, MixedTeam }
 public enum RoundingMode { Cut, Up, Round }
 public sealed record TimingProfile(long UnitUs = 10_000, RoundingMode Rounding = RoundingMode.Cut, bool Confirmed = false)
 {
@@ -21,6 +22,7 @@ public sealed class Heat
     public bool Deleted { get; set; }
     public DateTimeOffset? DeletedAt { get; set; }
     public string FinishAuthority { get; set; } = "timy-device";
+    public HeatPhase Phase { get; set; }
     public bool ClosedWithPending { get; set; }
     public string ClosureNote { get; set; } = "";
     public VisionSettings Vision { get; set; } = new();
@@ -85,21 +87,33 @@ public sealed partial class RaceEngine
     private static string ImpulseKey(TimingImpulse i) => $"{i.Source}|{i.ConnectionId}|{i.DeviceId}|{i.DeviceNumber}|{i.Channel}|{i.DeviceTimeUs}";
     public Heat GetHeat(string id) => Heats.SingleOrDefault(h => h.Id == id) ?? throw new DomainException("组次不存在");
     public IEnumerable<RaceRun> Members(Heat heat) => heat.RunIds.Select(Get);
-    public Heat PrepareHeat(IEnumerable<string> ids, string name, TimingProfile profile, bool requireRecordingBeforeStart = false, string finishAuthority = "camera-primary")
+    public Heat PrepareHeat(IEnumerable<string> ids, string name, TimingProfile profile, bool requireRecordingBeforeStart = false, string finishAuthority = "camera-primary", HeatPhase phase = HeatPhase.Legacy)
     {
         profile.Validate();
+        finishAuthority = phase switch
+        {
+            HeatPhase.Qualification => "timy-device",
+            HeatPhase.Knockout or HeatPhase.MixedTeam => "camera-primary",
+            HeatPhase.Legacy => finishAuthority,
+            _ => throw new DomainException("比赛阶段无效")
+        };
         if (finishAuthority is not ("camera-primary" or "timy-device")) throw new DomainException("计时来源无效");
         if (ActiveHeat != null) throw new DomainException("请先结束当前组次");
-        if (OnlinePhone == null) throw new DomainException("请先连接终点手机");
+        bool electronicQualification = phase == HeatPhase.Qualification;
+        if (!electronicQualification && OnlinePhone == null) throw new DomainException("请先连接终点手机");
         var selected = ids.ToArray();
+        if (electronicQualification && selected.Length != 1)
+            throw new DomainException("资格赛为逐人计时，每次只选择一名选手");
         if (selected.Length == 0 || selected.Distinct().Count() != selected.Length) throw new DomainException("请选择不重复的选手");
         var athletes = selected.Select(id => Athletes.SingleOrDefault(a => a.Id == id) ?? throw new DomainException("选手不存在")).ToArray();
         name = PrepareHeatName(name);
         var heat = new Heat { Name = name, SessionId = SessionId,
-            DeviceId = OnlinePhone, Profile = profile, State = HeatState.Preparing, RequireRecordingBeforeStart = requireRecordingBeforeStart, FinishAuthority = finishAuthority };
+            DeviceId = electronicQualification ? "" : OnlinePhone!,
+            Profile = profile, State = HeatState.Preparing, RequireRecordingBeforeStart = !electronicQualification && requireRecordingBeforeStart,
+            FinishAuthority = finishAuthority, Phase = phase };
         foreach (var athlete in athletes)
         {
-            var run = new RaceRun { Athlete = athlete, HeatId = heat.Id, SessionId = SessionId, DeviceId = OnlinePhone,
+            var run = new RaceRun { Athlete = athlete, HeatId = heat.Id, SessionId = SessionId, DeviceId = heat.DeviceId,
                 TimingMethod = finishAuthority, Profile = profile };
             Runs.Add(run); heat.RunIds.Add(run.Id);
         }
@@ -108,6 +122,7 @@ public sealed partial class RaceEngine
     public void SetRecordingReady(RecordingReady ready)
     {
         var heat = GetHeat(ready.HeatId);
+        if (heat.Phase == HeatPhase.Qualification) throw new DomainException("资格赛使用 Timy3 电子计时，无需登记录像");
         if (heat.RecordingStopped) throw new DomainException("本组原片已结束，不能重放就绪消息，请新建组次");
         if (heat.State == HeatState.Closed || heat.State == HeatState.Pending && !heat.AcceptingFinishes ||
             heat.RequireRecordingBeforeStart && heat.State is not (HeatState.Preparing or HeatState.Ready))
@@ -359,7 +374,8 @@ public sealed partial class RaceEngine
         var h = EditableHeat(id, version);
         if (Members(h).Any(r => !r.IsTerminal) || h.Finishes.Any(f => !f.Ignored && f.RunId == null) || h.VisionEvents.Any(v => v.RunId == null && !v.Ignored))
             throw new DomainException("请先处理所有选手与待匹配终点（未完成者可标为 DNF）");
-        if (!h.RecordingStopped) throw new DomainException("本组未录像或录像尚未结束；请在手机结束录像，或确认录像缺失");
+        if (h.Phase != HeatPhase.Qualification && !h.RecordingStopped)
+            throw new DomainException("本组未录像或录像尚未结束；请在手机结束录像，或确认录像缺失");
         h.State = HeatState.Closed; h.AcceptingFinishes = false; h.ClosedWithPending=false; h.Version++; Audit(h, "closed", "组次结束");
     }
     public void CloseHeatForReview(string id,int version,string note)
@@ -371,9 +387,13 @@ public sealed partial class RaceEngine
             r.Revisions.Add(new ResultRevision(r.Revision+1,Wire.Id(),"pending",null,null,null,r.VisionEventId,"结束组次待复核："+note,DateTimeOffset.UtcNow,"", "group-pending"));
             r.State=RunState.Pending;r.SourceReviewRequired=true;
         }
-        if(!h.RecordingStopped)h.RecordingNote="已请求停止并保存原片，等待手机确认："+note;
-        h.StopRecordingRequested=true;
-        h.RecordingStopped=true;h.AcceptingFinishes=false;
+        if (h.Phase != HeatPhase.Qualification)
+        {
+            if (!h.RecordingStopped) h.RecordingNote = "已请求停止并保存原片，等待手机确认：" + note;
+            h.StopRecordingRequested = true;
+            h.RecordingStopped = true;
+        }
+        h.AcceptingFinishes=false;
         h.State=HeatState.Closed;h.ClosedWithPending=true;
         h.ClosureNote=$"{note}；保留待复核：选手{unresolved.Length}，光电事件{h.Finishes.Count(f=>f.RunId==null&&!f.Ignored)}，视频候选{h.VisionEvents.Count(v=>v.RunId==null&&!v.Ignored)}";
         h.Version++;Audit(h,"closedWithPending",h.ClosureNote);
@@ -381,6 +401,7 @@ public sealed partial class RaceEngine
     public void DeclareRecordingLost(string id, int version, string note)
     {
         var h = EditableHeat(id, version); note=OperationNote(note,"裁判确认录像缺失");
+        if (h.Phase == HeatPhase.Qualification) throw new DomainException("资格赛无需录像");
         h.StopRecordingRequested=true;
         h.RecordingLive = false; h.RecordingStopped = true; h.EvidenceIncomplete = true; h.RecordingNote = note;
         if (h.RequireRecordingBeforeStart && (h.State is HeatState.Ready or HeatState.Armed)) h.State = HeatState.Preparing;

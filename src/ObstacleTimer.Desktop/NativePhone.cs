@@ -144,6 +144,7 @@ public sealed partial class TimingHub
             if(!NativeViewer(c))return Results.StatusCode(403);
             int limit = int.TryParse(c.Request.Query["limit"], out var wanted) ? Math.Clamp(wanted, 1, 10000) : 1000;
             string? heat = string.IsNullOrEmpty(c.Request.Query["heatId"]) ? null : c.Request.Query["heatId"].ToString();
+            if (c.Request.Query["reviewLibrary"] == "1") return ReplayLibrary(heat, limit);
             lock (gate)
             {
                 var rows = store.NativeRecordings(heat, limit).Select(item =>

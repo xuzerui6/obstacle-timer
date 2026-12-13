@@ -7,21 +7,42 @@ public partial class App : Application
 {
     private TimingHub? hub;
     private Mutex? runningMarker;
+    private string? recentCompetitionFile;
+    internal string CompetitionLibrary { get; private set; } = "";
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
         try
         {
             // Installer checks this marker and never closes a competition instance.
-            if(!e.Args.Contains("--simulate"))runningMarker=new Mutex(false,@"Local\ObstacleTimer.Desktop.Running");
-            string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ObstacleTimer");
+            bool desktopPreview = e.Args.Contains("--desktop-preview");
+            if (desktopPreview)
+                System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
+            if (desktopPreview && e.Args.Contains("--headless"))
+                throw new ArgumentException("桌面离线预览需要启动窗口");
+            if(!desktopPreview && !e.Args.Contains("--simulate"))runningMarker=new Mutex(false,@"Local\ObstacleTimer.Desktop.Running");
+            string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), desktopPreview ? "ObstacleTimerPreview" : "ObstacleTimer");
             int port = 8765;
+            bool explicitData = false;
             for (int i = 0; i < e.Args.Length - 1; i++)
             {
-                if (e.Args[i] == "--data") data = e.Args[++i];
+                if (e.Args[i] == "--data") { data = e.Args[++i]; explicitData = true; }
+                else if (e.Args[i] == "--workspace") { data = e.Args[++i]; explicitData = false; }
                 else if (e.Args[i] == "--port") port = int.Parse(e.Args[++i]);
             }
-            hub = new TimingHub(data, port, e.Args.Contains("--simulate"));
+            data = Path.GetFullPath(data);
+            CompetitionLibrary = Path.Combine(data, "competitions");
+            if (!explicitData && !e.Args.Contains("--headless"))
+            {
+                recentCompetitionFile = Path.Combine(data, "last-competition.txt");
+                if (File.Exists(recentCompetitionFile))
+                {
+                    string previous = File.ReadAllText(recentCompetitionFile).Trim();
+                    if (Path.IsPathFullyQualified(previous) && File.Exists(Path.Combine(previous, "timing.sqlite")))
+                        data = previous;
+                }
+            }
+            hub = new TimingHub(data, port, e.Args.Contains("--simulate"), desktopPreview);
             await hub.StartAsync();
             if (e.Args.Contains("--headless"))
             {
@@ -57,6 +78,68 @@ public partial class App : Application
             MessageBox.Show(ex.Message, "计时软件启动失败", MessageBoxButton.OK, MessageBoxImage.Error); Shutdown(1);
         }
     }
+    internal async Task SwitchCompetitionAsync(MainWindow previousWindow, string directory)
+    {
+        var previous = hub ?? throw new InvalidOperationException("当前赛事未启动");
+        if (Path.TrimEndingDirectorySeparator(Path.GetFullPath(previous.DataDirectory))
+            .Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory)), StringComparison.OrdinalIgnoreCase))
+            return;
+        previous.EnsureCompetitionCanSwitch();
+        // Validate the target and release the file probe before stopping the current session.
+        using (var target = new Store(directory))
+            target.ReadCompetitionInformation();
+        await previousWindow.PrepareForCompetitionSwitchAsync();
+        hub = null;
+        try
+        {
+            await previous.DisposeAsync();
+            await ShowCompetitionAsync(previous, previousWindow, directory);
+        }
+        catch (Exception error)
+        {
+            try { await ShowCompetitionAsync(previous, previousWindow, previous.DataDirectory); }
+            catch (Exception restoreError)
+            {
+                previousWindow.CloseAfterCompetitionSwitch();
+                throw new InvalidOperationException($"切换失败，重新打开原赛事失败：{restoreError.Message}", error);
+            }
+            ((MainWindow)MainWindow).ShowCompetitionError($"切换失败，已重新打开原赛事：{error.Message}");
+            return;
+        }
+        if (recentCompetitionFile is not null)
+        {
+            try
+            {
+                string temporary = recentCompetitionFile + ".tmp";
+                File.WriteAllText(temporary, directory);
+                File.Move(temporary, recentCompetitionFile, overwrite: true);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                ((MainWindow)MainWindow).ShowCompetitionError("赛事已打开，但无法保存最近打开记录");
+            }
+        }
+    }
+
+    private async Task ShowCompetitionAsync(TimingHub previous, MainWindow previousWindow, string directory)
+    {
+        var next = new TimingHub(directory, previous.Port, previous.Simulation, previous.DesktopPreview);
+        try
+        {
+            await next.StartAsync();
+            var window = new MainWindow(next, showCompetitionSettings: true);
+            window.Show();
+            MainWindow = window;
+            hub = next;
+            previousWindow.CloseAfterCompetitionSwitch();
+        }
+        catch
+        {
+            await next.DisposeAsync();
+            throw;
+        }
+    }
+
     protected override void OnExit(ExitEventArgs e)
     {
         if (hub != null) Task.Run(async () => await hub.DisposeAsync()).GetAwaiter().GetResult();

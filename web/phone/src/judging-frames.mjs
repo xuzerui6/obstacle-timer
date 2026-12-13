@@ -120,3 +120,14 @@ export function photocellLocation(timing,zero,deviceUs,currentStartEventId){
  }
  return best??missing(outside?'光电时间不在这段录像内，请选择同组的其他原片。':'光电时间附近缺少可用的录像对时记录，请手动选择撞线画面。');
 }
+
+export function finishReference(member) {
+ const manual = Number.isSafeInteger(member?.manualStopDeviceUs);
+ const optical = Number.isSafeInteger(member?.photocellDeviceUs);
+ if (manual === optical) return {label:'光电 / STOP 定位', reason:manual
+  ? '终点记录来源冲突，请核对匹配。'
+  : member?.photocellBlockReason || '请先在现场计时页，将光电门或手动 STOP 记录匹配给当前选手。'};
+ return manual
+  ? {label:'手动 STOP 定位', deviceUs:member.manualStopDeviceUs, manual:true}
+  : {label:'光电定位', deviceUs:member.photocellDeviceUs, manual:false};
+}

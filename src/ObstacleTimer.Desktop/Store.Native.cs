@@ -165,6 +165,33 @@ public sealed partial class Store
         return command.ExecuteScalar() as string;
     }
 
+    public TimingHub.QualificationCheck? LatestCheck(string recording, string run)
+    {
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "SELECT json FROM qualification_checks WHERE recording_id=$id AND run_id=$run ORDER BY rowid DESC LIMIT 1";
+        cmd.Parameters.AddWithValue("$id", recording);
+        cmd.Parameters.AddWithValue("$run", run);
+        return cmd.ExecuteScalar() is string json ? JsonSerializer.Deserialize<TimingHub.QualificationCheck>(json, Wire.Json) : null;
+    }
+
+    public Dictionary<string,string> ReplayLinks()
+    {
+        using var cmd = db.CreateCommand();
+        // Existing manual links take priority over earlier automatic review records.
+        cmd.CommandText = """
+            SELECT id, heat_id FROM qualification_replays
+            UNION ALL
+            SELECT recording_id, json_extract(json,'$.request.heatId')
+            FROM qualification_checks WHERE rowid IN
+                (SELECT MAX(rowid) FROM qualification_checks GROUP BY recording_id)
+            AND recording_id NOT IN (SELECT id FROM qualification_replays)
+            """;
+        using var reader = cmd.ExecuteReader();
+        var links = new Dictionary<string,string>();
+        while (reader.Read()) links.Add(reader.GetString(0), reader.GetString(1));
+        return links;
+    }
+
     public T? NativeLink<T>(string recording){using var cmd=db.CreateCommand();cmd.CommandText="SELECT json FROM native_recording_links WHERE id=$id";cmd.Parameters.AddWithValue("$id",recording);return cmd.ExecuteScalar() is string json?JsonSerializer.Deserialize<T>(json,Wire.Json):default;}
     public void SaveNativeState(object row,string id,int version,SqliteTransaction? tx=null){
         if(tx==null){using var own=db.BeginTransaction();SaveNativeState(row,id,version,own);own.Commit();return;}

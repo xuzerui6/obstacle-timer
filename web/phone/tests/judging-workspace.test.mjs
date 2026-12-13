@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {requestGeneration,retainedRunner,matchingRunner,judgingRoster,nextRunnerAfterAdoption,closingSections} from '../src/judging-workspace.mjs';
-import {stepFrame,framePresentation,photocellFrame,photocellLocation} from '../src/judging-frames.mjs';
+import {stepFrame,framePresentation,photocellFrame,photocellLocation,finishReference} from '../src/judging-frames.mjs';
 import {videoZeroTime} from '../src/video-zero-time.mjs';
 
 const members=[{runId:'first',bib:'07',name:'甲'},{runId:'second',bib:'7',name:'乙'},{runId:'third',bib:'17',name:'丙'}];
@@ -158,4 +158,15 @@ test('photocell cutoff uses only the monotonic prefix and archived START must ma
   proof:{start:rolled.alignment.start},timingEvidenceHash:'known'};
  assert.equal(photocellLocation(rolled,zero,5_250_000,'start').ptsUs,undefined);
  assert.equal(photocellLocation(rolled,zero,5_125_000,'start').ptsUs,125_000);
+});
+
+test('G uses the selected runner’s C1 or C1M reference without changing the frame mapping',()=>{
+ const timing=opticalArchive();
+ for(const [field,label] of [['photocellDeviceUs','光电定位'],['manualStopDeviceUs','手动 STOP 定位']]){
+  const ref=finishReference({[field]:5_500_000});
+  assert.equal(ref.label,label);
+  assert.equal(photocellLocation(timing,undefined,ref.deviceUs,'start').ptsUs,500_000);
+ }
+ assert.match(finishReference({}).reason,/匹配/);
+ assert.equal(finishReference({photocellDeviceUs:10,manualStopDeviceUs:20}).deviceUs,undefined);
 });

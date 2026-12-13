@@ -19,6 +19,28 @@ internal static class HeatTests
         var ties = new long[]{3_571_000,3_579_000,3_581_000}.Select(us => new RaceRun {TimingMethod="timy-device",State=RunState.Confirmed,Profile=cut,
             Start=TimyParser.Parse("0001 C0 12:00:00.0000 00","d","c",1),Revisions=[new ResultRevision(1,"r","confirmed",us,null,null,null,"",DateTimeOffset.UtcNow)]}).ToArray();
         check(ties.Select(r=>RaceEngine.RankOf(r,ties)).SequenceEqual(new int?[]{1,1,3}),"rounded equal device scores share competition ranks 1,1,3");
+        var rankingHeat = new Heat { Phase = HeatPhase.Qualification };
+        var knockout = new Heat { Phase = HeatPhase.Knockout };
+        var qualificationHeats = new[] { rankingHeat, knockout };
+        for (int i = 0; i < ties.Length; i++)
+        {
+            ties[i].HeatId = rankingHeat.Id;
+            ties[i].Athlete = new Athlete(Wire.Id(), i.ToString(), "Runner", "");
+        }
+        var ranked = QualificationPlace.Calculate(qualificationHeats, ties.Reverse(), 2);
+        check(ranked.Select(p => p.Rank).SequenceEqual(new[] { 1, 1, 3 }) &&
+            ranked.Select(p => p.Status).SequenceEqual(new[] { QualificationStatus.Qualified, QualificationStatus.Qualified, QualificationStatus.Outside }),
+            "qualification uses official rounded times and includes ties within quota");
+        check(QualificationPlace.Calculate(qualificationHeats, ties, 1).Count(p => p.Status == QualificationStatus.CutoffTie) == 2,
+            "qualification cutoff ties require review");
+        ties[2].Athlete = ties[0].Athlete;
+        ties[1].HeatId = knockout.Id;
+        check(QualificationPlace.Calculate(qualificationHeats, ties.Reverse(), 4).Single().Run == ties[0],
+            "qualification excludes knockout and counts best valid run per bib");
+        ties[0].State = RunState.Dsq;
+        ties[2].HeatDeleted = true;
+        check(QualificationPlace.Calculate(qualificationHeats, ties, 4).Length == 0,
+            "qualification excludes disqualified and deleted results");
         long now = 1_000_000_000;
         RaceEngine New(int count)
         {
@@ -29,6 +51,41 @@ internal static class HeatTests
         Heat Prepare(RaceEngine e) => e.PrepareHeat(e.Athletes.Select(a => a.Id), "集体组", cut, true, "timy-device");
         void Ready(RaceEngine e, Heat h) => e.SetRecordingReady(new(h.Id, "recording-"+h.Id, "phone", "video/webm", 30, 1280, 720, 1));
         TimingImpulse Event(string raw, long host = 1_000_000_000, string connection = "usb-session") => TimyParser.Parse(raw, "timy1", connection, host)!;
+        var phaseEngine = New(2);
+        phaseEngine.OnlinePhone = null;
+        reject(() => phaseEngine.PrepareHeat(["a0", "a1"], "资格赛", cut, phase: HeatPhase.Qualification),
+            "qualifying runs require one athlete at a time");
+        var qualifying = phaseEngine.PrepareHeat(["a0"], "资格赛", cut, phase: HeatPhase.Qualification);
+        check(qualifying.FinishAuthority == "timy-device" && qualifying.DeviceId.Length == 0 &&
+            !qualifying.RequireRecordingBeforeStart, "qualification can be prepared without a phone or recording");
+        phaseEngine.ArmHeat(qualifying.Id);
+        phaseEngine.OnImpulse(Event("0001 C0 09:00:00.00 00"));
+        phaseEngine.OnImpulse(Event("0002 C1 09:00:42.15 00"));
+        var qualifier = phaseEngine.Members(qualifying).Single();
+        phaseEngine.AssignFinish(qualifying.Id, qualifying.Finishes.Single().Id, qualifier.Id, qualifying.Version, "");
+        phaseEngine.CloseHeat(qualifying.Id, qualifying.Version);
+        check(qualifier.State == RunState.Confirmed && qualifier.ElapsedUs == 42_150_000 &&
+            qualifying.State == HeatState.Closed && !qualifying.RecordingStopped && !qualifying.StopRecordingRequested,
+            "Timy3 alone produces and closes a qualifying result");
+        check(qualifying.DeviceId == "" && qualifier.TimingMethod == "timy-device" &&
+            string.IsNullOrEmpty(qualifying.RecordingId) && qualifier.Reviews.Count == 0,
+            "completed qualification remains independent of video and reviews");
+        foreach (var stage in new[] { HeatPhase.Knockout, HeatPhase.MixedTeam })
+        {
+            var videoStage = New(2);
+            videoStage.OnlinePhone = null;
+            reject(() => videoStage.PrepareHeat(["a0", "a1"], "视频组", cut, phase: stage),
+                $"{stage} needs an assigned finish phone");
+            videoStage.OnlinePhone = "phone";
+            var group = videoStage.PrepareHeat(["a0", "a1"], "视频组", cut, finishAuthority: "timy-device", phase: stage);
+            videoStage.ArmHeat(group.Id);
+            videoStage.OnImpulse(Event("0001 C0 09:05:00.00 00"));
+            videoStage.OnImpulse(Event("0002 C1 09:05:42.15 00"));
+            var runner = videoStage.Members(group).First();
+            videoStage.AssignFinish(group.Id, group.Finishes.Single().Id, runner.Id, group.Version, "");
+            check(group.FinishAuthority == "camera-primary" && runner.ElapsedUs == null && runner.BackupElapsedUs == 42_150_000,
+                $"{stage} retains the photocell as backup pending video confirmation");
+        }
         var e = New(100); var h = Prepare(e);
         reject(() => e.PrepareHeat(["a0"], "重复组", cut), "cannot run two heats concurrently");
         reject(() => e.ArmHeat(h.Id), "group cannot arm before saved recording chunk");

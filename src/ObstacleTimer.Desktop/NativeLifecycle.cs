@@ -55,6 +55,8 @@ public sealed partial class TimingHub
             var item = ReadNative(id);
             lock (gate)
             {
+                if (Engine.GetHeat(link.HeatId).Phase == HeatPhase.Qualification)
+                    throw new DomainException("资格赛使用 Timy3 计时，无需关联录像");
                 var replay = store.NativeLink<NativeRecordingLink>(id);
                 if (replay != null)
                 {
@@ -67,7 +69,7 @@ public sealed partial class TimingHub
             var clock = ReadNativeClock(id);
             lock(gate){var existing=store.NativeLink<NativeRecordingLink>(id);
                 if(existing!=null){if(existing!=link)throw new DomainException("原片已经补关联，禁止覆盖历史");return Results.Json(existing,Wire.Json);}
-                if(item.HeatId!=null||store.NativeRows<NativeManualReview>("nativeManualReview",id).Count>0)throw new DomainException("原片已有归属或判读，不能直接改组");
+                if(item.HeatId!=null||store.ReplayLinks().ContainsKey(id)||store.NativeRows<NativeManualReview>("nativeManualReview",id).Count>0)throw new DomainException("原片已有归属或判读，不能直接改组");
                 var h=Engine.GetHeat(link.HeatId);
                 if(h.Start==null||h.SessionId!=item.SessionId||h.DeviceId!=item.DeviceId)throw new DomainException("组次缺少同会话起跑，不能关联");
                 var time=CalculateNativeFrame(clock.Index.Frames,AlignmentWithStart(clock.Index.Alignment,h.Start),clock.Index.Pts[0]);

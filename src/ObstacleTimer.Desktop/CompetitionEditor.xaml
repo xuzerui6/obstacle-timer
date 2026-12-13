@@ -1,0 +1,74 @@
+<UserControl x:Class="ObstacleTimer.Desktop.CompetitionEditor"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Foreground="#152132" Language="zh-CN" KeyboardNavigation.TabNavigation="Continue">
+ <StackPanel>
+  <TextBlock Text="赛事基本信息" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,8" />
+  <Label Content="赛事名称（必填）" Target="{Binding ElementName=NameField}" Padding="0,4" />
+  <TextBox x:Name="NameField" MaxLength="160" MinHeight="32" />
+  <UniformGrid Columns="2" Margin="0,4,0,0">
+   <StackPanel Margin="0,0,8,0">
+    <Label Content="比赛场地" Target="{Binding ElementName=VenueField}" Padding="0,4" />
+    <TextBox x:Name="VenueField" MaxLength="160" MinHeight="32" />
+   </StackPanel>
+   <StackPanel>
+    <Label Content="赛事编号 / FIS Codex" Target="{Binding ElementName=CodexField}" Padding="0,4" />
+    <TextBox x:Name="CodexField" MaxLength="40" MinHeight="32" />
+   </StackPanel>
+  </UniformGrid>
+  <UniformGrid Columns="3" Margin="0,4,0,0">
+   <StackPanel Margin="0,0,8,0">
+    <Label Content="比赛日期" Target="{Binding ElementName=DateField}" Padding="0,4" />
+    <DatePicker x:Name="DateField" SelectedDateFormat="Short" MinHeight="32" DateValidationError="InvalidDate" />
+   </StackPanel>
+   <StackPanel Margin="0,0,8,0">
+    <Label Content="开赛时间（HH:mm）" Target="{Binding ElementName=StartTimeField}" Padding="0,4" />
+    <TextBox x:Name="StartTimeField" MaxLength="5" MinHeight="32" />
+   </StackPanel>
+   <StackPanel>
+    <Label Content="结束日期" Target="{Binding ElementName=EndDateField}" Padding="0,4" />
+    <DatePicker x:Name="EndDateField" SelectedDateFormat="Short" MinHeight="32" DateValidationError="InvalidDate" />
+   </StackPanel>
+  </UniformGrid>
+  <TextBlock Text="赛事官员" FontSize="15" FontWeight="SemiBold" Margin="0,16,0,4" />
+  <UniformGrid Columns="3">
+   <StackPanel Margin="0,0,8,0">
+    <Label Content="技术代表（TD）" Target="{Binding ElementName=TechnicalDelegateField}" Padding="0,4" />
+    <TextBox x:Name="TechnicalDelegateField" MaxLength="120" MinHeight="32" />
+   </StackPanel>
+   <StackPanel Margin="0,0,8,0">
+    <Label Content="竞赛长" Target="{Binding ElementName=ChiefField}" Padding="0,4" />
+    <TextBox x:Name="ChiefField" MaxLength="120" MinHeight="32" />
+   </StackPanel>
+   <StackPanel>
+    <Label Content="裁判长" Target="{Binding ElementName=RefereeField}" Padding="0,4" />
+    <TextBox x:Name="RefereeField" MaxLength="120" MinHeight="32" />
+   </StackPanel>
+  </UniformGrid>
+  <TextBlock Text="天气与雪况" FontSize="15" FontWeight="SemiBold" Margin="0,16,0,4" />
+  <UniformGrid Columns="4">
+   <StackPanel Margin="0,0,8,0">
+    <Label Content="天气" Target="{Binding ElementName=WeatherField}" Padding="0,4" />
+    <TextBox x:Name="WeatherField" MaxLength="80" MinHeight="32" />
+   </StackPanel>
+   <StackPanel Margin="0,0,8,0">
+    <Label Content="气温（℃）" Target="{Binding ElementName=AirField}" Padding="0,4" />
+    <TextBox x:Name="AirField" MaxLength="8" MinHeight="32" />
+   </StackPanel>
+   <StackPanel Margin="0,0,8,0">
+    <Label Content="雪温（℃）" Target="{Binding ElementName=SnowTemperatureField}" Padding="0,4" />
+    <TextBox x:Name="SnowTemperatureField" MaxLength="8" MinHeight="32" />
+   </StackPanel>
+   <StackPanel>
+    <Label Content="雪况" Target="{Binding ElementName=SnowConditionField}" Padding="0,4" />
+    <TextBox x:Name="SnowConditionField" MaxLength="80" MinHeight="32" />
+   </StackPanel>
+  </UniformGrid>
+  <TextBlock Text="比赛项目" FontSize="15" FontWeight="SemiBold" Margin="0,16,0,4" />
+  <WrapPanel Margin="0,4,0,0">
+   <CheckBox x:Name="SkiCrossField" Content="双板障碍追逐个人赛" Margin="0,0,16,8" />
+   <CheckBox x:Name="SnowboardCrossField" Content="单板障碍追逐个人赛" Margin="0,0,16,8" />
+   <CheckBox x:Name="MixedTeamField" Content="单板障碍追逐混合团体" Margin="0,0,0,8" />
+  </WrapPanel>
+ </StackPanel>
+</UserControl>

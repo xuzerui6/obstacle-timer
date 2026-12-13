@@ -1,66 +1,50 @@
-<div align="center">
+# Obstacle Timer · 障碍竞速计时台
 
-# Obstacle Timer · 障碍竞速计时
+[![Windows 与手机回归](https://github.com/xuzerui6/obstacle-timer/actions/workflows/regression.yml/badge.svg?branch=main)](https://github.com/xuzerui6/obstacle-timer/actions/workflows/regression.yml)
+![Windows x64](https://img.shields.io/badge/Windows_x64-.NET_10-174CC8)
+![iPhone](https://img.shields.io/badge/iPhone-120_fps-14775A)
 
-**Timy3 共同起跑 · iPhone 120fps 录像 · 电脑人工逐帧判读**
+在一台 Windows 电脑上管理赛事、计时和判读。资格赛直接使用 Timy3，PK 赛和混合团体赛通过 iPhone 原片逐帧核对终点。比赛数据保存在本机。
 
-[![自动化检查](https://github.com/xuzerui6/obstacle-timer/actions/workflows/regression.yml/badge.svg)](https://github.com/xuzerui6/obstacle-timer/actions/workflows/regression.yml)
-![Windows 0.7.13](https://img.shields.io/badge/Windows-0.7.13-C0F069?labelColor=14202B)
-![iPhone 0.5.5](https://img.shields.io/badge/iPhone-0.5.5-ADBFCC?labelColor=14202B)
+[现场操作](docs/操作指南.md) · [安装与构建](docs/安装与构建.md) · [开发交接](docs/开发交接.md) · [文档目录](docs/README.md) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/xuzerui6/obstacle-timer/issues/new/choose)
 
-[开始使用](docs/操作指南.md) · [安装与构建](docs/安装与构建.md) · [全部文档](docs/README.md) · [版本记录](CHANGELOG.md) · [反馈问题](https://github.com/xuzerui6/obstacle-timer/issues/new/choose)
+## 按比赛阶段操作
 
-</div>
+| 阶段 | 计时与判读 | 在哪里看结果 |
+| --- | --- | --- |
+| 资格赛 | 每组一人，用 Timy3 记录起终点，无需手机 | 「现场计时」查看总排名。「成绩与历史」可勾选「只看晋级名单」 |
+| PK 赛 | Timy3 共同起跑，按选手判读录像。匹配终点记录后按 `G` 定位 | 「终点判读」核对当前帧、选手与采用成绩 |
+| 混合团体 | 支持按组录像和终点判读 | 团队名单、棒次和晋级编排仍处于预览阶段 |
 
-面向多人集体出发的障碍竞速现场。Timy3 记录共同起跑，手机在选手接近终点时手动录像；裁判在电脑选择每人的撞线画面、匹配号码并确认成绩。无需自动躯干检测，也无需云端账户。
+### 资格赛排名
 
-## 现场界面
+默认取前 16 名，可以调整名额。同一号码取最好有效成绩。若两人并列争夺最后一个名额，系统显示「并列待裁定」，由裁判处理。排名会随确认或更正更新，**暂不会自动创建下一轮 PK 组次**。
 
-![现场计时：四个列表、找人和批量勾选](docs/images/field-timing.png)
+![资格赛榜单，20 人的示例中前 16 名以绿色标为晋级](docs/images/qualification-standings.png)
 
-*界面预览使用100名虚构测试选手，无真实比赛记录。*
+<details>
+<summary>查看现场计时四格界面与常用操作</summary>
 
-0.7.13配合手机0.5.5实现插USB自动连接，不需要扫码或选择连接模式，详见[USB自动连接](docs/USB自动连接-0.7.13.md)。继续支持[光电定位](docs/光电定位修复-0.7.12.md)、[赛后备份匹配](docs/赛后光电门备份匹配-0.7.11.md)、组次编辑与批量删除恢复。自动对时保留可复算依据；未知USB和相机固定延迟仍未校准，未宣称达到10ms，详见[精度说明](docs/自动对时与精度改进-0.7.10.md)。旧手机仍兼容备用连接；自动USB连接需要覆盖安装0.5.5。
+![现场计时的选手、组员、终点记录和成绩四格视图](docs/images/field-timing.png)
 
-## 能做什么
+- 在「赛事设置」核对当前赛事与目录，在「选手与队伍」核对号码。
+- 在「现场计时」选择阶段、勾选人员、核对 Timy3 精度与取整方式，再准备出发。
+- 点击「放大列表」检查名单。按 `Esc` 或点击「返回四格」恢复布局。
+- 在「成绩与历史」导出记录、备份赛事。两张截图均使用自动化测试生成的虚构选手与示例数据。
 
-| 工作 | 操作 |
-| --- | --- |
-| 多人共同起跑 | 勾选本组人员，收到一次 Timy3 START 后共同计时 |
-| 录像与监看 | iPhone 原生120fps采集，软件内实时监看，停录后自动补传原片 |
-| 人工判读 | 可调终点线，拖动与逐帧回放，全屏保留操作和时间 |
-| 时间计算 | 选定基准帧并固定历史 Timy3 时间，再按原片实际时间间隔计算后续帧 |
-| 成绩管理 | 按号码确认成绩、排名、导出、保留更正历史，支持未出发／未完成／取消资格 |
-| 光电备份 | 独立保存终点事件，裁判明确确认后才采用备份成绩 |
+</details>
 
-## 一组比赛怎样完成
+### 终点判读
 
-1. **连接**：Timy3 通过USB接电脑，手机App扫描电脑当前二维码配对。手机可用USB有线网络，也可用同一局域网；无需互联网。
-2. **准备**：在「现场计时」找人并勾选，核对小数位与取整方式，准备整组、进入待发令。
-3. **起跑与录像**：Timy3 START共同起跑；选手接近终点时，手机手动开启相机，整组连续录像。
-4. **选帧**：停录并同步后，在「录像回放」选定开始画面，再逐人选择撞线画面、保存判读。
-5. **确认**：核对号码和用时，确认成绩计入排名。未处理记录可保留待复核，继续下一组。
+1. 连接 [iPhone 客户端](mobile/ios/Native120Probe)，核对组次与原片同步状态。
+2. 在「现场计时」将光电或手动 STOP 记录匹配给选手。进入「终点判读」选择本组录像和选手。
+3. 点击「光电定位」或「手动 STOP 定位」，也可按 `G`。用 `←` / `→` 逐帧核对，按住 `Shift` 每次跳十帧。
+4. 核对开始画面、撞线帧、号码和用时，再确认成绩。手动 STOP 只提供定位参考，定位操作不会自动采用备份成绩。
 
-完整步骤见[操作指南](docs/操作指南.md)。
+**精度说明**　120 fps 的标称帧间隔约为 8.33 毫秒。视频用时按[原片时间戳与历史计时基准](docs/固定基准视频计时-0.6.0.md)计算。系统尚未通过 0.01 秒端到端[实测验收](docs/精度验证.md)。
 
-## 计时精度的当前状态
+## 安装与参与开发
 
-**视频计时精度尚未通过端到端验收，不宣称已达到0.01秒。** 120fps每帧约8.33ms，仍需计入相机、同步、USB和选帧误差。当前没有实测达标配置，视频自动确认保持关闭；模拟成绩不进入正式排名。
-
-人工视频时间采用 **基准帧对应的历史电计时间＋原片实际时间差**，不以网络消息到达或监看画面的延迟计时。光电备份保留独立来源。详见[固定基准视频计时](docs/固定基准视频计时-0.6.0.md)与[精度验证](docs/精度验证.md)。
-
-## 安装、源码与开发
-
-| 部分 | 当前实现 |
-| --- | --- |
-| 电脑 | Windows x64、C#、WPF、.NET10、SQLite |
-| Timy3 接收 | 独立 .NET Framework4.8 x64 进程，官方USB库 |
-| 手机 | iPhone 原生App0.5.5，AVFoundation采集与原片时间戳 |
-| 通信 | 本地HTTPS／WebSocket，USB连接可由Apple设备以太网承载 |
-| 数据 | 本机保存原片、截图、起跑记录、判读和成绩历史 |
-
-[安装与构建说明](docs/安装与构建.md)列明安装包获取现状、开发环境、Timy3 SDK导入、测试与打包步骤。仓库提供源码与构建脚本，**尚未发布公开的Windows安装包**。
-
-自动化覆盖核心计时、SQLite／HTTP、WPF列表与操作、内嵌监看、浏览器原片判读和iOS构建。自动化通过不等于真机现场与10ms精度验收；各版本验证范围见[版本记录](CHANGELOG.md)及[文档目录](docs/README.md)。
-
-旧的 `mobile/android` 与 `mobile/ios/FinishCamera` 为早期参考实现；当前iPhone客户端位于 [Native120Probe](mobile/ios/Native120Probe)。
+- **现场人员**　请从团队取得对应安装包或查看 [Releases](https://github.com/xuzerui6/obstacle-timer/releases)。GitHub 源码 ZIP 不含可直接运行的安装包和 Timy3 官方库。升级前请离线备份整个赛事目录。
+- **开发人员**　先看[开发交接](docs/开发交接.md)。桌面端采用 WPF、.NET 10、SQLite 和 WebView2，Timy3 由独立的 .NET Framework 4.8 进程接收。开发环境、SDK 导入和打包步骤见[安装与构建](docs/安装与构建.md)。
+- **版本识别**　当前 Windows 工程版本仍为 `0.7.15`，iOS 工程为 `0.5.6 (16)`。本次主线更新未另发安装包，复现问题时请附提交号、比赛阶段和操作步骤，避免上传真实赛事库、原片或配对信息。

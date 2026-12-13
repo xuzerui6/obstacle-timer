@@ -58,6 +58,23 @@ reviewFinishEvent.RunId = reviewRun.Id;
 reviewFinishEvent.Impulse = reviewFinish with { ConnectionId = "reconnected" };
 Check(reviewEngine.ReviewPhotocellDeviceUs(reviewHeat, reviewRun) == null,
     "review navigation refuses a photocell from another device connection");
+var manualStop = Impulse("0001 C1M 12:00:02.0000 00");
+reviewFinishEvent.Impulse = manualStop;
+reviewRun.BackupManual = true;
+Check(reviewEngine.ReviewPhotocellNavigation(reviewHeat, reviewRun).ManualStopDeviceUs == null,
+    "a new manual stop cannot substitute for the runner's bound event");
+reviewRun.FinishEventId = manualStop.EventId;
+var manualJump = reviewEngine.ReviewPhotocellNavigation(reviewHeat, reviewRun);
+Check(manualJump.ManualStopDeviceUs == manualStop.DeviceTimeUs && manualJump.DeviceUs == null && manualJump.BlockReason == null,
+    "C1M provides a separate one-click video reference without creating a photocell result");
+reviewFinishEvent.Impulse = manualStop with { ConnectionId = "other" };
+Check(reviewEngine.ReviewPhotocellNavigation(reviewHeat, reviewRun).ManualStopDeviceUs == null,
+    "manual STOP refuses a different connection");
+reviewFinishEvent.Impulse = manualStop with { DeviceTimeUs = manualStop.DeviceTimeUs + 10000 };
+Check(reviewEngine.ReviewPhotocellNavigation(reviewHeat, reviewRun).ManualStopDeviceUs == null,
+    "manual STOP refuses a mismatching backup time");
+reviewRun.BackupManual = false;
+reviewRun.FinishEventId = reviewFinish.EventId;
 reviewFinishEvent.Impulse = reviewFinish with { Manual = true };
 Check(reviewEngine.ReviewPhotocellDeviceUs(reviewHeat, reviewRun) == null,
     "review navigation refuses manual triggers");

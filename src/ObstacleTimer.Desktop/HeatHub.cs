@@ -9,7 +9,8 @@ public sealed partial class TimingHub
 {
     private JsonElement? HeatView(Heat? h) => h == null ? null : JsonSerializer.SerializeToElement(
         new { heat = h, runs = Engine.Members(h).ToArray() }, Wire.Json);
-    public Heat PrepareHeat(string[] athletes, string name, TimingProfile profile, string authority = "camera-primary") => Mutate("heatPrepared", () => Engine.PrepareHeat(athletes, name, profile, false, authority));
+    public Heat PrepareHeat(string[] athletes, string name, TimingProfile profile, string authority = "camera-primary", HeatPhase phase = HeatPhase.Legacy) =>
+        Mutate("heatPrepared", () => Engine.PrepareHeat(athletes, name, profile, false, authority, phase));
     public void ArmHeat(string id) => Mutate("heatArmed", () => { Engine.ArmHeat(id); return true; });
     public void AssignFinish(string heat, string finish, string run, int version, string note) => Mutate("finishAssigned", () => { Engine.AssignFinish(heat, finish, run, version, note); return true; });
     public void UnassignFinish(string heat, string finish, int version, string note) => Mutate("finishUnassigned", () => { Engine.UnassignFinish(heat, finish, version, note); return true; });

@@ -57,6 +57,10 @@ internal static class NativeWorkflowTests
             var frames = new {cameraMappingVerified=true,framePtsUs=new long[]{0,8333,50000,9_000_000},frameClientUs=new[]{client,client+8333,client+50000,client+9_000_000}};
             await Register(recording);
             await Upload("video",new byte[]{1,2,3,4,5,6});
+            var library = JsonSerializer.Deserialize<JsonElement>(await http.GetStringAsync(
+                $"/api/native-view/recordings?reviewLibrary=1&heatId={heat.Id}"),Wire.Json);
+            check(library[0].GetProperty("heatId").GetString()==heat.Id &&
+                !library[0].GetProperty("automatic").GetBoolean(), "official recording retains its competition heat in the replay library");
             await Upload("frames",frames);
             var map = Map(samples);
             await Upload("alignment",new{version=3,sessionId=heat.SessionId,clockEpoch=epoch,clockImplementation="fixture-auto-v1",
