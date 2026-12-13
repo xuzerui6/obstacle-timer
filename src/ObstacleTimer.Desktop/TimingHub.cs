@@ -20,7 +20,7 @@ public sealed partial class TimingHub : IAsyncDisposable
 {
     private readonly object gate = new();
     private readonly Store store;
-    private readonly LocalCertificates certificates;
+    private readonly LocalCertificates? certificates;
     private readonly ConcurrentDictionary<string, string> tokens = new();
     private readonly ConcurrentDictionary<string, PhoneSocket> sockets = new();
     private readonly ConcurrentDictionary<string, SemaphoreSlim> uploadLocks = new();
@@ -37,6 +37,7 @@ public sealed partial class TimingHub : IAsyncDisposable
     public int Port { get; }
     public int HttpsPort => Port + 1;
     public bool Simulation { get; }
+    public bool DesktopPreview { get; }
     public string ComputerId { get; }
     public string DataDirectory => store.DirectoryPath;
     public string LastError { get; private set; } = "";
@@ -48,9 +49,9 @@ public sealed partial class TimingHub : IAsyncDisposable
             c.DeviceId == start.DeviceId && c.ConnectionId == start.ConnectionId && c.Source == start.Source)
             .OrderByDescending(c => c.HostUs).FirstOrDefault();
     }
-    public TimingHub(string directory, int port = 8765, bool simulation = false)
+    public TimingHub(string directory, int port = 8765, bool simulation = false, bool desktopPreview = false)
     {
-        Port = port; Simulation = simulation; Engine = new RaceEngine(Wire.Id());
+        Port = port; DesktopPreview = desktopPreview; Simulation = simulation || desktopPreview; Engine = new RaceEngine(Wire.Id());
         Engine.RigFingerprint = RigId();
         store = new Store(directory); store.Load(Engine);
         LoadNativeTransferCheckpoints();
@@ -76,7 +77,7 @@ public sealed partial class TimingHub : IAsyncDisposable
         PurgeExpiredDeletedHeats();
         store.Save(Engine, "hostStarted", new { Engine.SessionId });
         purgeTimer = new System.Threading.Timer(_ => { lock (gate) PurgeExpiredDeletedHeats(); }, null, TimeSpan.FromHours(1), TimeSpan.FromHours(1));
-        certificates = new LocalCertificates(directory);
+        if (!DesktopPreview) certificates = new LocalCertificates(directory);
     }
     public static string[] Addresses() => NetworkInterface.GetAllNetworkInterfaces()
         .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType != NetworkInterfaceType.Loopback)
@@ -219,6 +220,12 @@ public sealed partial class TimingHub : IAsyncDisposable
     }
     public async Task StartAsync()
     {
+        if (DesktopPreview)
+        {
+            Engine.TimyOnline = true;
+            return;
+        }
+        var tls = certificates ?? throw new InvalidOperationException("本机 HTTPS 证书尚未初始化");
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
         builder.Logging.AddConsole().SetMinimumLevel(LogLevel.Error);
@@ -228,12 +235,12 @@ public sealed partial class TimingHub : IAsyncDisposable
             {
                 // Regression hosts never need LAN access or a Windows public-network prompt.
                 options.Listen(IPAddress.Loopback, Port);
-                options.Listen(IPAddress.Loopback, HttpsPort, endpoint => endpoint.UseHttps(certificates.Server));
+                options.Listen(IPAddress.Loopback, HttpsPort, endpoint => endpoint.UseHttps(tls.Server));
             }
             else
             {
                 options.ListenAnyIP(Port);
-                options.ListenAnyIP(HttpsPort, endpoint => endpoint.UseHttps(certificates.Server));
+                options.ListenAnyIP(HttpsPort, endpoint => endpoint.UseHttps(tls.Server));
             }
         });
         builder.Services.Configure<Microsoft.AspNetCore.Server.Kestrel.Core.KestrelServerOptions>(o => o.Limits.MaxRequestBodySize = 8 * 1024 * 1024);
@@ -291,8 +298,8 @@ public sealed partial class TimingHub : IAsyncDisposable
         server.MapGet("/", () => Results.Redirect("/setup"));
         server.MapGet("/favicon.ico", () => Results.NoContent());
         server.MapGet("/setup", (HttpContext c) => Results.Content(LocalCertificates.SetupHtml(c.Request.Host.Host, HttpsPort), "text/html; charset=utf-8"));
-        server.MapGet("/camera-ca.cer", () => Results.File(certificates.Root.RawData, "application/x-x509-ca-cert", "camera-ca.cer"));
-        server.MapGet("/camera-ca.mobileconfig", () => Results.File(certificates.AppleProfile(), "application/x-apple-aspen-config", "camera-ca.mobileconfig"));
+        server.MapGet("/camera-ca.cer", () => Results.File(tls.Root.RawData, "application/x-x509-ca-cert", "camera-ca.cer"));
+        server.MapGet("/camera-ca.mobileconfig", () => Results.File(tls.AppleProfile(), "application/x-apple-aspen-config", "camera-ca.mobileconfig"));
         if (!Directory.Exists(webRoot))
             server.MapGet("/phone/{**path}", () => Results.Content("手机网页尚未构建，请使用完整安装包或先构建 web/phone。", "text/plain; charset=utf-8", statusCode: 503));
         server.MapPost("/api/pair", async (HttpContext ctx) =>
@@ -339,7 +346,8 @@ public sealed partial class TimingHub : IAsyncDisposable
 
     private void ValidatePhoneBinding(string device)
     {
-        if (Engine.ActiveHeat is { } heat && heat.DeviceId != device) throw new DomainException("已有手机绑定当前组次");
+        if (Engine.ActiveHeat is { Phase: not HeatPhase.Qualification } heat && heat.DeviceId != device)
+            throw new DomainException("已有手机绑定当前组次");
         // Closed heat members and prior-session pending records retain their owner,
         // but must not reserve the finish phone for a new competition.
         if (Engine.Runs.Any(r => r.HeatId == null && r.SessionId == Engine.SessionId && !r.IsTerminal && r.DeviceId != null && r.DeviceId != device))
@@ -637,7 +645,7 @@ public sealed partial class TimingHub : IAsyncDisposable
         try{usbHelper?.StandardInput.Close();if(usbHelper is {HasExited:false})usbHelper.Kill(true);}catch(InvalidOperationException){}
         if(usbHelperTask!=null){try{await usbHelperTask;}catch(OperationCanceledException){}}
         purgeTimer?.Dispose();
-        store.Dispose(); certificates.Dispose(); lifetime.Dispose();
+        store.Dispose(); certificates?.Dispose(); lifetime.Dispose();
     }
     private sealed record PairRequest(string Secret, string DeviceId);
     private sealed class PhoneSocket(WebSocket socket,bool usb=false)

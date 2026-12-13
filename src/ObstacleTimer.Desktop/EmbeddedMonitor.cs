@@ -74,7 +74,17 @@ public sealed class EmbeddedMonitor : UserControl, IDisposable
     public async Task PauseAsync(){if(browser?.CoreWebView2!=null)try{await browser.ExecuteScriptAsync("window.obstacleMonitor?.pause()?.catch(()=>{})");}catch{}}
     private string desiredMode="live";private string? desiredHeat;
     public async Task ShowModeAsync(string mode,string? heat){desiredMode=mode;desiredHeat=heat;await OpenAsync();await ApplyModeAsync();}
-    private async Task ApplyModeAsync(){if(browser?.CoreWebView2==null)return;string mode=System.Text.Json.JsonSerializer.Serialize(desiredMode),heat=System.Text.Json.JsonSerializer.Serialize(desiredHeat);try{await browser.ExecuteScriptAsync($"window.obstacleMonitor?.setMode({mode}); if({heat})window.obstacleMonitor?.setHeat({heat})");}catch{}}
+    private async Task ApplyModeAsync()
+    {
+        if (browser?.CoreWebView2 == null) return;
+        string mode = JsonSerializer.Serialize(desiredMode);
+        string heat = JsonSerializer.Serialize(desiredHeat ?? "");
+        try
+        {
+            await browser.ExecuteScriptAsync($"window.obstacleMonitor?.setMode({mode}); if ({mode} === 'review') window.obstacleMonitor?.setHeat({heat});");
+        }
+        catch { }
+    }
     public async Task<bool> SaveDraftAsync(){
         var current=browser;if(current?.CoreWebView2==null)return true;
         try{await current.ExecuteScriptAsync("if(window.obstacleMonitor)window.obstacleMonitor.checkpoint();else window.__draftCheckpoint=1");

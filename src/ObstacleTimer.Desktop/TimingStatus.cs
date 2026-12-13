@@ -107,7 +107,7 @@ public sealed partial class TimingHub
     private IReadOnlyList<ReviewTodo> ReviewListFor(Heat? heat)
     {
         var todo = new List<ReviewTodo>();
-        if (heat == null || heat.Deleted) return todo.AsReadOnly();
+        if (heat == null || heat.Deleted || heat.Phase == HeatPhase.Qualification) return todo.AsReadOnly();
         foreach (var runner in Engine.Members(heat))
         {
             if (runner.State is RunState.Dns or RunState.Dnf or RunState.Dsq or RunState.Cancelled) continue;
@@ -121,7 +121,7 @@ public sealed partial class TimingHub
 
     private CaptureStatus? CaptureFor(Heat? heat, NativeRecording? recording, NativeCaptureState[] captures, long now)
     {
-        if (heat == null && recording == null) return null;
+        if (heat?.Phase == HeatPhase.Qualification || heat == null && recording == null) return null;
         string device = recording?.DeviceId ?? heat!.DeviceId;
         string session = recording?.SessionId ?? heat!.SessionId;
         var matching = captures.Where(row => row.DeviceId == device && row.SessionId == session);

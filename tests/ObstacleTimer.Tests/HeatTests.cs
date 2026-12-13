@@ -29,6 +29,38 @@ internal static class HeatTests
         Heat Prepare(RaceEngine e) => e.PrepareHeat(e.Athletes.Select(a => a.Id), "集体组", cut, true, "timy-device");
         void Ready(RaceEngine e, Heat h) => e.SetRecordingReady(new(h.Id, "recording-"+h.Id, "phone", "video/webm", 30, 1280, 720, 1));
         TimingImpulse Event(string raw, long host = 1_000_000_000, string connection = "usb-session") => TimyParser.Parse(raw, "timy1", connection, host)!;
+        var phaseEngine = New(2);
+        phaseEngine.OnlinePhone = null;
+        reject(() => phaseEngine.PrepareHeat(["a0", "a1"], "资格赛", cut, phase: HeatPhase.Qualification),
+            "qualifying runs require one athlete at a time");
+        var qualifying = phaseEngine.PrepareHeat(["a0"], "资格赛", cut, phase: HeatPhase.Qualification);
+        check(qualifying.FinishAuthority == "timy-device" && qualifying.DeviceId.Length == 0 &&
+            !qualifying.RequireRecordingBeforeStart, "qualification can be prepared without a phone or recording");
+        phaseEngine.ArmHeat(qualifying.Id);
+        phaseEngine.OnImpulse(Event("0001 C0 09:00:00.00 00"));
+        phaseEngine.OnImpulse(Event("0002 C1 09:00:42.15 00"));
+        var qualifier = phaseEngine.Members(qualifying).Single();
+        phaseEngine.AssignFinish(qualifying.Id, qualifying.Finishes.Single().Id, qualifier.Id, qualifying.Version, "");
+        phaseEngine.CloseHeat(qualifying.Id, qualifying.Version);
+        check(qualifier.State == RunState.Confirmed && qualifier.ElapsedUs == 42_150_000 &&
+            qualifying.State == HeatState.Closed && !qualifying.RecordingStopped && !qualifying.StopRecordingRequested,
+            "Timy3 alone produces and closes a qualifying result");
+        foreach (var stage in new[] { HeatPhase.Knockout, HeatPhase.MixedTeam })
+        {
+            var videoStage = New(2);
+            videoStage.OnlinePhone = null;
+            reject(() => videoStage.PrepareHeat(["a0", "a1"], "视频组", cut, phase: stage),
+                $"{stage} needs an assigned finish phone");
+            videoStage.OnlinePhone = "phone";
+            var group = videoStage.PrepareHeat(["a0", "a1"], "视频组", cut, finishAuthority: "timy-device", phase: stage);
+            videoStage.ArmHeat(group.Id);
+            videoStage.OnImpulse(Event("0001 C0 09:05:00.00 00"));
+            videoStage.OnImpulse(Event("0002 C1 09:05:42.15 00"));
+            var runner = videoStage.Members(group).First();
+            videoStage.AssignFinish(group.Id, group.Finishes.Single().Id, runner.Id, group.Version, "");
+            check(group.FinishAuthority == "camera-primary" && runner.ElapsedUs == null && runner.BackupElapsedUs == 42_150_000,
+                $"{stage} retains the photocell as backup pending video confirmation");
+        }
         var e = New(100); var h = Prepare(e);
         reject(() => e.PrepareHeat(["a0"], "重复组", cut), "cannot run two heats concurrently");
         reject(() => e.ArmHeat(h.Id), "group cannot arm before saved recording chunk");

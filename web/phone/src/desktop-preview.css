@@ -67,3 +67,56 @@
 #one-key-review{background:#305944;border-color:#83be77;font-weight:700}
 #replay-player.is-fullscreen #one-key-review{flex:none;white-space:nowrap}
 #replay-player.is-fullscreen #judge-receipts{display:flex;flex-wrap:wrap;column-gap:12px}
+
+.heat-judging-status {
+ display:grid;
+ grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));
+ gap:8px 16px;
+ margin:0;
+ padding:9px 12px;
+ background:#eef4fc;
+ color:#142b49;
+ border-bottom:1px solid #aec5e3;
+}
+.heat-judging-status dt {font-size:12px;color:#415b79}
+.heat-judging-status dd {margin:2px 0 0;font-weight:650;font-variant-numeric:tabular-nums}
+#replay-heat {min-width:0;overflow-wrap:anywhere}
+#replay-player:has(.heat-judging-status:not([hidden])) .judging-roster {
+ background:#f7faff;
+ color:#142b49;
+ border-color:#aec5e3;
+ padding:10px;
+}
+#replay-player:has(.heat-judging-status:not([hidden])) #judging-roster button {
+ min-height:40px;
+ background:#fff;
+ color:#183554;
+ border-color:#b4c6dc;
+ border-inline-start-color:#a3661c;
+}
+#replay-player:has(.heat-judging-status:not([hidden])) #judging-roster button[data-state="待采用"] {border-inline-start-color:#236bc4}
+#replay-player:has(.heat-judging-status:not([hidden])) #judging-roster button[data-state="已采用"] {border-inline-start-color:#2d765b}
+#replay-player:has(.heat-judging-status:not([hidden])) #judging-roster button[aria-pressed=true] {
+ background:#dbeaff;
+ border-color:#236bc4;
+}
+#replay-player:has(.heat-judging-status:not([hidden])) #judging-roster button:focus-visible {outline:2px solid #124d9a;outline-offset:-3px}
+#replay-player:has(.heat-judging-status:not([hidden])) #adopt-review:not(:disabled) {
+ background:#1b60b0;
+ border-color:#9cc6ff;
+}
+#replay-player:has(.heat-judging-status:not([hidden])) #player-settings-toggle {display:inline-block}
+#replay-player:has(.heat-judging-status:not([hidden])):not(.show-view-options) :is(.frame-setting,.line-controls,#reload-timing) {display:none}
+#review-frame,#judging-roster button {transition:transform 120ms ease}
+#review-frame:active:not(:disabled),#judging-roster button:active {transform:scale(.98)}
+#replay-player.is-fullscreen #review-frame {flex:none;white-space:nowrap}
+@media (max-width:550px) {
+ #replay-player.is-fullscreen .heat-judging-status {display:none}
+ #replay-player:not(.is-fullscreen):has(.heat-judging-status:not([hidden])) .replay-picture {grid-template-columns:1fr}
+ #replay-player:not(.is-fullscreen):has(.heat-judging-status:not([hidden])) .judging-roster {contain:none}
+ #replay-player:has(.heat-judging-status:not([hidden])) #judging-roster button,#review-frame {min-height:44px}
+}
+@media (prefers-reduced-motion:reduce) {
+ #review-frame,#judging-roster button {transition:none}
+ #review-frame:active:not(:disabled),#judging-roster button:active {transform:none}
+}

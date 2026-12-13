@@ -36,6 +36,7 @@ public sealed partial class Store : IDisposable
         cmd.Transaction=migration;
         cmd.CommandText = """
             CREATE TABLE IF NOT EXISTS athletes(id TEXT PRIMARY KEY, json TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS competition_information(id TEXT PRIMARY KEY, json TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, json TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY, created TEXT NOT NULL, kind TEXT NOT NULL, json TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS evidence(id TEXT NOT NULL, kind TEXT NOT NULL, run_id TEXT NOT NULL,

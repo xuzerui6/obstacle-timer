@@ -106,6 +106,7 @@ public sealed partial class TimingHub
     }
     private object UsbBootstrap(JsonElement request)
     {
+        var tls = certificates ?? throw new InvalidOperationException("USB 自动配对需要本机 HTTPS 证书");
         string device=request.TryGetProperty("deviceId",out var d)?d.GetString()??"":"";
         if(!SafeId(device))return new{status="invalid-identity"};
         lock(gate)
@@ -127,8 +128,8 @@ public sealed partial class TimingHub
                 return new{status="connected"};
             return new{status="offer",connection=new{version=1,deviceId=device,server=lease.Server,token=lease.Token,
                 bootstrapId=lease.Id,computerId=ComputerId,sessionId=Engine.SessionId,
-                rootCertificate=Convert.ToBase64String(certificates.Root.RawData),
-                serverCertificate=Convert.ToBase64String(certificates.Server.RawData)}};
+                rootCertificate=Convert.ToBase64String(tls.Root.RawData),
+                serverCertificate=Convert.ToBase64String(tls.Server.RawData)}};
         }
     }
     private static string UsbStatusText(string code)=>code switch{
