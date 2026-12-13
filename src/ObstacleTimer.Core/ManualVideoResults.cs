@@ -87,37 +87,29 @@ public sealed partial class RaceEngine
         r.Revisions.Add(revision);r.Start=h.Start;r.State=RunState.Pending;r.OfficialSource="pending";r.SourceReviewRequired=true;
         h.Version++;Audit(h,"manualRunnerRestored",note);return revision;
     }
-    public sealed record PhotocellNavigation(long? DeviceUs,string? BlockReason);
+    public sealed record PhotocellNavigation(long? DeviceUs,string? BlockReason, long? ManualStopDeviceUs = null);
     public long? ReviewPhotocellDeviceUs(Heat heat,RaceRun run)=>ReviewPhotocellNavigation(heat,run).DeviceUs;
-    public PhotocellNavigation ReviewPhotocellNavigation(Heat heat, RaceRun run) =>
-        ReviewFinishNavigation(heat, run, false);
-
-    // A manual STOP can guide qualification playback, never serve as a photocell result.
-    public PhotocellNavigation QualificationReplayNavigation(Heat heat, RaceRun run) =>
-        heat.Phase == HeatPhase.Qualification && !heat.Deleted
-            ? ReviewFinishNavigation(heat, run, true)
-            : new(null, "仅限资格赛录像回放");
-
-    private PhotocellNavigation ReviewFinishNavigation(Heat heat, RaceRun run, bool allowManualStop)
+    public PhotocellNavigation ReviewPhotocellNavigation(Heat heat, RaceRun run)
     {
         PhotocellNavigation Missing(string reason)=>new(null,reason);
         if(run.HeatId!=heat.Id||run.SessionId!=heat.SessionId)return Missing("选手与当前录像不属于同一组，请重新选择。");
         if(run.State is RunState.Dns or RunState.Dnf or RunState.Dsq or RunState.Cancelled)return Missing("该选手处于未出发、未完成或取消状态，请先核对并明确恢复。");
-        if(run.FinishEventId is not { } finishId)return Missing("请先在现场计时页，把光电门备份记录匹配给当前选手。");
+        if(run.FinishEventId is not { } finishId)return Missing("请先在现场计时页，将光电门或手动 STOP 记录匹配给当前选手。");
         if(heat.Start is not { } start||run.Start?.EventId!=start.EventId)return Missing("缺少本组共同起跑记录，请核对组次。");
         var finish = heat.Finishes.Find(item => item.Id == finishId);
         if(finish==null||finish.Ignored||finish.RunId!=run.Id)return Missing("备份记录已撤销或归属不符，请重新匹配。");
         var impulse = finish.Impulse;
-        if(impulse is not { Channel:"C1",Manual:false } &&
-            !(allowManualStop && impulse is { Channel:"C1M",Manual:true }))return Missing("该备份来自手动STOP，不能作为光电门定位；请手动选择撞线画面。");
+        if (impulse is not ({ Channel: "C1", Manual: false } or { Channel: "C1M", Manual: true }))
+            return Missing("终点通道或手动STOP标记不一致，请核对记录。");
         if(finish.Issue.Length!=0)return Missing("备份记录存在设备异常，无法自动定位，请手动核对画面。");
         if(impulse.DeviceId!=start.DeviceId||impulse.ConnectionId!=start.ConnectionId||impulse.Source!=start.Source)
-            return Missing("光电门与起跑的设备连接不同，无法自动定位，请手动核对画面。");
+            return Missing("终点与起跑的设备连接不同，无法自动定位，请手动核对画面。");
         if(impulse.DeviceTimeUs<=start.DeviceTimeUs)return Missing("备份终点早于起跑或跨午夜，需人工核对画面。");
         var elapsed = impulse.DeviceTimeUs - start.DeviceTimeUs;
         if(elapsed>=86_400_000_000L||heat.FinishAuthority=="camera-primary"&&run.BackupElapsedUs!=elapsed)
             return Missing("备份用时与原始事件不符，请重新核对匹配。");
-        return new(impulse.DeviceTimeUs,null);
+        // A manual stop can guide playback but is never exposed as a photocell result.
+        return impulse.Manual ? new(null, null, impulse.DeviceTimeUs) : new(impulse.DeviceTimeUs, null);
     }
 
     public ResultRevision AdoptManualBackup(ManualResultCommand command)

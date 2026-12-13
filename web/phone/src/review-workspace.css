@@ -7,11 +7,15 @@ html:has(body.review-mode), body.review-mode {
 .review-mode #draft-status:empty{display:none}
 .review-mode .workspace-content,.review-mode #review-panel{min-height:0;height:100%}
 .review-mode #original-position{accent-color:var(--blue)}
-.review-mode #replay-player:not(.is-fullscreen) #replay-time-hud{display:none}
+.review-mode #replay-player:not(.is-fullscreen):has(#original-review:not([hidden])) #replay-time-hud{display:none}
+.review-mode #review-panel.qualification-replay :is(#photocell-frame,#zero-frame){display:none!important}
+.review-mode #replay-player .judging-roster #judging-roster:not(:has(#current-frame-time)){max-height:35%;overflow-y:auto;grid-template-columns:repeat(2,minmax(0,1fr))}
+.review-mode #replay-player :is(#original-play,#adopt-review,#one-key-review,#manual-save):enabled{background:var(--blue);color:white;border-color:var(--blue);text-align:center;font-weight:600}
+.review-mode #replay-player :is(#original-play,#adopt-review,#manual-save,#one-key-review):hover:enabled{background:#093998;color:white}
+.review-mode #judging-roster #qualification-saved{background:#edf9f3;color:#09673f;border:1px solid #bde7d0}
 .review-mode #replay-player #replay-time-hud{color:white}
 .review-mode #replay-player #original-review{flex-shrink:0}
 .review-mode #review-panel #replay-player:has(.heat-judging-status:not([hidden])) .judging-roster{contain:size}
-.review-mode #replay-player .judging-roster #judging-roster:not(:has(#qualification-save)){max-height:35%;overflow-y:auto;grid-template-columns:repeat(2,minmax(0,1fr))}
 .review-mode #replay-player :is(#runner-status,#manual-blocker,#video-zero-status){color:#914112}
 .review-mode .library.expanded{max-height:45dvh;overflow:auto}
 .review-mode .library.expanded #recordings{order:3}
@@ -22,13 +26,11 @@ html:has(body.review-mode), body.review-mode {
 .review-mode .library .selected-clip button:first-of-type{border-color:var(--blue)}
 .review-mode #replay-player .quick-judge label{flex-wrap:nowrap;white-space:nowrap}
 .review-mode #replay-player .quick-judge #manual-note{display:block}
-.review-mode #qualification-message[data-error]{color:#a72323}
 .review-mode #replay-player .quick-judge #one-key-review{white-space:normal}
 .review-mode #replay-player .quick-judge #manual-save{grid-column:1}
 .review-mode #replay-player .quick-judge #adopt-review{grid-column:2;grid-row:5}
 .review-mode #replay-player .quick-judge #manual-save{grid-row:5}
 .review-mode #replay-player .quick-judge #manual-save,.review-mode #replay-player .quick-judge #adopt-review{padding:5px 2px;font-size:13px}
-.review-mode #replay-player #qualification-message{font-size:12px}
 .review-mode dialog:not(#closing-dialog){margin:auto}
 .review-mode dialog::backdrop{background:#10213a70}
 .review-mode main>header,.review-mode #review-guide,.review-mode .library h2{display:none}
@@ -41,9 +43,6 @@ html:has(body.review-mode), body.review-mode {
 .review-mode #replay-player .player-messages :is(#manual-blocker,#video-zero-status){font-size:12px}
 .review-mode #judging-roster button:not(.review-metric) small{display:block}
 .review-mode #judging-roster button:not(.review-metric){font-size:13px}
-.review-mode #replay-player #qualification-save{font-size:14px}
-.review-mode #judging-roster #qualification-message[data-error]{color:#ae2929}
-.review-mode #replay-player .judging-roster:has(#qualification-save){scrollbar-width:thin}
 .review-mode #replay-player #original-review .timeline-label{flex-wrap:nowrap}
 .review-mode #replay-player .frame-tools .button-row>button{white-space:nowrap}
 .review-mode #review-panel .adoption{margin-bottom:8px}
@@ -51,7 +50,6 @@ html:has(body.review-mode), body.review-mode {
 .review-mode .library.expanded #switch-live{display:inline-block}
 .review-mode .library .recording-row button{font-size:13px}
 .review-mode .library #recording-status{flex:1;min-width:78px}
-.review-mode #replay-player .judging-roster:has(#qualification-save) #judging-roster{max-height:none}
 .review-mode #replay-player .quick-judge #one-key-toggle[aria-pressed=true]{background:#eaf1ff;border-color:#89adec;color:#1043ac}
 .review-mode #replay-player .quick-judge input{padding:4px 6px}
 .review-mode #replay-player .quick-judge #manual-note{min-width:0}
@@ -108,13 +106,7 @@ html:has(body.review-mode), body.review-mode {
 .review-mode #judging-roster .review-metric small{color:var(--muted);line-height:1.3}
 .review-mode #judging-roster .review-metric strong{font:600 21px/1.25 Consolas,monospace;font-variant-numeric:tabular-nums}
 .review-mode #current-frame-time strong{color:var(--blue)}
-.review-mode #judging-roster #qualification-saved{background:#edf9f3;color:#09673f;border:1px solid #bde7d0}
-.review-mode #judging-roster #qualification-save,.review-mode #replay-player :is(#original-play,#adopt-review,#one-key-review,#manual-save):enabled{
- background:var(--blue);color:white;border-color:var(--blue);text-align:center;font-weight:600
-}
-.review-mode #replay-player :is(#qualification-save,#original-play,#adopt-review,#manual-save,#one-key-review):hover:enabled{background:#093998;color:white}
 .review-mode #replay-player #photocell-frame{color:var(--blue);background:#eaf1ff;border-color:#c8d9fd}
-.review-mode #qualification-message{color:var(--muted);line-height:1.45}
 .review-mode #replay-player .quick-judge{display:grid;grid-template-columns:1fr 1fr;align-items:stretch;gap:6px;padding:8px 0 0;border-color:var(--line);overflow:visible}
 .review-mode #replay-player .quick-judge>*{min-width:0;max-width:100%;width:100%;grid-column:1/-1;white-space:normal;overflow-wrap:anywhere}
 .review-mode #replay-player .quick-judge :is(#bib-search,#one-key-toggle){grid-column:auto;grid-row:1}
@@ -122,7 +114,7 @@ html:has(body.review-mode), body.review-mode {
 .review-mode #one-key-toggle[aria-pressed=true]{background:#eaf1ff;color:var(--blue)}
 .review-mode #replay-player .player-messages{padding:0;overflow-wrap:anywhere}
 .review-mode #replay-player .player-messages p{line-height:1.45;font-size:12px;margin:2px 0}
-.review-mode :is(#manual-status,#adoption-status,#replay-location){color:#126549}
+.review-mode :is(#manual-status,#adoption-status){color:#126549}
 .review-mode :is(#runner-status,#manual-blocker,#video-zero-status){color:#9b4017}
 .review-mode #replay-player #original-review{border-top:1px solid var(--line);max-height:46dvh;overflow:auto}
 .review-mode #replay-player .frame-tools{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;align-items:center;padding:6px 12px}

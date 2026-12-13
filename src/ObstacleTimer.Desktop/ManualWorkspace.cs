@@ -20,7 +20,7 @@ public sealed partial class TimingHub
             display = r.ElapsedUs is long us ? r.Profile?.Format(us) : null,
             backupElapsedUs = r.BackupElapsedUs, rank = RaceEngine.RankOf(r, Engine.Runs.Where(x => x.HeatId == r.HeatId)),
             quality = r.Quality, adopted, latestReview = latest,
-            photocellDeviceUs=photocell.DeviceUs,photocellBlockReason=photocell.BlockReason };
+            photocellDeviceUs=photocell.DeviceUs,manualStopDeviceUs=photocell.ManualStopDeviceUs,photocellBlockReason=photocell.BlockReason };
     }
 
     private (string? Latest, ManualVideoProof? Adopted) ManualReviewProgress(RaceRun run) =>
@@ -109,7 +109,7 @@ public sealed partial class TimingHub
         MapReviewClosingCheck(app);
         app.MapGet("/api/native-view/heats",(HttpContext c)=>{
             if(!NativeViewer(c))return Results.StatusCode(403);
-            lock(gate)return Results.Json(Engine.Heats.Where(h=>!h.Deleted).Select(h=>new{h.Id,h.Name,h.State,h.Version,h.Phase,h.SessionId,hasStart=h.Start!=null}).ToArray(),Wire.Json);
+            lock(gate)return Results.Json(Engine.Heats.Where(h=>!h.Deleted && h.Phase != HeatPhase.Qualification).Select(h=>new{h.Id,h.Name,h.State,h.Version,h.Phase,h.SessionId,hasStart=h.Start!=null}).ToArray(),Wire.Json);
         });
         app.MapGet("/api/native-view/heats/{id}/manual-review",(string id,HttpContext c)=>{
             if(!NativeViewer(c))return Results.StatusCode(403);

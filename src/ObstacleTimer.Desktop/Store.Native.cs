@@ -174,34 +174,22 @@ public sealed partial class Store
         return cmd.ExecuteScalar() is string json ? JsonSerializer.Deserialize<TimingHub.QualificationCheck>(json, Wire.Json) : null;
     }
 
-    public void AddCheck(TimingHub.QualificationCheck check)
-    {
-        using var cmd = db.CreateCommand();
-        cmd.CommandText = "INSERT INTO qualification_checks VALUES($key,$id,$run,$json)";
-        cmd.Parameters.AddWithValue("$key", check.Request.RequestId);
-        cmd.Parameters.AddWithValue("$id", check.RecordingId);
-        cmd.Parameters.AddWithValue("$run", check.Request.RunId);
-        cmd.Parameters.AddWithValue("$json", JsonSerializer.Serialize(check, Wire.Json));
-        cmd.ExecuteNonQuery();
-    }
-
     public Dictionary<string,string> ReplayLinks()
     {
         using var cmd = db.CreateCommand();
-        cmd.CommandText = "SELECT id, heat_id FROM qualification_replays";
+        // Existing manual links take priority over earlier automatic review records.
+        cmd.CommandText = """
+            SELECT id, heat_id FROM qualification_replays
+            UNION ALL
+            SELECT recording_id, json_extract(json,'$.request.heatId')
+            FROM qualification_checks WHERE rowid IN
+                (SELECT MAX(rowid) FROM qualification_checks GROUP BY recording_id)
+            AND recording_id NOT IN (SELECT id FROM qualification_replays)
+            """;
         using var reader = cmd.ExecuteReader();
         var links = new Dictionary<string,string>();
         while (reader.Read()) links.Add(reader.GetString(0), reader.GetString(1));
         return links;
-    }
-
-    public void LinkReplay(string recording, string heat)
-    {
-        using var cmd = db.CreateCommand();
-        cmd.CommandText = "INSERT INTO qualification_replays VALUES($id,$heat) ON CONFLICT(id) DO UPDATE SET heat_id=$heat";
-        cmd.Parameters.AddWithValue("$id", recording);
-        cmd.Parameters.AddWithValue("$heat", heat);
-        cmd.ExecuteNonQuery();
     }
 
     public T? NativeLink<T>(string recording){using var cmd=db.CreateCommand();cmd.CommandText="SELECT json FROM native_recording_links WHERE id=$id";cmd.Parameters.AddWithValue("$id",recording);return cmd.ExecuteScalar() is string json?JsonSerializer.Deserialize<T>(json,Wire.Json):default;}

@@ -14,7 +14,6 @@ public sealed partial class TimingHub
         .Where(s=>Engine.Heats.Any(h=>h.Id==s.HeatId&&h.DeviceId==s.DeviceId&&h.SessionId==s.SessionId&&h.StopRecordingRequested)).Select(s=>(object)new{heatId=s.HeatId,captureId=s.CaptureId}).ToArray();}
     private void MapNativeLifecycle(WebApplication app)
     {
-        app.MapPost("/api/native-view/recordings/{id}/qualification-check", SaveQualificationCheck);
         app.MapPost("/api/native/capture-state",async(HttpContext c)=>{
             if(c.Request.ContentLength is not (>0 and <=16384))return Results.StatusCode(413);
             var state=await JsonSerializer.DeserializeAsync<NativeCaptureState>(c.Request.Body,Wire.Json,c.RequestAborted)??throw new DomainException("缺少录像状态");
@@ -56,6 +55,8 @@ public sealed partial class TimingHub
             var item = ReadNative(id);
             lock (gate)
             {
+                if (Engine.GetHeat(link.HeatId).Phase == HeatPhase.Qualification)
+                    throw new DomainException("资格赛使用 Timy3 计时，无需关联录像");
                 var replay = store.NativeLink<NativeRecordingLink>(id);
                 if (replay != null)
                 {
@@ -64,19 +65,6 @@ public sealed partial class TimingHub
                 }
                 if (item.HeatId != null || store.NativeRows<NativeManualReview>("nativeManualReview", id).Count > 0)
                     throw new DomainException("原片已有归属或判读，不能直接改组");
-            }
-            lock (gate)
-            {
-                var target = Engine.GetHeat(link.HeatId);
-                if (target.Phase == HeatPhase.Qualification)
-                {
-                    if (target.Deleted || target.SessionId != item.SessionId || target.Start == null ||
-                        store.NativeLink<NativeRecordingLink>(id) != null ||
-                        !store.HasEvidence("native-" + id, "video", id))
-                        throw new DomainException("资格赛回放需要同一会话、已起跑的组次和完整录像");
-                    store.LinkReplay(id, target.Id);
-                    return Results.Json(link, Wire.Json);
-                }
             }
             var clock = ReadNativeClock(id);
             lock(gate){var existing=store.NativeLink<NativeRecordingLink>(id);

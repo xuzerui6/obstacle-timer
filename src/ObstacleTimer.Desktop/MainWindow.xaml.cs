@@ -36,7 +36,7 @@ public partial class MainWindow : Window
     private async void OpenRecordingReview(object sender, RoutedEventArgs e)
     {
         var heat = Current;
-        await OpenMonitorAsync("review", heat?.Id);
+        await OpenMonitorAsync("review", heat?.Phase == HeatPhase.Qualification ? null : heat?.Id);
     }
 
     private async Task OpenMonitorAsync(string mode, string? heatId)
@@ -131,17 +131,37 @@ public partial class MainWindow : Window
     private void ToggleFieldPanel(object sender,RoutedEventArgs e)
     {
         if(sender is not Button button || button.Tag is not string name || FindName(name) is not GroupBox target)return;
-        var panels=new[]{AthletePanel,MemberPanel,FinishPanel,ResultsPanel};
-        bool restore=ReferenceEquals(enlargedPanel,target);
-        // Reuse every grid and collection view: expanding never rebuilds selections or bindings.
-        if(enlargedPanel!=null){Grid.SetRow(enlargedPanel,enlargedPanel==FinishPanel||enlargedPanel==ResultsPanel?2:0);
-            Grid.SetColumn(enlargedPanel,enlargedPanel==MemberPanel||enlargedPanel==ResultsPanel?2:0);
-            Grid.SetRowSpan(enlargedPanel,1);Grid.SetColumnSpan(enlargedPanel,1);}
-        enlargedPanel=restore?null:target;
-        foreach(UIElement child in FieldPanels.Children)child.Visibility=enlargedPanel==null||ReferenceEquals(child,enlargedPanel)?Visibility.Visible:Visibility.Collapsed;
-        foreach(var panel in panels)if(panel.Header is StackPanel header)
-            foreach(var toggle in header.Children.OfType<Button>().Where(b=>b.Tag?.ToString()==panel.Name))toggle.Content=ReferenceEquals(panel,enlargedPanel)?"还原四块":"放大列表";
-        if(enlargedPanel!=null){Grid.SetRow(target,0);Grid.SetColumn(target,0);Grid.SetRowSpan(target,3);Grid.SetColumnSpan(target,3);}
+        SetFieldLayout(ReferenceEquals(enlargedPanel, target) ? null : target);
+    }
+
+    private void RestoreFieldLayout(object sender, RoutedEventArgs e) => SetFieldLayout(null);
+
+    private void FieldLayoutKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key != System.Windows.Input.Key.Escape || enlargedPanel == null || AthleteEntryPopup.IsOpen) return;
+        SetFieldLayout(null);
+        e.Handled = true;
+    }
+
+    private void SetFieldLayout(GroupBox? target)
+    {
+        // Keep the original grid sizes, selections and bindings while switching layouts.
+        enlargedPanel = target;
+        RestoreFieldButton.Visibility = target == null ? Visibility.Collapsed : Visibility.Visible;
+        foreach (UIElement child in FieldPanels.Children)
+            child.Visibility = target == null || child == target ? Visibility.Visible : Visibility.Collapsed;
+
+        foreach (var panel in new[] { AthletePanel, MemberPanel, FinishPanel, ResultsPanel })
+        {
+            bool expanded = panel == target;
+            Grid.SetRow(panel, !expanded && (panel == FinishPanel || panel == ResultsPanel) ? 2 : 0);
+            Grid.SetColumn(panel, !expanded && (panel == MemberPanel || panel == ResultsPanel) ? 2 : 0);
+            Grid.SetRowSpan(panel, expanded ? 3 : 1);
+            Grid.SetColumnSpan(panel, expanded ? 3 : 1);
+            if (panel.Header is StackPanel header)
+                foreach (var button in header.Children.OfType<Button>().Where(b => Equals(b.Tag, panel.Name)))
+                    button.Content = expanded ? "返回四格" : "放大列表";
+        }
     }
     private void UpdateLiveClock()
     {
@@ -189,12 +209,26 @@ public partial class MainWindow : Window
             bool groupReview = h?.Phase is HeatPhase.Knockout or HeatPhase.MixedTeam;
             FinishPanelHeading.Text = qualification ? "Timy3 终点记录" : "光电门备份";
             Visibility videoDetail = qualification ? Visibility.Collapsed : Visibility.Visible;
-            HeatRankColumn.Visibility = groupReview ? Visibility.Collapsed : videoDetail;
+            HeatRankColumn.Visibility = groupReview ? Visibility.Collapsed : Visibility.Visible;
+            FieldSourceColumn.Visibility = videoDetail;
+            FieldAdvancement.Visibility = qualification ? Visibility.Visible : Visibility.Collapsed;
+            bool hasQualification = heats.Any(heat => !heat.Deleted && heat.Phase == HeatPhase.Qualification);
+            ShowQualificationList.Visibility = hasQualification ? Visibility.Visible : Visibility.Collapsed;
+            if (hasQualification != hadQualification)
+            {
+                hadQualification = hasQualification;
+                QualificationOnly.IsChecked = hasQualification;
+                QualifiedOnly.IsChecked = false;
+            }
+            var ranking = QualificationRows();
+            ResultsHeading.Text = qualification ? $"资格赛总排名 · {ranking.Count(row => row.Advancement == "晋级")} 人晋级" : "当前采用成绩";
+            GroupResults.CanUserSortColumns = !qualification;
             CandidateColumn.Visibility = ManualColumn.Visibility =
                 BackupColumn.Visibility = DeltaColumn.Visibility = ReviewCountColumn.Visibility = videoDetail;
             AssignFinishButton.Content = qualification ? "确认 Timy3 成绩" : "匹配所选号码";
             ArmButton.Content = qualification ? "进入待发令" : h?.RequireRecordingBeforeStart == true ? "录像就绪后待发令" : "进入待发令";
             QualityLabel.Text = hub.DesktopPreview ? "离线预览 · 仅模拟计时" : hub.Simulation ? "模拟模式 · 模拟数据不进入排名" :
+                qualification ? "资格赛 · Timy3 电子计时，无需录像" :
                 groupReview ? "终点录像用于判读 · 裁判名次与晋级待确认" : "视频计时精度待检验 · 光电门可作备份";
             var members = h == null ? [] : runs.Where(r => r.HeatId == h.Id).ToArray();
             var selectedMembers = MemberGrid.SelectedItems.Cast<ResultRow>().Select(r => r.Id).ToHashSet();
@@ -205,7 +239,7 @@ public partial class MainWindow : Window
                 f.Ignored ? "误按（已保留）" : f.RunId != null ? "→ " + runs.First(r => r.Id == f.RunId).Athlete.Bib :
                 f.ReviewNote.Length > 0 ? "已核验 · 待匹配" : f.Issue.Length > 0 ? f.Issue : h.Start != null && f.Impulse.DeviceTimeUs < h.Start.DeviceTimeUs ? "待核验跨午夜/回拨" : "待匹配")).ToArray() ?? [];
             if(UpdateRows(FinishGrid,finishes))FinishGrid.SelectedItem = finishes.FirstOrDefault(f => f.Id == selectedEvent) ?? finishes.FirstOrDefault(f => h!.Finishes.First(x => x.Id == f.Id).RunId == null && !h.Finishes.First(x => x.Id == f.Id).Ignored);
-            UpdateRows(GroupResults,memberRows.OrderBy(r=>r.SortUs).ToArray());
+            UpdateRows(GroupResults, qualification ? ranking : memberRows.OrderBy(r=>r.SortUs).ToArray());
             string? chosenRun=(VisionRunner.SelectedItem as ResultRow)?.Id;if(UpdateRows(VisionRunner,memberRows))VisionRunner.SelectedItem=memberRows.FirstOrDefault(r=>r.Id==chosenRun)??memberRows.FirstOrDefault();
             string? chosenVision=(VisionGrid.SelectedItem as VisionRow)?.Id;
             var visionRows=h?.VisionEvents.Select(v=>new VisionRow(v.Id,v.Submission.TrackId.Split('-').Last(),v.RunId==null?"待匹配":runs.First(r=>r.Id==v.RunId).Athlete.Bib,
@@ -220,7 +254,7 @@ public partial class MainWindow : Window
             int profiles=snapshot.GetProperty("validationProfiles").GetArrayLength();
             ValidationLabel.Text=$"本机 USB 配置标识：{snapshot.GetProperty("rigFingerprint").GetString()}\n已审核配置：{profiles}。完整配置≥100次、最大绝对误差≤10ms；每个事件仍需同步、帧对应、画面和证据核验。";
             string? selectedResult = (ResultsGrid.SelectedItem as ResultRow)?.Id;
-            var all = Rows(runs); if(UpdateRows(ResultsGrid,all))ResultsGrid.SelectedItem = all.FirstOrDefault(r => r.Id == selectedResult);
+            var all = HistoryRows(ranking); if(UpdateRows(ResultsGrid,all))ResultsGrid.SelectedItem = all.FirstOrDefault(r => r.Id == selectedResult);
             RefreshWorkspaceOverview();
             UpdateActionButtons();VisionSelected(this,new SelectionChangedEventArgs(Selector.SelectionChangedEvent,Array.Empty<object>(),Array.Empty<object>()));
             if (hub.LastError.Length > 0) MessageLabel.Text = hub.LastError;
@@ -340,17 +374,73 @@ public partial class MainWindow : Window
         UpdateTimingGuide(h, finishMember, finish);
     }
     private void UpdateHeatList(ComboBox box){
-        if(!box.Items.OfType<Heat>().Select(h=>(h.Id,h.Name)).SequenceEqual(heats.Select(h=>(h.Id,h.Name))))box.ItemsSource=heats;
+        var options = box == VisionHeatList ? heats.Where(h => h.Phase != HeatPhase.Qualification).ToList() : heats;
+        if(!box.Items.OfType<Heat>().Select(h=>(h.Id,h.Name)).SequenceEqual(options.Select(h=>(h.Id,h.Name))))box.ItemsSource=options;
         var target=box.Items.OfType<Heat>().FirstOrDefault(h=>h.Id==selectedHeat);if(!ReferenceEquals(box.SelectedItem,target))box.SelectedItem=target;
     }
-    private ResultRow[] Rows(IEnumerable<RaceRun> source)
+    private void ChangeStandings(object sender, RoutedEventArgs e)
+    {
+        if (IsLoaded) Refresh();
+    }
+
+    private bool hadQualification;
+
+    private void OpenQualificationList(object sender, RoutedEventArgs e)
+    {
+        QualificationOnly.IsChecked = true;
+        QualifiedOnly.IsChecked = false;
+        WorkspaceTabs.SelectedItem = HistoryTab;
+        Refresh();
+    }
+
+    private ResultRow[] HistoryRows(ResultRow[] ranking)
+    {
+        bool qualification = QualificationOnly.IsChecked == true;
+        QualificationColumn.Visibility = QualificationOptions.Visibility =
+            qualification ? Visibility.Visible : Visibility.Collapsed;
+        ResultsGrid.CanUserSortColumns = !qualification;
+        if (!qualification)
+        {
+            HistoryHint.Text = "旧版估算记录保留来源，不进入硬件计时排名。模拟成绩不进入排名。";
+            return Rows(runs);
+        }
+
+        HistoryHint.Text = ranking.Length == 0
+            ? "暂无已确认的 Timy3 资格赛成绩。模拟成绩不进入排名。"
+            : "当前赛事全部资格赛按已确认的 Timy3 用时排名，同号码取最好成绩。取消勾选资格赛排名可查看全部记录。";
+        return QualifiedOnly.IsChecked == true ? ranking.Where(row => row.Advancement == "晋级").ToArray() : ranking;
+    }
+
+    private ResultRow[] QualificationRows()
+    {
+        int quota = int.Parse(((ComboBoxItem)QualificationQuota.SelectedItem).Content.ToString()!, CultureInfo.InvariantCulture);
+        var standings = QualificationPlace.Calculate(heats, runs, quota);
+        int qualified = standings.Count(p => p.Status == QualificationStatus.Qualified);
+        int tied = standings.Count(p => p.Status == QualificationStatus.CutoffTie);
+        QualificationSummary.Text = $"有效成绩 {standings.Length} 人 · 当前晋级 {qualified} 人" +
+            (tied > 0 ? $" · {tied} 人并列争夺 {quota - qualified} 个名额，待裁定" : "");
+
+        var rows = Rows(standings.Select(p => p.Run), standings);
+        return rows.Select((row, i) => row with
+        {
+
+            Advancement = standings[i].Status switch
+            {
+                QualificationStatus.Qualified => "晋级",
+                QualificationStatus.CutoffTie => "并列待裁定",
+                _ => "未晋级"
+            }
+        }).ToArray();
+    }
+
+    private ResultRow[] Rows(IEnumerable<RaceRun> source, QualificationPlace[]? standings = null)
     {
         var data = source.ToArray();
-        return data.Select(r =>
+        return data.Select((r, index) =>
         {
             long? score = r.ElapsedUs.HasValue ? r.Profile?.Round(r.ElapsedUs.Value) ?? r.ElapsedUs.Value : null;
             var nativeReview=hub.LatestNativeReview(r.Id);
-            string rank = RaceEngine.RankOf(r, data)?.ToString(CultureInfo.InvariantCulture) ?? "—";
+            string rank = (standings?[index].Rank ?? RaceEngine.RankOf(r, data))?.ToString(CultureInfo.InvariantCulture) ?? "—";
             return new ResultRow(r.Id, r.HeatId == null ? "旧版估算" : heats.First(h => h.Id == r.HeatId).Name, rank, r.Athlete.Bib, r.Athlete.Name,
                 StateName(r.State), r.ElapsedUs.HasValue ? r.Profile?.Format(r.ElapsedUs.Value) ?? (r.ElapsedUs.Value / 1_000_000m).ToString("F2") : "—",
                 r.Revision, r.Quality, (r.Reviews.Count+hub.NativeReviewCount(r.Id)).ToString(), score ?? long.MaxValue,
@@ -494,7 +584,7 @@ public partial class MainWindow : Window
     private sealed record RoundingChoice(string Name,RoundingMode Mode);
     private sealed record PhaseChoice(string Name, HeatPhase Phase);
     private sealed record PrecisionChoice(string Name, long Unit);
-    private sealed record ResultRow(string Id, string Heat, string Rank, string Bib, string Name, string Status, string Time, int Revision, string Quality, string Reviews, long SortUs, string Video, string Backup, string Delta, string Source, string Manual) { public string Label => Bib+" · "+Name; }
+    private sealed record ResultRow(string Id, string Heat, string Rank, string Bib, string Name, string Status, string Time, int Revision, string Quality, string Reviews, long SortUs, string Video, string Backup, string Delta, string Source, string Manual, string Advancement = "") { public string Label => Bib+" · "+Name; }
     private sealed record VisionRow(string Id,string Track,string Bib,string Time,string Status,int Revision);
     private sealed record FinishRow(string Id, int Number, string DeviceTime, string Status);
 }

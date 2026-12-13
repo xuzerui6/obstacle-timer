@@ -6,21 +6,6 @@ internal static class NativeAutoSyncTests
 {
     public static void Run(Action<bool, string> check)
     {
-        var frames = JsonSerializer.SerializeToElement(new { cameraMappingVerified = true,
-            framePtsUs = new[] { 0, 100 }, frameClientUs = new[] { 1000, 1100 } });
-        var alignment = JsonSerializer.SerializeToElement(new { sessionId = "s", maps = new[] {
-            new { sessionId = "s", sampledClientUs = 1050, offsetUs = -200, rttUs = 100,
-                jitterUs = 20, samples = new int[5] } } });
-        var replayIndex = new NativeFrameIndex(frames, alignment);
-        var window = TimingHub.MapReplayWindow(replayIndex, "s");
-        check(window == (800, 900) && TimingHub.MapReplayWindow(replayIndex, "other") == default,
-            "qualification replay maps the verified video interval only within its clock session");
-        check(TimingHub.UniqueReplayHeat(window, "s", [("s","a",850),("s","b",910),("other","c",850)]) == "a",
-            "qualification replay can start after the race start and still cover its finish");
-        check(TimingHub.UniqueReplayHeat(window, "s", [("s","a",850),("s","b",860)]) == null &&
-              TimingHub.UniqueReplayHeat(window, "s", [("s","a",799)]) == null,
-            "ambiguous and missing finishes require manual replay selection");
-
         const long origin = 100_000_000;
         static SignedSyncSample Sample(int i, double ppm = 80)
         {

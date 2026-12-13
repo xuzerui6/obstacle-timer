@@ -58,6 +58,67 @@ internal static class Program
             Check(Find<TextBlock>("DeviceClockText").Text=="12:00:12.34"&&Find<TextBlock>("DeviceClockStatus").Text.Contains("Timy3"),"Windows shows the USB device time separately from group elapsed");
             hub.Inject("0002 C0 12:00:02.00 00");Refresh();
             Check(Find<TextBlock>("LiveClockText").Text=="00:12.34","duplicate start and first finish never reset or stop the group live clock");
+            var fieldPanels = Find<Grid>("FieldPanels").Children.OfType<GroupBox>().ToArray();
+            var back = Find<Button>("RestoreFieldButton");
+            Check(fieldPanels.Length == 4, "field layout has four panels");
+            foreach (var panel in fieldPanels)
+            {
+                var expand = ((StackPanel)panel.Header).Children.OfType<Button>().Single(btn => Equals(btn.Tag, panel.Name));
+                expand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Refresh();
+                Check(back.IsVisible && back.IsEnabled && Grid.GetRowSpan(panel) == 3, $"return action available during timing in {panel.Name}");
+                back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Pump();
+                Check(!back.IsVisible && fieldPanels.All(p => p.IsVisible && Grid.GetRowSpan(p) == 1 && Grid.GetColumnSpan(p) == 1),
+                    $"restore all four panels from {panel.Name}");
+            }
+            var filter = Find<CheckBox>("QualificationOnly");
+            filter.IsChecked = true;
+            Refresh();
+            Check(Find<DataGrid>("ResultsGrid").Items.Count == 0 && Find<ComboBox>("QualificationQuota").Text == "16",
+                "qualification filter defaults to 16 and excludes other phases");
+            filter.IsChecked = false;
+            var sampleHeats = new List<Heat>();
+            for (int i = 1; i <= 20; i++)
+            {
+                var sample = new Heat { Name = $"资格赛 {i}", Phase = HeatPhase.Qualification, State = HeatState.Closed };
+                var result = new RaceRun
+                {
+                    HeatId = sample.Id, Athlete = new Athlete(Wire.Id(), i.ToString(), $"选手{i}", ""),
+                    TimingMethod = "timy-device", State = RunState.Confirmed, Profile = new TimingProfile(10000, RoundingMode.Cut, true),
+                    Start = TimyParser.Parse("0001 C0 12:00:00.0000 00", "d", "c", 1),
+                    Revisions = [new ResultRevision(1, "r", "confirmed", (30-i)*1000000L, null, null, null, "", DateTimeOffset.UtcNow)]
+                };
+                sample.RunIds.Add(result.Id);
+                e.Heats.Add(sample);
+                e.Runs.Add(result);
+                sampleHeats.Add(sample);
+            }
+            Refresh();
+            var history = Find<DataGrid>("ResultsGrid");
+            Check(filter.IsChecked == true && history.Items.Count == 20 && Find<TextBlock>("QualificationSummary").Text.Contains("晋级 16 人"),
+                "20 confirmed qualification times automatically open ranked history with 16 qualifiers");
+            Find<Button>("ShowQualificationList").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump();
+            Check(history.IsVisible, "field shortcut opens qualification list across phases");
+            var rankingBitmap = new RenderTargetBitmap((int)window.ActualWidth, (int)window.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+            rankingBitmap.Render(window);
+            var rankingPng = new PngBitmapEncoder();
+            rankingPng.Frames.Add(BitmapFrame.Create(rankingBitmap));
+            using (var file = File.Create(Path.Combine(output, "qualification-standings.png"))) rankingPng.Save(file);
+            Find<CheckBox>("QualifiedOnly").IsChecked = true;
+            Refresh();
+            Check(history.Items.Count == 16, "qualified-only view contains exactly 16 athletes");
+            Find<TabControl>("WorkspaceTabs").SelectedItem = Find<TabItem>("FieldTab");
+            var picker = Find<ComboBox>("HeatList");
+            picker.SelectedItem = picker.Items.OfType<Heat>().First(item => item.Id == sampleHeats[0].Id);
+            Refresh();
+            Check(Find<DataGrid>("GroupResults").Items.Count == 20 && Find<TextBlock>("ResultsHeading").Text.Contains("16 人晋级"),
+                "single-athlete qualification heat displays full standings on field screen");
+            picker.SelectedItem = picker.Items.OfType<Heat>().First(item => item.Id == h.Id);
+            e.Runs.RemoveAll(run => sampleHeats.Any(sample => sample.Id == run.HeatId));
+            e.Heats.RemoveAll(sampleHeats.Contains);
+            Refresh();
             var members=Find<DataGrid>("MemberGrid");var finishes=Find<DataGrid>("FinishGrid");var heats=Find<ComboBox>("HeatList");
             members.SelectedIndex=1;finishes.SelectedIndex=0;var member=members.SelectedItem;var finish=finishes.SelectedItem;var heat=heats.SelectedItem;
             var note=Find<TextBox>("StatusNote");note.Text="正在输入的裁判原因";note.CaretIndex=4;
@@ -107,7 +168,7 @@ internal static class Program
             Check(Find<Button>("RestoreButton").IsEnabled&&!Find<Button>("AssignFinishButton").IsEnabled,
                 "closed DNF runner requires explicit restoration before matching");
             Check(Find<TextBlock>("FieldStatusText").Text.Contains("等待手机保存确认"),"stop request is visibly distinct from phone save acknowledgment");
-            Check(window.Title.Contains(Wire.AppVersion),"Windows title uses shared release version");
+            Check(window.Title.Contains(Find<TextBlock>("CurrentCompetitionLabel").Text),"Windows title shows the current competition");
             var monitor=Find<EmbeddedMonitor>("PhoneMonitor");
             var fullscreen=typeof(EmbeddedMonitor).GetMethod("SetPresentationFullscreen",BindingFlags.NonPublic|BindingFlags.Instance)!;
             var fullscreenSummary=((Grid)monitor.Content).Children.OfType<DockPanel>().Single();

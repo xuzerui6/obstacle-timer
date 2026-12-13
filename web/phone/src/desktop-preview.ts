@@ -9,7 +9,7 @@ import {requestGeneration,retainedRunner,matchingRunner,judgingRoster,matchingAd
 import {displayRotation,frameRotation,rotatedSize,drawUpright} from './video-orientation.mjs';
 import {deviceTimeText} from './native-playback-time.mjs';
 import {submitZero,resolveZeroConflict} from './zero-save.mjs';
-import {frameAt,stepFrame,presentedFrame,framePresentation,photocellLocation} from './judging-frames.mjs';
+import {frameAt,stepFrame,presentedFrame,framePresentation,photocellLocation,finishReference} from './judging-frames.mjs';
 import {replayDisplayTime} from './replay-display.mjs';
 import {linePosition,imageFitRect,recordedLine,drawFinishLine} from './finish-line.mjs';
 import {setupReplayFullscreen} from './replay-fullscreen.mjs';
@@ -76,20 +76,15 @@ document.addEventListener('keydown',event=>{
 });
 const reviewPanel=document.querySelector<HTMLElement>('#review-panel')!;
 let heatOptions:HeatOption[]=[],heatSignature='',playingHeat='',replayTitle='';
-const replayLocation=document.querySelector<HTMLElement>('#replay-location')!;
-const locateButton=document.querySelector<HTMLButtonElement>('#photocell-frame')!;
 let replayNavigation:any;
 function displayReplay(row:any){
  clipMenu.textContent='录像 · '+new Date(row.createdUtc).toLocaleTimeString('zh-CN',{hour12:false});
  clipMenu.title=row.name+' · '+new Date(row.createdUtc).toLocaleString();
  for(const item of library.querySelectorAll<HTMLElement>('.recording-row'))
   item.classList.toggle('selected-clip',item.dataset.recordingId===row.recordingId);
- if(playingHeat!==row.replayHeatId||replayNavigation?.start?.eventId!==row.replayNavigation?.start?.eventId||replayNavigation?.deviceUs!==row.replayNavigation?.deviceUs)
-  replayLocation.hidden=true;
  replayNavigation=row.replayNavigation;
- locateButton.textContent=replayNavigation?.manual?'手动 STOP 定位':'光电定位';
  playingHeat=row.heatId||row.replayHeatId||'';
- replayTitle=row.replayHeatId?row.name+' · 资格赛复核 · Timy3 计时':'';
+ replayTitle=row.replayHeatId?row.name+' · 资格赛历史录像（只读）':'';
  reviewPanel.classList.toggle('qualification-replay',!!replayTitle);
  reviewPanel.classList.remove('different-heat');
  document.querySelector('#replay-heat')!.textContent=replayTitle||workspaceData?.heatName||'录像回放';
@@ -292,30 +287,17 @@ function runnerLabel(runId:string){
  return member?`${member.bib} · ${member.name}`:runId;
 }
 let frameTimeLabel='待核验';
-let savingQualification=false;
-async function saveQualification(){
- const r=replayNavigation,id=recordingId,heatId=playingHeat,version=originalVersion;
- if(!r||!id||!replayTitle||savingQualification)return;
- const message=document.querySelector<HTMLElement>('#qualification-message')!;
- if(!original.paused||original.seeking||original.readyState<2){message.textContent='请暂停并等待画面稳定';return;}
- const pts=currentPresentedPts();
- if(pts==null||!timing?.evidenceHash){message.textContent='尚未核验当前帧，请逐帧定位后再保存';return;}
- const request={requestId:crypto.randomUUID().replaceAll('-',''),heatId,runId:r.runId,heatVersion:r.heatVersion,
-  revision:r.revision,startId:r.start.eventId,evidenceHash:timing.evidenceHash,framePtsUs:pts,previousId:r.check?.request.requestId??null};
- const current=()=>version===originalVersion&&id===recordingId&&heatId===playingHeat&&r.runId===replayNavigation?.runId;
- savingQualification=true;message.textContent='正在保存复核…';
- try{
-  const check=await responseJson(await fetch('/api/native-view/recordings/'+id+'/qualification-check',{
-   method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(request),signal:AbortSignal.timeout(10000)}));
-  if(!current())return;
-  if(check.request?.requestId!==request.requestId||check.recordingId!==id)throw Error('保存回执不匹配，请重新核对');
-  archiveSignature='';archiveRequests.next();
-  replayNavigation={...replayNavigation,check};renderRoster();
-  document.querySelector('#qualification-message')!.textContent='复核已保存，正式成绩不变';
- }catch(e){if(current()){const label=document.querySelector('#qualification-message')!;label.setAttribute('data-error','');label.textContent=(e as Error).message;}}
- finally{savingQualification=false;}
+function runnerReference(runId:string){
+ return finishReference(workspaceData?.results?.find((row:any)=>row.runId===runId));
+}
+function updateFinishButton(){
+ const button=document.querySelector<HTMLButtonElement>('#photocell-frame')!;
+ const ref=runnerReference(manualRunner.value);
+ button.textContent=ref.label;
+ button.title=ref.reason||ref.label+' (G)';
 }
 function renderRoster(){
+ updateFinishButton();
  const selected=manualRunner.value;
  const focused=roster.contains(document.activeElement)?(document.activeElement as HTMLButtonElement).dataset.runId:undefined;
  roster.replaceChildren();
@@ -333,7 +315,7 @@ function renderRoster(){
   const current=document.createElement('div');current.id='current-frame-time';
   metric(current,'当前画面用时',frameTimeLabel);
   roster.append(who,result,current);
-  const check=r.check,save=document.createElement('button'),message=document.createElement('small');
+  const check=r.check,message=document.createElement('small');
   if(check){
    const saved=document.createElement('button');
    const same=check.request.startId===r.start.eventId&&check.request.revision===r.revision;
@@ -342,9 +324,8 @@ function renderRoster(){
    saved.onclick=()=>seekTo(check.request.framePtsUs/1e6);
    roster.append(saved);
   }
-  save.id='qualification-save';save.textContent=check?'用当前帧修正':'保存复核用时';save.onclick=()=>void saveQualification();
-  message.id='qualification-message';message.setAttribute('role','status');message.textContent=check?'复核已保存，正式成绩仍用 Timy3':'逐帧核对，正式成绩仍用 Timy3';
-  roster.append(save,message);
+  message.textContent='历史录像仅供查看，正式成绩以 Timy3 为准';
+  roster.append(message);
   return;
  }
  for(const row of workspaceData?judgingRoster(workspaceData):[]){
@@ -360,7 +341,7 @@ function renderRoster(){
 }
 function selectRunner(runId:string){
  if(!retainedRunner(workspaceData?.members??[],runId))return false;
- manualRunner.value=runId;selectionGeneration++;workspaceRequests.next();runnerStatus.textContent='';
+ manualRunner.value=runId;updateFinishButton();selectionGeneration++;workspaceRequests.next();runnerStatus.textContent='';
  for(const button of roster.querySelectorAll('button')){
   const selected=button.dataset.runId===runId;
   button.setAttribute('aria-pressed',String(selected));
@@ -614,11 +595,11 @@ async function refreshRecordings(){
   const uploadLabels:Record<string,string>={'phone-saved':'手机已保存',queued:'电脑接收未齐',verifying:'已收齐校验中',confirmed:'电脑确认',unknown:'上传状态未知'};
   for(const row of rows){const item=document.createElement('div');item.className='recording-row';item.dataset.recordingId=row.recordingId;item.classList.toggle('selected-clip',row.recordingId===recordingId);const label=document.createElement('span');
    const receipt=row.upload?`${uploadLabels[row.upload.state]??uploadLabels.unknown} · 回执 ${row.upload.confirmedFiles.length}/${row.upload.requiredFiles}${row.upload.queue?` · ${({queued:'排队',uploading:'上传中',paused:'已暂停'} as Record<string,string>)[row.upload.queue]??'队列未知'}`:''}`:row.videoComplete?'录像已收到':'等待录像回执';
-   label.textContent=`${row.name}${row.replayHeatId?(row.automatic?' · 自动匹配 · 复核':' · 复核'):''} · ${new Date(row.createdUtc).toLocaleString()} · ${receipt}`;item.append(label);
-   if(row.videoComplete&&row.url){const button=document.createElement('button');button.textContent='回放录像';button.onclick=()=>void openOriginal(row).catch(e=>{document.querySelector('#draft-status')!.textContent=`打开录像未完成：${e.message}`;});item.append(button);}if(!row.heatId&&row.videoComplete){const link=document.createElement('button');link.textContent=row.replayHeatId?'更改回放组次':'选择组次';link.onclick=()=>void associateRecording(row);item.append(link);}recordings.append(item);}
+   label.textContent=`${row.name}${row.replayHeatId?' · 历史录像（只读）':''} · ${new Date(row.createdUtc).toLocaleString()} · ${receipt}`;item.append(label);
+   if(row.videoComplete&&row.url){const button=document.createElement('button');button.textContent='回放录像';button.onclick=()=>void openOriginal(row).catch(e=>{document.querySelector('#draft-status')!.textContent=`打开录像未完成：${e.message}`;});item.append(button);}if(!row.heatId&&!row.replayHeatId&&row.videoComplete){const link=document.createElement('button');link.textContent='选择组次';link.onclick=()=>void associateRecording(row);item.append(link);}recordings.append(item);}
   if(libraryHeat&&monitorMode==='review'&&matches.length===1&&matches[0].videoComplete&&matches[0].url&&
      matches[0].recordingId!==recordingId&&originalOpens.accepts(opening))await openOriginal(matches[0]);
-  if(!recordingId&&!draftRestoring){const last=await readDraft('__last');const row=matches.find((r:any)=>r.recordingId===last?.recordingId);if(row&&!recordingId&&archiveRequests.accepts(request)&&originalOpens.accepts(opening))void openOriginal(row).catch(()=>{});}
+  if(!recordingId&&!draftRestoring){const last=await readDraft('__last');const row=matches.find((r:any)=>r.recordingId===last?.recordingId);if(row&&!row.replayHeatId&&!recordingId&&archiveRequests.accepts(request)&&originalOpens.accepts(opening))void openOriginal(row).catch(()=>{});}
  }catch{if(archiveRequests.accepts(request))recordingStatus.textContent='录像列表暂时无法更新，正在重试';}
 }
 let ws:WebSocket|undefined,peer:RTCPeerConnection|undefined,viewerId='',generation='',queued:{generation:string;candidate:RTCIceCandidateInit}[]=[],last={frames:0,time:0},retry:ReturnType<typeof setTimeout>|undefined,revision=0;
@@ -729,49 +710,38 @@ for(const [id,delta,unit]of [
 ]as const)document.querySelector('#'+id)!.addEventListener('click',()=>navigateFrames(delta,unit));
 function locatePhotocell(runId:string){
  const blocked=(reason:string)=>{lastPhotocellReason=reason;return false;};
- const member=workspaceData?.results?.find((row:any)=>row.runId===runId);
- if(!Number.isSafeInteger(member?.photocellDeviceUs))return blocked(member?.photocellBlockReason||'请先在现场计时页，把光电门备份记录匹配给当前选手。');
+ const ref=runnerReference(runId);
+ if(ref.reason||ref.deviceUs==null)return blocked(ref.reason||'缺少终点时间。');
  if(zeroLoading||zeroBusy||pendingZero||zeroChoice)return blocked('开始画面还在读取或保存，请稍后再定位。');
  if(zeroEvidenceChanged)return blocked('录像时间依据已更新，请先点“重新读取录像时间”并核对。');
  if(videoZero&&(videoZero.requestId!==workspaceData?.zeroId||videoZero.proof?.start?.eventId!==workspaceData?.startEventId))
   return blocked('开始画面或本组起跑已改变，请重新打开录像核对。');
  if(original.readyState<2)return blocked('录像画面还未加载完成，请稍后再定位。');
- const location=photocellLocation(timing,videoZero,member?.photocellDeviceUs,workspaceData?.startEventId??null);
- if(location.ptsUs==null)return blocked(member?.photocellBlockReason||location.reason);
- if(location.ptsUs/1e6>=original.duration)return blocked('光电时间超出了这段录像的可播放范围，请核对原片。');
+ const location=photocellLocation(timing,videoZero,ref.deviceUs,workspaceData?.startEventId??null);
+ if(location.ptsUs==null)return blocked(ref.manual?location.reason.replace(/光电/g,"手动 STOP "):location.reason);
+ if(location.ptsUs/1e6>=original.duration)return blocked('终点时间超出了这段录像的可播放范围，请核对原片。');
  seekTo(location.ptsUs/1e6);
- lastPhotocellReason=location.beforeZero?'已定位到开始画面之前。请核对撞线画面；要计算成绩，先选择更早的开始画面。':
+ lastPhotocellReason=ref.manual
+  ? '已定位到手动 STOP 附近，仅供参考，请逐帧核对撞线画面。'+(location.beforeZero?'当前帧早于开始画面。':'')
+  : location.beforeZero?'已定位到开始画面之前。请核对撞线画面；要计算成绩，先选择更早的开始画面。':
   location.method==='archived-clock'?'已按录像时钟定位到光电附近；请逐帧核对，并选择开始画面后保存成绩。':'已定位到光电附近，请逐帧核对撞线画面。';
  return true;
 }
 document.querySelector('#photocell-frame')!.addEventListener('click',async()=>{
  if(locatingPhotocell)return;
  if(reviewPanel.classList.contains('different-heat'))return;
- if(replayTitle){
-  const target=replayNavigation;
-  const show=(message:string)=>{replayLocation.textContent=message;replayLocation.hidden=false;};
-  if(!target?.start||!Number.isSafeInteger(target.deviceUs))return show(target?.blockReason||'本组尚无已匹配的终点记录。');
-  if(original.readyState<2||!timing)return show(timingIssue||'录像时间正在加载，请稍后重试。');
-  const a=timing.alignment;
-  if(a?.sessionId!==target.sessionId||a.start&&a.start.eventId!==target.start.eventId)
-   return show('录像与起跑记录不一致，请核对回放组次。');
-  const location=photocellLocation({...timing,alignment:{...a,start:target.start}},undefined,target.deviceUs,target.start.eventId);
-  if(location.ptsUs==null)return show(location.reason.replaceAll('光电时间','终点时间'));
-  if(location.ptsUs/1e6>=original.duration)return show('终点时间超出当前录像范围。');
-  seekTo(location.ptsUs/1e6);
-  return show(target.manual?'已定位到手动 STOP 附近，仅供核对。':'已定位到光电门触发附近，请逐帧核对。');
- }
- if(!recordingId||!manualRunner.value){runnerStatus.textContent='请先打开同组录像并选择一名选手，再点光电定位。';return;}
+ if(replayTitle)return;
+ if(!recordingId||!manualRunner.value){runnerStatus.textContent='请先打开同组录像并选择一名选手，再点定位。';return;}
  if(adopting||savingManual){runnerStatus.textContent='正在保存判读或成绩，请完成后再定位。';return;}
  const before=selectionContext(),playback=playbackInteraction;
  const button=document.querySelector<HTMLButtonElement>('#photocell-frame')!;
- locatingPhotocell=true;button.disabled=true;runnerStatus.textContent='正在查找当前选手的光电画面…';
+ locatingPhotocell=true;button.disabled=true;runnerStatus.textContent='正在查找当前选手的终点画面…';
  try{
   const refreshed=await loadManual(before.recordingId,true);
   if(before.selection!==selectionGeneration||playback!==playbackInteraction||monitorMode!=='review')return;
-  if(!refreshed){runnerStatus.textContent='名单暂未刷新，请稍后重试光电定位；当前画面已保留。';return;}
+  if(!refreshed){runnerStatus.textContent='名单暂未刷新，请稍后重试定位；当前画面已保留。';return;}
   locatePhotocell(before.runId);runnerStatus.textContent=lastPhotocellReason;
- }catch(error){runnerStatus.textContent=`光电定位未完成：${(error as Error).message}；当前画面已保留。`;}
+ }catch(error){runnerStatus.textContent=`终点定位未完成：${(error as Error).message}；当前画面已保留。`;}
  finally{locatingPhotocell=false;button.disabled=false;}
 });
 document.querySelector<HTMLSelectElement>('#playback-rate')!.addEventListener('change',event=>{
@@ -831,6 +801,7 @@ async function loadHeatFilter(){
    heatFilter.replaceChildren(new Option('全部组次',''),...rows.map(r=>new Option(r.name,r.id)));
   }
   heatFilter.value=libraryHeat;
+  if(!recordingId)document.querySelector('#replay-time-hud')!.textContent=rows.length?'请选择比赛录像':'资格赛仅用 Timy3 计时。PK 赛和混合团体赛在此判读。';
   if(libraryHeat&&!heatFilter.value)await selectLibraryHeat('');
  }catch{recordingStatus.textContent='组次筛选暂不可用，录像仍可回放';}
 }
@@ -852,7 +823,7 @@ document.querySelector('#load-more')!.addEventListener('click',()=>{libraryLimit
 async function refreshLifecycle(){try{const rows=await responseJson(await fetch('/api/native-view/capture-states',{signal:AbortSignal.timeout(3000)}));const labels:any={starting:'启动中',recording:'录制中',stopping:'正在保存',saved:'手机已保存',failed:'录像失败，检查保留录像'};document.querySelector('#capture-lifecycle')!.textContent=rows.length?rows.slice(-3).map((r:any)=>`${labels[r.state]??r.state} · App ${r.appVersion}`).join('；'):'等待手机报告录像状态';}catch{document.querySelector('#capture-lifecycle')!.textContent='暂时联系不到手机，录像保存情况尚不清楚';}}
 async function associateRecording(row:any){
  await loadHeatFilter();
- const options=heatOptions.filter(h=>h.hasStart&&h.sessionId===row.sessionId&&(!row.replayHeatId||h.phase==='qualification'));
+ const options=heatOptions.filter(h=>h.hasStart&&h.sessionId===row.sessionId&&h.phase!=='qualification');
  const dialog=document.createElement('dialog'),select=document.createElement('select'),message=document.createElement('p');
  const save=document.createElement('button'),cancel=document.createElement('button');
  select.setAttribute('aria-label','录像关联组次');
@@ -860,8 +831,8 @@ async function associateRecording(row:any){
  select.value=options.find(h=>h.id===libraryHeat)?.id??'';
  const update=()=>{
   save.disabled=!select.value;
-  message.textContent=!options.length?'没有同一会话中已起跑的可选组次。':
-   options.find(h=>h.id===select.value)?.phase==='qualification'?'关联后可逐帧复核，正式成绩仍由 Timy3 计时。':'请核对录像和组次，正式判读关联后不可改组。';
+  message.textContent=!options.length?'没有同一会话中已起跑的视频组次。资格赛仅用 Timy3。':
+   '请核对录像和组次，正式判读关联后不可改组。';
  };
  select.onchange=update;update();
  save.textContent='确认关联';cancel.textContent='取消';cancel.onclick=()=>dialog.close();

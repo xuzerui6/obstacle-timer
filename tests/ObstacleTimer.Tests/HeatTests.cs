@@ -19,6 +19,28 @@ internal static class HeatTests
         var ties = new long[]{3_571_000,3_579_000,3_581_000}.Select(us => new RaceRun {TimingMethod="timy-device",State=RunState.Confirmed,Profile=cut,
             Start=TimyParser.Parse("0001 C0 12:00:00.0000 00","d","c",1),Revisions=[new ResultRevision(1,"r","confirmed",us,null,null,null,"",DateTimeOffset.UtcNow)]}).ToArray();
         check(ties.Select(r=>RaceEngine.RankOf(r,ties)).SequenceEqual(new int?[]{1,1,3}),"rounded equal device scores share competition ranks 1,1,3");
+        var rankingHeat = new Heat { Phase = HeatPhase.Qualification };
+        var knockout = new Heat { Phase = HeatPhase.Knockout };
+        var qualificationHeats = new[] { rankingHeat, knockout };
+        for (int i = 0; i < ties.Length; i++)
+        {
+            ties[i].HeatId = rankingHeat.Id;
+            ties[i].Athlete = new Athlete(Wire.Id(), i.ToString(), "Runner", "");
+        }
+        var ranked = QualificationPlace.Calculate(qualificationHeats, ties.Reverse(), 2);
+        check(ranked.Select(p => p.Rank).SequenceEqual(new[] { 1, 1, 3 }) &&
+            ranked.Select(p => p.Status).SequenceEqual(new[] { QualificationStatus.Qualified, QualificationStatus.Qualified, QualificationStatus.Outside }),
+            "qualification uses official rounded times and includes ties within quota");
+        check(QualificationPlace.Calculate(qualificationHeats, ties, 1).Count(p => p.Status == QualificationStatus.CutoffTie) == 2,
+            "qualification cutoff ties require review");
+        ties[2].Athlete = ties[0].Athlete;
+        ties[1].HeatId = knockout.Id;
+        check(QualificationPlace.Calculate(qualificationHeats, ties.Reverse(), 4).Single().Run == ties[0],
+            "qualification excludes knockout and counts best valid run per bib");
+        ties[0].State = RunState.Dsq;
+        ties[2].HeatDeleted = true;
+        check(QualificationPlace.Calculate(qualificationHeats, ties, 4).Length == 0,
+            "qualification excludes disqualified and deleted results");
         long now = 1_000_000_000;
         RaceEngine New(int count)
         {
@@ -45,30 +67,9 @@ internal static class HeatTests
         check(qualifier.State == RunState.Confirmed && qualifier.ElapsedUs == 42_150_000 &&
             qualifying.State == HeatState.Closed && !qualifying.RecordingStopped && !qualifying.StopRecordingRequested,
             "Timy3 alone produces and closes a qualifying result");
-        var firstFinish = qualifying.Finishes.Single();
-        var optical = firstFinish.Impulse;
-        check(phaseEngine.QualificationReplayNavigation(qualifying, qualifier).DeviceUs == optical.DeviceTimeUs,
-            "qualification replay locates the assigned photocell event");
-        firstFinish.Impulse = optical with { Channel = "C1M", Manual = true };
-        check(phaseEngine.QualificationReplayNavigation(qualifying, qualifier).DeviceUs == optical.DeviceTimeUs &&
-            phaseEngine.ReviewPhotocellDeviceUs(qualifying, qualifier) == null,
-            "qualification manual STOP can guide playback but is never a photocell");
-        firstFinish.Impulse = optical;
-        string replayData = Path.Combine(Path.GetTempPath(), "Obstacle-check-" + Wire.Id());
-        var request = new TimingHub.CheckRequest(Wire.Id(),qualifying.Id,qualifier.Id,qualifying.Version,
-            qualifier.Revision,qualifying.Start!.EventId,"fixture-hash",12345,null);
-        var initial = new TimingHub.QualificationCheck("clip",request,42_151_000,qualifier.ElapsedUs,DateTimeOffset.UtcNow);
-        var corrected = initial with { Request = request with { RequestId=Wire.Id(),PreviousId=request.RequestId,
-            FramePtsUs=20678 }, ElapsedUs=42_159_333 };
-        using (var db = new Store(replayData))
-        {
-            db.AddCheck(initial);
-            check(db.LatestCheck("clip",qualifier.Id)==initial,"qualification review saves the selected frame and original result");
-            db.AddCheck(corrected);
-        }
-        using (var db = new Store(replayData))
-            check(db.LatestCheck("clip",qualifier.Id)==corrected && db.LatestCheck("other",qualifier.Id)==null,
-                "corrected review survives restart and remains scoped to replay and runner");
+        check(qualifying.DeviceId == "" && qualifier.TimingMethod == "timy-device" &&
+            string.IsNullOrEmpty(qualifying.RecordingId) && qualifier.Reviews.Count == 0,
+            "completed qualification remains independent of video and reviews");
         foreach (var stage in new[] { HeatPhase.Knockout, HeatPhase.MixedTeam })
         {
             var videoStage = New(2);
