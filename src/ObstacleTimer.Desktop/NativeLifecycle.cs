@@ -71,9 +71,8 @@ public sealed partial class TimingHub
                 if(existing!=null){if(existing!=link)throw new DomainException("原片已经补关联，禁止覆盖历史");return Results.Json(existing,Wire.Json);}
                 if(item.HeatId!=null||store.ReplayLinks().ContainsKey(id)||store.NativeRows<NativeManualReview>("nativeManualReview",id).Count>0)throw new DomainException("原片已有归属或判读，不能直接改组");
                 var h=Engine.GetHeat(link.HeatId);
-                if(h.Start==null||h.SessionId!=item.SessionId||h.DeviceId!=item.DeviceId)throw new DomainException("组次缺少同会话起跑，不能关联");
-                var time=CalculateNativeFrame(clock.Index.Frames,AlignmentWithStart(clock.Index.Alignment,h.Start),clock.Index.Pts[0]);
-                if(time.DeviceUs==null)throw new DomainException("原片没有与该起跑同连接的历史时间依据");
+                if((!h.OrderOnly && h.Start==null)||h.SessionId!=item.SessionId||h.DeviceId!=item.DeviceId)throw new DomainException("组次缺少同会话起跑，不能关联");
+                if(!h.OrderOnly && CalculateNativeFrame(clock.Index.Frames,AlignmentWithStart(clock.Index.Alignment,h.Start),clock.Index.Pts[0]).DeviceUs==null)throw new DomainException("原片没有与该起跑同连接的历史时间依据");
                 store.SaveNativeLink(link,id,link.HeatId);
             }
             Notify();return Results.Json(link,Wire.Json);

@@ -78,6 +78,21 @@ internal static class HeatTests
                 $"{stage} needs an assigned finish phone");
             videoStage.OnlinePhone = "phone";
             var group = videoStage.PrepareHeat(["a0", "a1"], "视频组", cut, finishAuthority: "timy-device", phase: stage);
+            if (stage == HeatPhase.Knockout)
+            {
+                var pk = videoStage.Members(group).ToArray();
+                reject(() => videoStage.ArmHeat(group.Id), "PK requires no start signal");
+                videoStage.OnImpulse(Event("0001 C0 09:05:00.00 00"));
+                videoStage.OnImpulse(Event("0002 C1 09:05:42.15 00"));
+                check(group.Start == null && group.Finishes.Count == 0, "PK ignores timing impulses");
+                videoStage.SaveFinishOrder(group, pk[0].Id, "clip", 200, "first", "");
+                reject(() => videoStage.SaveFinishOrder(group, pk[1].Id, "other", 100, "bad", ""), "PK rejects unrelated clip");
+                videoStage.SaveFinishOrder(group, pk[1].Id, "clip", 100, "second", "");
+                check(pk.All(r=>r.ElapsedUs==null) && RaceEngine.RankOf(pk[1],pk)==1 && RaceEngine.RankOf(pk[0],pk)==2, "PK ranks by crossing frame without times");
+                videoStage.SaveFinishOrder(group, pk[0].Id, "clip", 100, "same", "");
+                check(RaceEngine.RankOf(pk[0],pk)==1 && RaceEngine.RankOf(pk[1],pk)==1,"same frame shares place");
+                continue;
+            }
             videoStage.ArmHeat(group.Id);
             videoStage.OnImpulse(Event("0001 C0 09:05:00.00 00"));
             videoStage.OnImpulse(Event("0002 C1 09:05:42.15 00"));

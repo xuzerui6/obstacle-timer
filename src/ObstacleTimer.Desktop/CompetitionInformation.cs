@@ -9,13 +9,14 @@ public sealed record CompetitionInformation(
     string Name, string Venue, string Codex, DateOnly? Date, TimeOnly? StartTime, DateOnly? EndDate,
     string TechnicalDelegate, string ChiefOfCompetition, string Referee,
     string Weather, decimal? AirTemperature, decimal? SnowTemperature, string SnowCondition,
-    bool SkiCross, bool SnowboardCross, bool SnowboardMixedTeam)
+    bool SkiCross, bool SnowboardCross, bool SnowboardMixedTeam, int Quota = 16, bool SmallFinal = false)
 {
     public static CompetitionInformation Empty { get; } =
         new("", "", "", null, null, null, "", "", "", "", null, null, "", false, false, false);
 
     public void Validate()
     {
+        if (Quota is not (16 or 32)) throw new DomainException("晋级人数应为 16 或 32");
         if (string.IsNullOrWhiteSpace(Name))
             throw new DomainException("请填写赛事名称");
         if (Date is null && (StartTime is not null || EndDate is not null))
@@ -87,7 +88,15 @@ public sealed partial class TimingHub
 
     public void SaveCompetitionInformation(CompetitionInformation information)
     {
-        lock (gate) store.SaveCompetitionInformation(information);
+        lock (gate)
+        {
+            var old = store.ReadCompetitionInformation();
+            if (Engine.Teams.Count>0 && (!information.SnowboardMixedTeam || !information.SnowboardCross))
+                throw new DomainException("已有混合团体报名，请保留单板混合团体项目");
+            if (Engine.Divisions.Count>0 && (old.Quota!=information.Quota || old.SmallFinal!=information.SmallFinal || old.SkiCross!=information.SkiCross || old.SnowboardCross!=information.SnowboardCross))
+                throw new DomainException("已确认抽签，不能修改项目、晋级人数或小决赛设置");
+            store.SaveCompetitionInformation(information);
+        }
     }
 
     internal void EnsureCompetitionCanSwitch()

@@ -94,20 +94,41 @@ public partial class MainWindow
             UpdatePlanningPreview();
     }
 
+    private void UpdateDrawButtons()
+    {
+        if (DrawSelectedButton is null) return;
+        bool individual = PlanningProject.SelectedIndex is 0 or 1;
+        int selected = picks.Count(p => p.Selected);
+        DrawPreviewButton.Content = $"全员抽签（{picks.Count} 人）";
+        DrawPreviewButton.Visibility = individual ? Visibility.Visible : Visibility.Collapsed;
+        DrawPreviewButton.IsEnabled = individual && picks.Count > 0 && flights.All(d=>d.Qualifiers.Count==0);
+        SaveDrawButton.Visibility = StartSheetActions.Visibility = individual ? Visibility.Visible : Visibility.Collapsed;
+        DrawSelectedButton.Content = $"仅抽已勾选（{selected} 人）";
+        DrawSelectedButton.Visibility = individual && picks.All(p=>p.Athlete.Division=="") && selected > 0 && selected < picks.Count
+            ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private void UpdatePlanningPreview()
     {
         int project = PlanningProject.SelectedIndex;
         bool individual = project is 0 or 1;
-        DrawPreviewButton.IsEnabled = individual;
+        UpdateDrawButtons();
         PersonalPlanning.Visibility = individual ? Visibility.Visible : Visibility.Collapsed;
+        DrawHelp.Text=individual?"资格赛随机抽签，由 Timy3 逐人计时。PK 签位依据资格赛排名。":"先男子后女子，按相同组次出发。男女用时相加，前四队进入决赛。";
+        FlightBar.Visibility=individual && flights.Length>0?Visibility.Visible:Visibility.Collapsed;
         TeamPlanning.Visibility = individual ? Visibility.Collapsed : Visibility.Visible;
         if (individual)
-            DrawPreviewGrid.ItemsSource = plannedStarts[project];
+        {
+            var rows = plannedStarts[project];
+            DrawPreviewGrid.ItemsSource = rows;
+            DrawPreviewHeading.Text = rows.Length == 0 ? "资格赛出发单预览"
+                : $"资格赛出发单预览 · {rows.Length} 人";
+        }
         PlanningDetails.Text = project switch
         {
             0 => "双板个人赛 · 计时资格赛全员随机抽签 · ICR §7502",
             1 => "单板个人赛 · 计时资格赛全员随机抽签 · ICR §5502",
-            _ => "单板混合团体 · 按队伍编排 · ICR §5801"
+            _ => "混合团体 · Timy3 起跑，录像逐人判读。默认每组 4 队，可在抽签前修改。"
         };
     }
 
@@ -116,10 +137,25 @@ public partial class MainWindow
         int project = PlanningProject.SelectedIndex;
         if (project is not (0 or 1))
             return;
-        var entrants = picks.Where(pick => pick.Selected).Select(pick => pick.Athlete).ToArray();
+        bool selectedOnly = sender == DrawSelectedButton;
+        var entrants = picks.Where(pick => !selectedOnly || pick.Selected).Select(pick => pick.Athlete).ToArray();
         if (entrants.Length == 0)
         {
-            MessageLabel.Text = "请先在名单中勾选本次抽签的选手";
+            MessageLabel.Text = "请先在选手名单中添加参赛人员";
+            return;
+        }
+        if (entrants.Any(a=>a.Division!=""))
+        {
+            if (flights.Any(d=>d.Qualifiers.Count!=0)) return;
+            if (selectedOnly || entrants.Any(a=>a.Division=="")) { MessageLabel.Text="请核对全部选手的小项后全员抽签"; return; }
+            plannedStarts[project]=entrants.GroupBy(a=>a.Division).OrderBy(g=>g.Key).SelectMany(g=>
+            {
+                var members=g.ToArray();
+                Random.Shared.Shuffle(members);
+                return members.Select((a,i)=>new PreviewStartRow(i+1,a.Bib,a.Name,a.Team,a.Division));
+            }).ToArray();
+            SaveDrawButton.IsEnabled=true;
+            UpdatePlanningPreview();
             return;
         }
         Random.Shared.Shuffle(entrants);
@@ -130,6 +166,6 @@ public partial class MainWindow
     }
 
     private sealed record WorkspaceHeatRow(string Id, string Name, int Members, string Status);
-    private sealed record PreviewStartRow(int Order, string Bib, string Name, string Team);
+    private sealed record PreviewStartRow(int Order, string Bib, string Name, string Team, string Division = "");
     private sealed record PreviewBracketRow(int Heat, int Red, int Green, int Blue, int Yellow);
 }

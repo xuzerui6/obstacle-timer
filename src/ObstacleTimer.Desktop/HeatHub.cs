@@ -17,7 +17,12 @@ public sealed partial class TimingHub
     public void SwapFinishes(string heat, string first, string second, int version, string note) => Mutate("finishesSwapped", () => { Engine.SwapFinishes(heat, first, second, version, note); return true; });
     public void IgnoreFinish(string heat, string finish, int version, bool ignore, string note) => Mutate("finishIgnored", () => { Engine.IgnoreFinish(heat, finish, version, ignore, note); return true; });
     public void ReviewEvent(string heat, string finish, int version, bool midnight, string note) => Mutate("eventReviewed", () => { Engine.ReviewEvent(heat, finish, version, midnight, note); return true; });
-    public void CloseHeat(string heat, int version) => Mutate("heatClosed", () => { Engine.CloseHeat(heat, version); return true; });
+    public void CloseHeat(string heat, int version) => Mutate("heatClosed", () => { Engine.CloseHeat(heat, version);
+        var h=Engine.GetHeat(heat);
+        if(h.Mixed is {} slot && Engine.OnlinePhone!=null &&
+            MixedRace.Next(Engine.Teams.Where(t=>t.Age==slot.Age).ToArray(),Engine.Heats)!=null)
+            Engine.StartMixed(slot.Age,h.Profile);
+        return true; });
     public void CloseHeatForReview(string heat,int version,string note)=>Mutate("heatClosedWithPending",()=>{Engine.CloseHeatForReview(heat,version,note);return true;});
     public void ReopenHeat(string heat, int version, string note) => Mutate("heatReopened", () => { Engine.ReopenHeat(heat, version, note); return true; });
     public void DeclareRecordingLost(string heat, int version, string note) => Mutate("recordingLost", () => { Engine.DeclareRecordingLost(heat, version, note); return true; });

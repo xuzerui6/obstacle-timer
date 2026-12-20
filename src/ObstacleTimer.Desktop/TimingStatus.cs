@@ -111,6 +111,11 @@ public sealed partial class TimingHub
         foreach (var runner in Engine.Members(heat))
         {
             if (runner.State is RunState.Dns or RunState.Dnf or RunState.Dsq or RunState.Cancelled) continue;
+            if (heat.OrderOnly)
+            {
+                if (!runner.IsTerminal) todo.Add(new(runner.Id, runner.Athlete.Bib, runner.Athlete.Name, "待判"));
+                continue;
+            }
             var (latest, adopted) = ManualReviewProgress(runner);
             string? state = latest != null && latest != adopted?.ReviewId ? "待采用"
                 : latest == null && !runner.IsTerminal ? "待判" : null;

@@ -65,6 +65,8 @@ public sealed partial class RaceEngine
     {
         var heat = GetHeat(id);
         if (heat.Deleted) return;
+        if (heat.Mixed!=null || Divisions.Any(d=>d.Qualifiers.Contains(id)||d.Matches.Any(m=>m.HeatId==id)))
+            throw new DomainException("此组关联已确认出发单或对阵表，不能删除");
         _ = EditableHeat(id, version);
         // Soft delete stays available after closure (original workflow):
         // results, recordings and history are retained and restorable.

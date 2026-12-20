@@ -22,6 +22,8 @@ public sealed class Heat
     public bool Deleted { get; set; }
     public DateTimeOffset? DeletedAt { get; set; }
     public string FinishAuthority { get; set; } = "timy-device";
+    public bool OrderOnly => Phase == HeatPhase.Knockout && FinishAuthority == "video-order";
+    public MixedSlot? Mixed { get; set; }
     public HeatPhase Phase { get; set; }
     public bool ClosedWithPending { get; set; }
     public string ClosureNote { get; set; } = "";
@@ -89,15 +91,16 @@ public sealed partial class RaceEngine
     public IEnumerable<RaceRun> Members(Heat heat) => heat.RunIds.Select(Get);
     public Heat PrepareHeat(IEnumerable<string> ids, string name, TimingProfile profile, bool requireRecordingBeforeStart = false, string finishAuthority = "camera-primary", HeatPhase phase = HeatPhase.Legacy)
     {
-        profile.Validate();
+        if (phase != HeatPhase.Knockout) profile.Validate();
         finishAuthority = phase switch
         {
             HeatPhase.Qualification => "timy-device",
-            HeatPhase.Knockout or HeatPhase.MixedTeam => "camera-primary",
+            HeatPhase.Knockout => "video-order",
+            HeatPhase.MixedTeam => "camera-primary",
             HeatPhase.Legacy => finishAuthority,
             _ => throw new DomainException("比赛阶段无效")
         };
-        if (finishAuthority is not ("camera-primary" or "timy-device")) throw new DomainException("计时来源无效");
+        if (phase != HeatPhase.Knockout && finishAuthority is not ("camera-primary" or "timy-device")) throw new DomainException("计时来源无效");
         if (ActiveHeat != null) throw new DomainException("请先结束当前组次");
         bool electronicQualification = phase == HeatPhase.Qualification;
         if (!electronicQualification && OnlinePhone == null) throw new DomainException("请先连接终点手机");
@@ -109,7 +112,7 @@ public sealed partial class RaceEngine
         name = PrepareHeatName(name);
         var heat = new Heat { Name = name, SessionId = SessionId,
             DeviceId = electronicQualification ? "" : OnlinePhone!,
-            Profile = profile, State = HeatState.Preparing, RequireRecordingBeforeStart = !electronicQualification && requireRecordingBeforeStart,
+            Profile = profile, State = HeatState.Preparing, RequireRecordingBeforeStart = !electronicQualification && phase != HeatPhase.Knockout && requireRecordingBeforeStart,
             FinishAuthority = finishAuthority, Phase = phase };
         foreach (var athlete in athletes)
         {
@@ -187,6 +190,7 @@ public sealed partial class RaceEngine
 
     public string? ArmHeatBlock(Heat h)
     {
+        if (h.OrderOnly) return "PK 赛只录像，无需 Timy3 发令";
         if (h.Deleted) return "本组已删除，请先恢复";
         if (h.State is not (HeatState.Preparing or HeatState.Ready)) return "本组当前不能进入待发令";
         if (h.RequireRecordingBeforeStart && (h.State != HeatState.Ready || !h.RecordingLive || h.RecordingStopped ||
@@ -246,6 +250,7 @@ public sealed partial class RaceEngine
     {
         var h = GetHeat(id);
         if (h.Deleted) throw new DomainException("本组已删除，请先在管理组次中恢复");
+        EnsureScheduleEditable(h.Id);
         if (h.Version != version) throw new DomainException("组次已经更新，请重新选择后操作");
         return h;
     }
@@ -339,6 +344,7 @@ public sealed partial class RaceEngine
     {
         note=OperationNote(note,$"裁判设置选手状态：{state}"); var h = GetHeat(run.HeatId!);
         if(h.Deleted)throw new DomainException("本组已删除，请先在管理组次中恢复");
+        EnsureScheduleEditable(h.Id);
         GuardClosedRunVersion(h, run, expectedHeatVersion, expectedRunRevision);
         if(run.State==state&&run.FinishEventId==null&&run.VisionEventId==null)return;
         if (run.FinishEventId != null)
@@ -417,8 +423,40 @@ public sealed partial class RaceEngine
         DateTimeOffset.UtcNow, h.Finishes.ToDictionary(f => f.Id, f => f.RunId), h.Finishes.ToDictionary(f => f.Id, f => f.Ignored),
         h.Finishes.ToDictionary(f => f.Id, f => $"次日确认={f.MidnightConfirmed}; {f.ReviewNote}"),
         h.VisionEvents.ToDictionary(v=>v.Id,v=>v.RunId),Members(h).ToDictionary(r=>r.Id,r=>r.OfficialSource)));
+    public ResultRevision SaveFinishOrder(Heat heat, string runId, string recordingId, long framePtsUs, string requestId, string note)
+    {
+        if (!heat.OrderOnly || heat.Deleted || framePtsUs < 0 || string.IsNullOrWhiteSpace(recordingId))
+            throw new DomainException("需要本组 PK 录像和有效原片帧");
+        var run = Members(heat).SingleOrDefault(r => r.Id == runId)
+            ?? throw new DomainException("选手不属于该组");
+        if (run.State is RunState.Dns or RunState.Dnf or RunState.Dsq or RunState.Cancelled)
+            throw new DomainException("请先恢复选手再判读");
+        // PTS values can only be compared within one original.
+        if (Members(heat).Any(r => r.Id != runId && r.State == RunState.Confirmed &&
+            r.Revisions.LastOrDefault()?.EvidenceId != recordingId))
+            throw new DomainException("本组已有其他原片的名次，请使用同一段录像判读");
+        var revision = new ResultRevision(run.Revision + 1, requestId, "confirmed", null,
+            framePtsUs, null, recordingId, note, DateTimeOffset.UtcNow, TimingMethod: "video-order");
+        run.Revisions.Add(revision);
+        run.State = RunState.Confirmed;
+        run.OfficialSource = "video-order";
+        run.SourceReviewRequired = false;
+        heat.Version++;
+        Audit(heat, "videoOrder", run.Id + " " + requestId);
+        return revision;
+    }
+
     public static int? RankOf(RaceRun run, IEnumerable<RaceRun> scope)
     {
+        if (run.TimingMethod == "video-order")
+        {
+            if (!run.HeatDeleted && run.State == RunState.Confirmed && run.Placement != null) return run.Placement;
+            if (run.HeatDeleted || run.State != RunState.Confirmed ||
+                run.Revisions.LastOrDefault()?.FramePtsUs is not long pts) return null;
+            return 1 + scope.Count(r => !r.HeatDeleted && r.HeatId == run.HeatId &&
+                r.TimingMethod == "video-order" && r.State == RunState.Confirmed &&
+                r.Revisions.LastOrDefault()?.FramePtsUs < pts);
+        }
         if (run.HeatDeleted || run.TimingMethod is not ("timy-device" or "camera-primary") || run.State != RunState.Confirmed || run.Start?.Source == "simulation" || run.ElapsedUs == null || run.Profile == null) return null;
         long score = run.Profile.Round(run.ElapsedUs.Value);
         return 1 + scope.Count(r => !r.HeatDeleted && r.TimingMethod is "timy-device" or "camera-primary" && r.State == RunState.Confirmed && r.Start?.Source != "simulation" &&

@@ -101,6 +101,8 @@ public sealed partial class TimingHub : IAsyncDisposable
             currentHeat = HeatView(Engine.ActiveHeat is { } activeHeat && (deviceId == null || activeHeat.DeviceId == deviceId) ? activeHeat : Engine.Heats.LastOrDefault(h => !h.Deleted && (deviceId == null || h.DeviceId == deviceId))),
             heats = deviceId == null ? Engine.Heats.Where(h => !h.Deleted).ToArray() : [],
             runs = deviceId == null ? Engine.Runs.Where(r => !r.HeatDeleted).ToArray() : [],
+            teams = deviceId == null ? Engine.Teams.ToArray() : [],
+            divisions = deviceId == null ? Engine.Divisions.ToArray() : [],
             athletes = deviceId == null ? Engine.Athletes.ToArray() : [],
             hostUs = Wire.NowUs()
         }, Wire.Json);
@@ -126,6 +128,8 @@ public sealed partial class TimingHub : IAsyncDisposable
     private T CommitMutation<T>(string kind, Func<T> action, Action<Microsoft.Data.Sqlite.SqliteTransaction>? extra = null)
     {
         T value;
+        var oldTeams = Engine.Teams.ToList();
+        var oldDivisions = Detached(Engine.Divisions);
         var oldAthletes = Engine.Athletes.ToArray();
         var oldRuns = JsonSerializer.Serialize(Engine.Runs, Wire.Json);
         var oldHeats = JsonSerializer.Serialize(Engine.Heats, Wire.Json);
@@ -134,6 +138,8 @@ public sealed partial class TimingHub : IAsyncDisposable
         try { value = action(); store.Save(Engine, kind, new { hostUs = Wire.NowUs() },extra); }
         catch
         {
+            Engine.Teams = oldTeams;
+            Engine.Divisions = oldDivisions;
             Engine.Athletes.Clear(); Engine.Athletes.AddRange(oldAthletes);
             Engine.Runs.Clear(); Engine.Runs.AddRange(JsonSerializer.Deserialize<List<RaceRun>>(oldRuns, Wire.Json)!);
             Engine.Heats.Clear(); Engine.Heats.AddRange(JsonSerializer.Deserialize<List<Heat>>(oldHeats, Wire.Json)!);
@@ -148,13 +154,18 @@ public sealed partial class TimingHub : IAsyncDisposable
 
     public Athlete AddAthlete(string bib, string name, string team) => Mutate("athleteAdded", () =>
     {
+        if (Engine.Divisions.Count>0) throw new DomainException("出发名单已确认，不能单独添加选手");
         if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(bib)) throw new DomainException("请输入号码和姓名");
         if (Engine.Athletes.Any(a => a.Bib == bib.Trim())) throw new DomainException("号码已存在");
         var a = new Athlete(Wire.Id(), bib.Trim(), name.Trim(), team.Trim()); Engine.Athletes.Add(a); return a;
     });
     public RaceRun Prepare(string athlete) => Mutate("runPrepared", () => Engine.Prepare(athlete));
     public void Arm(string run) => Mutate("runArmed", () => { Engine.Arm(run); return true; });
-    public void SetStatus(string run, RunState state, string note, int? expectedHeatVersion = null, int? expectedRunRevision = null) => Mutate("statusChanged", () => { Engine.SetStatus(run, state, note, expectedHeatVersion, expectedRunRevision); return true; });
+    public void SetStatus(string run, RunState state, string note, int? expectedHeatVersion = null, int? expectedRunRevision = null) => Mutate("statusChanged", () => { Engine.SetStatus(run, state, note, expectedHeatVersion, expectedRunRevision);
+        if (Engine.ActiveHeat is {Phase: HeatPhase.Qualification} heat && heat.RunIds.Contains(run) &&
+            Engine.Divisions.FirstOrDefault(d=>d.Qualifiers.LastOrDefault()==heat.Id) is {} flight &&
+            heat.Finishes.All(f=>f.Ignored)) Engine.CompleteStart(flight,heat);
+        return true; });
     private void NotifyChanged()
     {
         if (Changed is not { } changed) return;
@@ -199,7 +210,20 @@ public sealed partial class TimingHub : IAsyncDisposable
         LastDeviceLine = raw;
         var impulse = TimyParser.Parse(raw, device, connection, hostUs, source);
         if (impulse == null) { lock (gate) store.Log("raw", new { raw, device, connection, hostUs }); NotifyChanged(); return; }
-        Mutate("impulse", () => { Engine.OnImpulse(impulse); return true; }, tx => store.Log("deviceImpulse", impulse, tx));
+        lock (gate)
+        {
+            // Keep the raw signal even when a following rotation cannot be committed.
+            CommitMutation("impulse", () => { Engine.OnImpulse(impulse); return true; },
+                tx => store.Log("deviceImpulse", impulse, tx));
+            if (Engine.Divisions.Count > 0 && impulse.Channel is "C1" or "C1M" &&
+                Engine.ActiveHeat is { Phase: HeatPhase.Qualification, Finishes.Count: 1 } current &&
+                current.Finishes[0].Impulse.EventId == impulse.EventId)
+            {
+                try { CommitMutation("qualificationRotation", () => { Engine.AutoFinish(); return true; }); }
+                catch (DomainException error) { current = Engine.GetHeat(current.Id); current.Warning = error.Message; }
+            }
+        }
+        Notify();
     }
     private void HandleDeviceClock(string raw, string device, string connection, long hostUs, string source = "timy")
     {

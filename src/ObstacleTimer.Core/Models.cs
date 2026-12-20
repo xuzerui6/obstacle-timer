@@ -9,7 +9,7 @@ namespace ObstacleTimer.Core;
 public static class Wire
 {
     public const int Protocol = 4;
-    public const string AppVersion = "0.7.15";
+    public const string AppVersion = "0.7.16";
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
@@ -19,7 +19,7 @@ public static class Wire
     public static string Pack(string type, object data) => JsonSerializer.Serialize(new { type, data }, Json);
 }
 
-public record Athlete(string Id, string Bib, string Name, string Team);
+public record Athlete(string Id, string Bib, string Name, string Team, string Division = "");
 public enum RunState { Preparing, Ready, Armed, Running, Review, Confirmed, Dns, Dnf, Dsq, Pending, Cancelled }
 public record TimingImpulse(string EventId, string DeviceId, string ConnectionId, string Raw,
     string Channel, long DeviceTimeUs, long HostUs, bool Manual, string Source, string DeviceNumber = "", int FractionDigits = 0);
@@ -43,6 +43,7 @@ public record ResultRevision(int Revision, string RequestId, string Status, long
 
 public sealed class RaceRun
 {
+    public int? Placement { get; set; }
     public bool HeatDeleted { get; set; }
     public string? VisionEventId { get; set; }
     public long? BackupElapsedUs { get; set; }
@@ -67,7 +68,7 @@ public sealed class RaceRun
     public FinishSubmission? LatestSubmission { get; set; }
     public int Revision => Revisions.Count;
     public long? ElapsedUs => Revisions.LastOrDefault()?.ElapsedUs;
-    public string Quality => Start?.Source == "simulation" ? "模拟数据 · 不计入正式排名" :
+    public string Quality => TimingMethod == "video-order" ? "PK 录像判名次" : Start?.Source == "simulation" ? "模拟数据 · 不计入正式排名" :
         OfficialSource == "manual-video" ? "人工视频／精度未验收 · 裁判明确采用" :
         TimingMethod == "camera-primary" ? OfficialSource == "photocell-backup" ? (BackupManual ? "Timy3 手动触发备份" : "光电门备份")+" · 裁判明确启用" : OfficialSource == "camera" ? "视频躯干主成绩 · 已验证配置" : "视频主成绩待核验 · " + VisionStatus :
         TimingMethod == "timy-device" ? (Start?.Manual == true || Revisions.LastOrDefault()?.TimingMethod == "timy-manual" ? "Timy3 设备时间／手动触发" : "Timy3 设备时间／外部触发") :
