@@ -6,6 +6,19 @@ namespace ObstacleTimer.Desktop;
 // Test-only control through the owning process's stdin, never a LAN administrative endpoint.
 internal static class HeadlessCommands
 {
+    private static Heat ScheduledFixture(TimingHub hub)
+    {
+        var athletes=Enumerable.Range(1,16).Select(i=>new Athlete(Wire.Id(),i.ToString(),"点选"+i,"队","甲组男子")).ToArray();
+        hub.ImportRoster(athletes);
+        string[] ids=athletes.Select(a=>a.Id).ToArray();
+        hub.SaveDraw(hub.Engine.Athletes.Select(a=>a.Id).ToArray());
+        var division=hub.Engine.DivisionFor("甲组男子");
+        division.Seeds=ids;
+        division.Matches=Division.Bracket(16).Select((row,i)=>new Match(16,i+1,row.Select(n=>ids[n-1]).ToArray())).ToList();
+        var heat=hub.StartFlight(division.Name,new());
+        return hub.Engine.GetHeat(heat);
+    }
+
     public static void Run(TimingHub hub, Action shutdown)
     {
         string? line;
@@ -18,9 +31,10 @@ internal static class HeadlessCommands
                 requestId = root.GetProperty("id").GetString();
                 object result = root.GetProperty("type").GetString() switch
                 {
+                    "scheduledFixture" when hub.Simulation => ScheduledFixture(hub),
                     "athlete" => hub.AddAthlete(root.GetProperty("bib").GetString()!, root.GetProperty("name").GetString()!, "自动测试"),
                     "prepare" => hub.Prepare(root.GetProperty("athleteId").GetString()!),
-                    "prepareHeat" => hub.PrepareHeat(root.GetProperty("athleteIds").Deserialize<string[]>(Wire.Json)!, hub.Engine.Heats.Any(h=>!h.Deleted && h.Name=="网页测试组") ? $"网页测试组 {hub.Engine.Heats.Count+1}" : "网页测试组", new TimingProfile(10_000, RoundingMode.Cut, true)),
+                    "prepareHeat" => hub.PrepareHeat(root.GetProperty("athleteIds").Deserialize<string[]>(Wire.Json)!, hub.Engine.Heats.Any(h=>!h.Deleted && h.Name=="网页测试组") ? $"网页测试组 {hub.Engine.Heats.Count+1}" : "网页测试组", new TimingProfile(10_000, RoundingMode.Cut, true), phase: root.TryGetProperty("orderOnly", out var pk) && pk.GetBoolean() ? HeatPhase.Knockout : HeatPhase.Legacy),
                     "armHeat" => ArmHeat(hub, root.GetProperty("heatId").GetString()!),
                     "assign" => Assign(hub, root),
                     "selectSource" => Source(hub,root),

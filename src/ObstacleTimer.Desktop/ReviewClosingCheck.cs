@@ -29,6 +29,7 @@ public sealed partial class TimingHub
         var gaps = new List<string>();
         string[] unmatched;
         IReadOnlyList<ReviewTodo> todo;
+        bool orderOnly;
         var reviews = new List<(string Label, NativeManualReview Review, NativeVideoZero? Zero)>();
         var receipts = new Dictionary<string, Dictionary<string, long>?>();
         lock (gate)
@@ -36,10 +37,11 @@ public sealed partial class TimingHub
             var recording = ReadNative(id);
             var heat = Engine.GetHeat(recording.HeatId ?? throw new DomainException("录像尚未关联组次"));
             (heatId, heatName, sessionId, start) = (heat.Id, heat.Name, heat.SessionId, heat.Start);
+            orderOnly = heat.OrderOnly;
             todo = ReviewListFor(heat);
             unmatched = heat.Finishes.Where(f => f.RunId == null && !f.Ignored)
                 .Select(f => $"{f.Impulse.Raw} · {f.Id}").ToArray();
-            if (start == null) gaps.Add("缺少本组起跑时刻");
+            if (!orderOnly && start == null) gaps.Add("缺少本组起跑时刻");
             if (heat.EvidenceIncomplete) gaps.Add($"本组已标记为录像证据不完整 · {heat.RecordingNote}");
             currentZero = store.NativeRows<NativeVideoZero>("nativeVideoZero", id).LastOrDefault();
             RememberReceipts(id);
@@ -67,7 +69,8 @@ public sealed partial class TimingHub
 
         // A closing check can read large indexes or many screenshots. Keep that I/O outside the hub gate.
         var clocks = new Dictionary<string, CachedNativeClock?>();
-        if (!ValidClosingZero(ReadArchive(id), currentZero, sessionId, start))
+        var archive = ReadArchive(id);
+        if (!orderOnly && !ValidClosingZero(archive, currentZero, sessionId, start))
             gaps.Add($"录像 {id} 缺少有效的开始画面时间依据");
         foreach (var (label, review, zero) in reviews)
         {
@@ -75,6 +78,12 @@ public sealed partial class TimingHub
             string image = Path.Combine(NativeFolder(review.RecordingId), "desktop-reviews", review.RequestId + ".jpg");
             if (!HasMatchingReviewImage(image, review.ImageSha256))
                 gaps.Add($"{label}：截图缺失或校验失败");
+            if (orderOnly)
+            {
+                if (clock == null || !clock.Index.Pts.Contains(review.FramePtsUs))
+                    gaps.Add($"{label}：原片中缺少对应过线帧");
+                continue;
+            }
             if (!ValidClosingZero(clock, zero, sessionId, start) || zero!.Version != review.ZeroVersion ||
                 review.TimingMethod != "fixed-zero-pts-v1" || review.ElapsedUs == null || review.DeviceUs == null ||
                 review.PrecisionEligible == false || clock!.Index.PrecisionClientAt(review.FramePtsUs) is not long finishClient ||
@@ -90,7 +99,7 @@ public sealed partial class TimingHub
             if (receipts.ContainsKey(recordingId)) return;
             var item = store.NativeRecording(recordingId);
             receipts[recordingId] = item?.HeatId == heatId && item.SessionId == sessionId
-                ? RequiredNativeFiles.ToDictionary(kind => kind,
+                ? RequiredNativeFiles.Where(kind => !orderOnly || kind != "alignment").ToDictionary(kind => kind,
                     kind => store.EvidenceLength("native-" + recordingId, kind, recordingId))
                 : null;
         }

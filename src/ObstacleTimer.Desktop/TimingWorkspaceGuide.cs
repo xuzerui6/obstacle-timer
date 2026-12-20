@@ -19,8 +19,8 @@ public partial class MainWindow
         string phaseText = phase switch
         {
             HeatPhase.Qualification => "资格赛 · Timy3",
-            HeatPhase.Knockout => "PK 赛 · 视频",
-            HeatPhase.MixedTeam => "混合团体 · 视频",
+            HeatPhase.Knockout => heat?.OrderOnly == false ? "PK 赛 · 历史计时" : "PK 赛 · 只录像",
+            HeatPhase.MixedTeam => "混合团体 · 计时＋录像",
             _ => heat?.FinishAuthority == "timy-device" ? "电子计时" : "视频判读"
         };
         SetWorkspaceText(TimingPhaseLabel, phaseText);
@@ -49,6 +49,12 @@ public partial class MainWindow
             next = PrepareButton.IsEnabled ? PrepareButton : null;
             hint = heat.ClosedWithPending ? "本组已结束，仍有记录待复核。"
                 : PrepareButton.IsEnabled ? "本组已结束，可以准备下一组。" : "另有组次正在采集，切换组次可查看进度。";
+        }
+        else if (heat.OrderOnly)
+        {
+            hint = heat.RecordingLive ? "正在录像，过线后请在手机停止录像。"
+                : heat.RecordingStopped ? "在终点判读页选择选手和撞线帧，保存名次。"
+                : "请在手机开始录像，无需 Timy3 发令。";
         }
         else if (heat.State is HeatState.Preparing or HeatState.Ready)
         {
@@ -90,7 +96,17 @@ public partial class MainWindow
                 : "已起跑，在终点判读页核对视频，光电记录保留为备份。";
         }
 
-        string details = heat is null ? "" :
+        if (Flight is {} flight && heat?.Phase!=HeatPhase.MixedTeam)
+        {
+            if (flight.Seeds.Length>0)
+                hint=flight.Next==null?"本小项决赛已完成。":heat?.RecordingLive==true?"录像中，过线后停止录像。":
+                    heat?.RecordingStopped==true?"原片接收完成后自动回放，按过线顺序点击选手。":"连接终点手机，按当前对阵录像。";
+            else if (heat==null || heat.State==HeatState.Closed)
+                hint=flight.Qualifiers.Count==flight.Starts.Length?"资格赛完成，请核对晋级名单。":"核对精度，点击开始资格赛。";
+            else if (flight.Paused) hint="轮转已暂停，原始计时信号仍会记录。";
+        }
+
+        string details = heat is null || heat.OrderOnly ? "" :
             $"计时精度 {heat.Profile.UnitUs / 1_000_000m:0.####} 秒 / {RoundingName(heat.Profile.Rounding)}";
         if (heat?.Start is { } impulse)
             details += $"\n起跑 {TimeOfDay(impulse.DeviceTimeUs)} / 设备号 {impulse.DeviceNumber}";

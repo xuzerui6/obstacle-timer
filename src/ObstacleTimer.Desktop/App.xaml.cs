@@ -55,7 +55,10 @@ public partial class App : Application
             }
             else
             {
-                MainWindow = new MainWindow(hub); MainWindow.Show();
+                var window = new MainWindow(hub);
+                MainWindow = window;
+                if (e.Args.Contains("--roster")) window.RosterTab.IsSelected = true;
+                MainWindow.Show();
                 int captureIndex = Array.IndexOf(e.Args, "--screenshot");
                 if (captureIndex >= 0 && captureIndex + 1 < e.Args.Length)
                 {

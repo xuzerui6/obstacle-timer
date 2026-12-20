@@ -46,6 +46,7 @@ public sealed partial class TimingHub
     }
     private void MapNativeManualReview(WebApplication app)
     {
+        MapScheduledOrder(app);
         MapNativeVideoZero(app);
         MapManualWorkspace(app);
         app.MapGet("/api/native-view/recordings/{id}/reviews",(string id,HttpContext c)=>{
@@ -54,7 +55,7 @@ public sealed partial class TimingHub
                 if(heat?.Deleted==true)return Results.Json(new{error="本组已删除；原片保留，请先在管理组次中恢复"},Wire.Json,statusCode:410);
                 return Results.Json(new{recordingId=id,members=heat==null?[]:Engine.Members(heat).Select(r=>new{runId=r.Id,bib=r.Athlete.Bib,name=r.Athlete.Name,status=r.State.ToString()}).ToArray(),
                     reviews=store.NativeRows<NativeManualReview>("nativeManualReview",id).ToArray(),heatId=heat?.Id,heatVersion=heat?.Version,reviewList=ReviewListFor(heat),
-                    heatName=heat?.Name,phase=heat?.Phase,
+                    scheduled=heat!=null && Engine.Divisions.Any(d=>d.Next?.HeatId==heat.Id),heatName=heat?.Name,phase=heat?.Phase,orderOnly=heat?.OrderOnly==true,
                     startEventId=heat?.Start?.EventId,zeroId=store.NativeRows<NativeVideoZero>("nativeVideoZero",id).LastOrDefault()?.RequestId,
                     results=heat==null?[]:Engine.Members(heat).Select(r=>ManualRunView(r,heat,item)).ToArray()},Wire.Json);}
         });
@@ -81,6 +82,7 @@ public sealed partial class TimingHub
             {
                 NativeManualReview? replay;
                 int version;
+                bool orderOnly = false;
                 NativeVideoZero? zero;
                 lock (gate)
                 {
@@ -93,6 +95,10 @@ public sealed partial class TimingHub
                     {
                         var heat = Engine.Heats.FirstOrDefault(h => h.Id == item.HeatId)
                             ?? throw new DomainException("原片未关联组次，请先核对组次");
+                        if (Engine.Divisions.Any(d=>d.Matches.Any(m=>m.HeatId==heat.Id)))
+                            throw new DomainException("编排赛请按过线顺序点选并确认名次");
+                        orderOnly = heat.OrderOnly;
+                        if (orderOnly && request.ZeroId != null) throw new DomainException("PK 赛只记录名次，无需计时基准");
                         if (heat.Deleted) throw new DomainException("本组已删除，请先恢复后保存新判读");
                         if (!Engine.Members(heat).Any(r => r.Id == request.RunId))
                             throw new DomainException("选手不属于该录像组次");
@@ -122,7 +128,9 @@ public sealed partial class TimingHub
                 try
                 {
                     var clock = ReadNativeClock(id);
-                    time = zero == null ? CalculateNativeFrame(clock.Index.Frames, clock.Index.Alignment, request.FramePtsUs)
+                    if (orderOnly && !clock.Index.Pts.Contains(request.FramePtsUs))
+                        throw new DomainException("所选帧不在原片索引中");
+                    time = orderOnly ? new NativeFrameTime(null, null, "PK 录像判名次") : zero == null ? CalculateNativeFrame(clock.Index.Frames, clock.Index.Alignment, request.FramePtsUs)
                         : clock.Index.FromZero(zero, request.FramePtsUs);
                     precisionEligible = zero?.SyncBounds is { } bounds && zero.Proof is { } proof && time.DeviceUs != null &&
                         clock.Index.PrecisionClientAt(request.FramePtsUs) is long finishClient &&
@@ -139,7 +147,7 @@ public sealed partial class TimingHub
                 row = new NativeManualReview(request.RequestId, id, request.RunId, request.FramePtsUs, version + 1,
                     request.Note, imageHash, requestHash, time.DeviceUs, time.ElapsedUs, time.Reason, DateTimeOffset.UtcNow.ToString("O"),
                     zero?.RequestId, zero?.Version, zero?.FramePtsUs, zero?.DeviceUs, zero == null ? null : request.FramePtsUs - zero.FramePtsUs,
-                    zero == null ? "archived-frame-map-v1" : "fixed-zero-pts-v1", request.DisplayRotation, request.FinishLine, precisionEligible);
+                    orderOnly ? "video-order" : zero == null ? "archived-frame-map-v1" : "fixed-zero-pts-v1", request.DisplayRotation, request.FinishLine, precisionEligible);
                 await WriteReviewImageAsync(path, image, c.RequestAborted);
                 lock (gate)
                 {
@@ -147,7 +155,14 @@ public sealed partial class TimingHub
                     // A different original can race for the global request ID.
                     if (store.NativeRows<NativeManualReview>("nativeManualReview", id: request.RequestId).Count != 0)
                         throw new DomainException("判读请求内容冲突，旧记录保留");
-                    store.Log("nativeManualReview", row, eventId: "native-manual-" + request.RequestId);
+                    if (orderOnly)
+                    {
+                        var heat = Engine.GetHeat(item.HeatId!);
+                        CommitMutation("pkFinishOrder",
+                            () => Engine.SaveFinishOrder(heat, request.RunId, id, request.FramePtsUs, request.RequestId, request.Note),
+                            tx => store.Log("nativeManualReview", row, tx, "native-manual-" + request.RequestId));
+                    }
+                    else store.Log("nativeManualReview", row, eventId: "native-manual-" + request.RequestId);
                 }
 
             }

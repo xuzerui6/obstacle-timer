@@ -172,3 +172,15 @@ html:has(body.review-mode), body.review-mode {
  .review-mode #replay-player #judging-roster button small{font-size:11px}
  .review-mode #replay-player .player-time-row{gap:0 6px}
 }
+
+/* PK ranks use original frame order. Keep playback and evidence controls available. */
+.review-mode #review-panel.order-only :is(#photocell-frame,#zero-frame,#set-video-zero,#accept-other-zero,#one-key-toggle,#one-key-review,#adopt-review,#replay-time-hud,#original-clock,#video-zero-status,#video-relative-time,#adoption-status,#adopt-manual-backup,#revoke-review,#original-clock-quality,#video-zero-history,#judge-instructions),
+.review-mode #review-panel.order-only .adoption :is(p,thead th:nth-child(3)),
+.review-mode #review-panel.order-only .quick-judge label:has(#adoption-review){display:none!important}
+.review-mode #review-panel.order-only #manual-save:not([hidden]){grid-column:1/-1;display:block!important}
+.review-mode #review-panel.scheduled-order #replay-player .judging-roster #judging-roster{max-height:100%;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.review-mode #review-panel.scheduled-order #replay-player #judging-roster :is(button:nth-child(-n+4),.primary,p){grid-column:1/-1}
+.review-mode #review-panel.scheduled-order #replay-player #judging-roster button:nth-child(-n+4){min-height:44px;white-space:normal;font-weight:600}
+.review-mode #review-panel.scheduled-order #judging-roster button[aria-pressed=true]{color:#2044b8;background:#eaf0ff}
+.review-mode #review-panel.scheduled-order #judging-roster .primary:enabled{color:white;background:var(--blue)}
+.review-mode #review-panel.scheduled-order :is(.quick-judge,.player-messages){display:none!important}

@@ -35,11 +35,11 @@ try{
  assert.equal(new URL(page.url()).pathname,'/phone/desktop.html');assert.match(await page.title(),/手机画面与录像回放/);assert.equal(await page.locator('h1').innerText(),'手机实时画面');
  await page.evaluate(({port,token})=>new Promise((resolve,reject)=>{const ws=new WebSocket(`wss://127.0.0.1:${port+1}/api/ws?access_token=${token}`);window.fixturePhone=ws;ws.onerror=reject;ws.onmessage=e=>{if(JSON.parse(e.data).type==='state')resolve();};}),{port,token});
  await until(async()=>(await api('/api/native/session')).previewWanted,'viewer demand');
- const athlete=await command('athlete',{bib:'17',name:'人工复核选手'}),nextAthlete=await command('athlete',{bib:'017',name:'下一位选手'}),heat=await command('prepareHeat',{athleteIds:[athlete.id,nextAthlete.id]});
+ const athlete=await command('athlete',{bib:'17',name:'人工复核选手'}),nextAthlete=await command('athlete',{bib:'017',name:'下一位选手'}),heat=process.env.SCHEDULE_TEST?await command('scheduledFixture',{}):await command('prepareHeat',{orderOnly:process.env.PK_ORDER_TEST==='1',athleteIds:[athlete.id,nextAthlete.id]});
  const jpeg=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=640;c.height=360;const ctx=c.getContext('2d');ctx.fillStyle='#237a59';ctx.fillRect(0,0,640,360);ctx.fillStyle='white';ctx.font='24px sans-serif';ctx.fillText('NATIVE PREVIEW FIXTURE',20,100);return c.toDataURL('image/jpeg').split(',')[1];});
  const preview=()=>fetch(base+`/api/native/preview?sessionId=${pair.sessionId}&clientUs=${Date.now()*1000}`,{method:'POST',headers,body:Buffer.from(jpeg,'base64')});
  await preview();const timer=setInterval(()=>void preview(),400);
- try{
+ fixture: try{
   await page.locator('#native-preview').waitFor({state:'visible'});assert.equal(await page.locator('#native-preview').evaluate(e=>e.naturalWidth),640);pass('native JPEG preview appears in the existing desktop monitor without WebRTC');
   const video=Buffer.from(await page.evaluate(async()=>{
    const c=document.createElement('canvas');c.width=320;c.height=180;const ctx=c.getContext('2d');const stream=c.captureStream(30),recorder=new MediaRecorder(stream,{mimeType:'video/mp4'}),chunks=[];
@@ -51,8 +51,48 @@ try{
   const file=createFile(false);let track;file.onReady=info=>track=info.videoTracks[0];const buffer=video.buffer.slice(video.byteOffset,video.byteOffset+video.byteLength);buffer.fileStart=0;file.appendBuffer(buffer);file.flush();
   const pts=file.getTrackSamplesInfo(track.id).map(s=>Math.round(s.cts*1e6/s.timescale));
   await upload('frames',Buffer.from(JSON.stringify({cameraMappingVerified:true,framePtsUs:pts,frameClientUs:pts.map(p=>1000000+p),frameRotationDegrees:pts.map(p=>p<200000?0:p<500000?90:p<800000?180:270),frameFinishLinePositions:pts.map(()=>.4)})));
-  await upload('alignment',Buffer.from(JSON.stringify({version:2,sessionId:pair.sessionId,maps:[{sessionId:pair.sessionId,sampledClientUs:1000000,offsetUs:100000,rttUs:1000,jitterUs:0,samples:[1,2,3,4,5]}],anchors:[{sessionId:pair.sessionId,hostUs:1100000,deviceTimeUs:43200000000,deviceId:'d',connectionId:'c',source:'simulation'}],start:{deviceTimeUs:43199000000,hostUs:100000,deviceId:'d',connectionId:'c',source:'simulation'}})));
+  if(process.env.PK_ORDER_TEST!=='1')await upload('alignment',Buffer.from(JSON.stringify({version:2,sessionId:pair.sessionId,maps:[{sessionId:pair.sessionId,sampledClientUs:1000000,offsetUs:100000,rttUs:1000,jitterUs:0,samples:[1,2,3,4,5]}],anchors:[{sessionId:pair.sessionId,hostUs:1100000,deviceTimeUs:43200000000,deviceId:'d',connectionId:'c',source:'simulation'}],start:{deviceTimeUs:43199000000,hostUs:100000,deviceId:'d',connectionId:'c',source:'simulation'}})));
   await upload('video',video);
+  if(process.env.SCHEDULE_TEST){
+   await api('/api/native/capture-state',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+    captureId:'native-video-fixture',deviceId:'native-fixture',sessionId:pair.sessionId,heatId:heat.id,state:'saved',revision:1,note:'',appVersion:'0.5.6'})});
+   await page.getByRole('button',{name:'回放录像'}).click({timeout:12000});
+   const buttons=page.locator('#judging-roster button');
+   await buttons.nth(6).waitFor({timeout:12000});
+   await buttons.nth(1).click();await buttons.nth(4).click();
+   assert.equal(await buttons.nth(1).isDisabled(),false);
+   for(const i of [3,1,0,2])await buttons.nth(i).click();
+   assert.equal(await page.locator('#manual-save').isVisible(),false);
+   await buttons.nth(6).click();
+   await until(async()=>!(await api('/api/native-view/recordings/native-video-fixture/reviews')).scheduled,'saved scheduled PK');
+   const result=await api('/api/native-view/recordings/native-video-fixture/reviews');
+   assert.deepEqual(result.results.map(r=>r.rank),[3,2,4,1]);
+   assert.ok(result.results.every(r=>r.elapsedUs==null));
+   assert.deepEqual(pageErrors,[]);
+   pass('scheduled PK ordered clicks, undo and confirmation without elapsed time');
+   break fixture;
+  }
+  if(process.env.PK_ORDER_TEST==='1'){
+   await page.getByRole('button',{name:'回放录像'}).click({timeout:12000});
+   await page.locator('#judging-roster button').first().click({timeout:12000});
+   await page.locator('#manual-save').click({timeout:12000});
+   await page.getByText('第 1 名',{exact:true}).first().waitFor({timeout:9000});
+   assert.equal(await page.locator('#set-video-zero').isVisible(),false);
+   await page.locator('#next-frame').click();
+   await page.locator('#judging-roster button').filter({hasText:'下一位选手'}).click();
+   await page.locator('#manual-save').click({timeout:12000});
+   await page.getByText('第 2 名',{exact:true}).first().waitFor({timeout:9000});
+   const data=await api('/api/native-view/recordings/native-video-fixture/reviews');
+   assert.equal(data.reviews.length,2);
+   const closing=await api('/api/native-view/recordings/native-video-fixture/closing-check');
+   assert.deepEqual(closing.reviewList,[]);
+   assert.ok(!closing.evidenceGaps.some(gap=>/起跑|开始画面|固定基准|alignment/.test(gap)));
+   assert.ok(data.results.every(row=>row.rank && row.elapsedUs==null));
+   assert.ok(data.reviews.every(row=>row.timingMethod==='video-order' && row.elapsedUs==null && row.deviceUs==null));
+   assert.deepEqual(pageErrors,[]);
+   pass('PK saves two finish places with no START, time or zero');
+   break fixture;
+  }
   await page.getByRole('button',{name:'回放录像'}).waitFor();pass('completed original appears only after checksum acknowledgement and independent time-evidence receipt');
   let timingRequests=0;
   await page.route('**/api/native-view/recordings/native-video-fixture/timing',async route=>{timingRequests++;if(timingRequests===1){await route.fulfill({status:409,contentType:'application/json',body:JSON.stringify({error:'synthetic missing index'})});return;}await new Promise(r=>setTimeout(r,1800));await route.continue();});

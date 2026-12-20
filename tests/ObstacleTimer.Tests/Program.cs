@@ -12,6 +12,7 @@ int passed = 0;
 // visible in the run summary even where step logs need sign-in.
 void Check(bool condition, string name) { if (!condition) { Console.WriteLine("::error::FAIL: " + name); throw new Exception("FAIL: " + name); } Console.WriteLine("PASS " + name); passed++; }
 void Reject(Action action, string name) { try { action(); } catch (DomainException) { Check(true, name); return; } Console.WriteLine("::error::Should reject: " + name); throw new Exception("Should reject: " + name); }
+FlowTests.Run(Check,Reject);
 const long now = 1_000_000_000;
 TimingImpulse Impulse(string raw = "0001 c0 23:59:59.9999 00", long time = now + 1_000_000) => TimyParser.Parse(raw, "usb", "connection", time)!;
 var parsed = Impulse();

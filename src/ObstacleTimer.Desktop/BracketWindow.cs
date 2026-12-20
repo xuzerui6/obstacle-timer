@@ -1,0 +1,344 @@
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Shapes;
+using ObstacleTimer.Core;
+
+namespace ObstacleTimer.Desktop;
+
+public partial class MainWindow
+{
+    private BracketWindow? bracket;
+
+    private void OpenBracket(object sender, RoutedEventArgs args)
+    {
+        if (bracket == null)
+        {
+            bracket = new BracketWindow { Owner = this };
+            bracket.Closed += (_, _) => bracket = null;
+            UpdateBracket();
+            bracket.Show();
+        }
+        else
+        {
+            UpdateBracket();
+            if (bracket.WindowState == WindowState.Minimized) bracket.WindowState = WindowState.Normal;
+            bracket.Activate();
+        }
+    }
+
+    private void UpdateBracket()
+    {
+        if (bracket == null) return;
+        bracket.Display(CurrentCompetitionLabel.Text, Flight ?? new Division { Name = "签表预览", Quota = quota, SmallFinal = smallFinal },
+            picks.Select(p => p.Athlete), runs, Flight is {} d && d.Next == null && d.Seeds.Length>0 ? Table(d) : []);
+    }
+}
+
+public sealed class BracketWindow : Window
+{
+    private const double Card = 284, Gap = 34, Step = 142, Head = 94, Pad = 18;
+    private const string Navy = "#12243C", Blue = "#164FC3", Green = "#087454", Muted = "#526783";
+    private static readonly string[] Colors = ["#DA3546","#159568","#2863D4","#E2AC0B"];
+    private static readonly string[] Vests = ["红","绿","蓝","黄"];
+    private readonly Canvas chart = new()
+    {
+        Background = Brushes.White, HorizontalAlignment = HorizontalAlignment.Left,
+        VerticalAlignment = VerticalAlignment.Top
+    };
+    private readonly ScrollViewer scroll = new()
+    {
+        HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+        VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+    };
+    private readonly TextBlock percent = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8,0,8,0) };
+    private readonly TextBlock status = new() { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly ScaleTransform scale = new();
+    private readonly Button fullResults;
+    private readonly DataGrid standingsGrid = new()
+    {
+        AutoGenerateColumns=true, Background=Brushes.White, RowBackground=Brushes.White, Foreground=Brush(Navy),
+        HorizontalGridLinesBrush=Brush("#DEE6F1"), IsReadOnly=true, CanUserSortColumns=false, CanUserReorderColumns=false,
+        HeadersVisibility=DataGridHeadersVisibility.Column, GridLinesVisibility=DataGridGridLinesVisibility.Horizontal,
+        AlternatingRowBackground=Brush("#F3F7FC"), RowHeight=34, ColumnHeaderHeight=36,
+        ColumnWidth=new DataGridLength(1,DataGridLengthUnitType.Star), MinColumnWidth=105,
+        FontSize=14, Margin=new Thickness(14)
+    };
+    private string? signature;
+    private string? divisionName;
+    private bool fitWidth = true;
+    private bool fitAll;
+
+    public BracketWindow()
+    {
+        Title = "PK 晋级对阵树";
+        Width = Math.Min(1400,SystemParameters.WorkArea.Width);
+        Height = Math.Min(940,SystemParameters.WorkArea.Height);
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        Background = Brush("#F1F5FB");
+        Foreground = Brush(Navy);
+        FontFamily = new FontFamily("Microsoft YaHei UI");
+        UseLayoutRounding = true;
+        var root = new DockPanel();
+        var tools = new WrapPanel { Margin = new Thickness(12,8,12,8) };
+        DockPanel.SetDock(tools,Dock.Top);
+        root.Children.Add(tools);
+        void Tool(string label, Action action)
+        {
+            var button = new Button { Content = label, Padding = new Thickness(12,6,12,6),
+                Margin = new Thickness(0,2,6,2), Background = Brushes.White, Foreground = Brush(Navy),
+                BorderBrush = Brush("#CDD8E7"), BorderThickness = new Thickness(1) };
+            button.Click += (_,_) => action();
+            tools.Children.Add(button);
+        }
+        Tool("适应宽度", () => Fit(false));
+        Tool("查看全图", () => Fit(true));
+        Tool("－", () => Zoom(scale.ScaleX / 1.15));
+        tools.Children.Add(percent);
+        Tool("＋", () => Zoom(scale.ScaleX * 1.15));
+        standingsGrid.AutoGeneratingColumn += (_,e) =>
+        {
+            if (e.PropertyName=="排名依据") e.Column.Width=new DataGridLength(2,DataGridLengthUnitType.Star);
+            if (e.PropertyName=="姓名") e.Column.Width=new DataGridLength(1.6,DataGridLengthUnitType.Star);
+        };
+        Tool("完整排名", () =>
+        {
+            var dialog = new Window { Owner=this, Title=divisionName+" · 最终排名", Content=standingsGrid,
+                Width=Math.Min(1120,SystemParameters.WorkArea.Width), Height=Math.Min(800,SystemParameters.WorkArea.Height),
+                WindowStartupLocation=WindowStartupLocation.CenterOwner, Background=Brush("#F1F5FB") };
+            dialog.KeyDown += (_,e) => { if (e.Key==Key.Escape) dialog.Close(); };
+            dialog.Closed += (_,_) => dialog.Content=null;
+            dialog.ShowDialog();
+        });
+        fullResults=(Button)tools.Children[tools.Children.Count-1];
+        fullResults.IsEnabled=false;
+        Tool("打印 / PDF", Print);
+        Tool("关闭", Close);
+        status.Margin = new Thickness(10,0,0,0);
+        tools.Children.Add(status);
+        chart.LayoutTransform = scale;
+        scroll.Content = chart;
+        root.Children.Add(scroll);
+        Content = root;
+        scroll.SizeChanged += (_,_) => ResizeChart();
+        KeyDown += (_,e) => { if (e.Key == Key.Escape) Close(); };
+    }
+
+    private void Fit(bool all)
+    {
+        fitWidth = true;
+        fitAll = all;
+        ResizeChart();
+        if (all) scroll.ScrollToHome();
+    }
+
+    private void ResizeChart()
+    {
+        if (!fitWidth || scroll.ActualWidth < 32 || double.IsNaN(chart.Width)) return;
+        double factor = (scroll.ActualWidth - 22) / chart.Width;
+        if (fitAll) factor = Math.Min(factor, (scroll.ActualHeight - 8) / chart.Height);
+        Zoom(factor, true);
+    }
+
+    private void Zoom(double factor, bool fit = false)
+    {
+        fitWidth = fit;
+        scale.ScaleX = scale.ScaleY = Math.Clamp(factor,0.15,2.5);
+        percent.Text = scale.ScaleX.ToString("P0");
+    }
+
+    private void Print()
+    {
+        var dialog = new PrintDialog();
+        if (dialog.ShowDialog() != true) return;
+        try
+        {
+            double factor = Math.Min(dialog.PrintableAreaWidth / chart.Width,dialog.PrintableAreaHeight / chart.Height);
+            var page = new DrawingVisual();
+            using (var dc = page.RenderOpen())
+                dc.DrawRectangle(new VisualBrush(chart),null,new Rect(0,0,chart.Width*factor,chart.Height*factor));
+            dialog.PrintVisual(page, Title);
+        }
+        catch (Exception error) { MessageBox.Show(this,error.Message,"打印未完成"); }
+    }
+
+    private static SolidColorBrush Brush(string hex) => (SolidColorBrush)new BrushConverter().ConvertFromString(hex)!;
+
+    private void Put(UIElement element, double x, double y)
+    {
+        Canvas.SetLeft(element,x);
+        Canvas.SetTop(element,y);
+        chart.Children.Add(element);
+    }
+
+    private void Box(double x,double y,double w,double h,string fill,string? line = null,double radius = 0)
+    {
+        Put(new Rectangle { Width=w,Height=h,Fill=Brush(fill),RadiusX=radius,RadiusY=radius,
+            Stroke=line == null ? null : Brush(line), StrokeThickness=1 },x,y);
+    }
+
+    private void Label(string value,double x,double y,double width,string color = Navy,bool bold = false,double size = 13)
+    {
+        Put(new TextBlock { Text=value,Width=width,FontSize=size,Foreground=Brush(color),
+            FontWeight=bold ? FontWeights.SemiBold : FontWeights.Normal, ToolTip=value,
+            TextTrimming=TextTrimming.CharacterEllipsis },x,y);
+    }
+
+    public void Display(string competition,Division d,IEnumerable<Athlete> roster,IEnumerable<RaceRun> runs, QualificationPlace[]? qualification = null)
+    {
+        var nextSignature = JsonSerializer.Serialize(new { competition,d.Name,d.Quota,d.SmallFinal,d.Seeds,d.Matches, ranks=qualification?.Select(p=>new {p.Run.Athlete.Id,p.Rank}) });
+        if (signature == nextSignature) return;
+        signature = nextSignature;
+        if (divisionName != d.Name) scroll.ScrollToHome();
+        divisionName = d.Name;
+        var people = roster.ToDictionary(a=>a.Id);
+        var results = runs.Where(r=>r.HeatId!=null).ToLookup(r=>(r.HeatId,r.Athlete.Id));
+        var standings = d.Standings(qualification ?? [],runs);
+        fullResults.IsEnabled=standings.Length>0;
+        fullResults.ToolTip=fullResults.IsEnabled ? "查看本小项所有选手的名次和排名依据" : "最终决赛确认后生成";
+        var ranks = qualification?.ToDictionary(p=>p.Run.Athlete.Id,p=>p.Rank);
+        standingsGrid.ItemsSource=standings.Select(p=>
+        {
+            var a=people[p.AthleteId];
+            int seed=Array.IndexOf(d.Seeds,a.Id);
+            return new { 总名次=p.Label, 号码=a.Bib, 姓名=a.Name, 单位=a.Team,
+                资格赛名次=ranks?.GetValueOrDefault(a.Id) is >0 ? ranks[a.Id].ToString() : "—",
+                晋级种子=seed>=0 ? (seed+1).ToString() : "—", 排名依据=p.Basis };
+        }).ToArray();
+        var template = Division.Bracket(d.Quota);
+        int rounds = d.Quota == 32 ? 4 : 3;
+        int total = d.Quota / 2 - (d.SmallFinal ? 0 : 1);
+        bool preview = d.Seeds.Length == 0;
+        int completed = d.Matches.Count(m=>m.Order.Length>0);
+        status.Text = preview ? "资格赛排名预览" : $"已完成 {completed} / {total} 场";
+        Title = $"{d.Name} · {d.Quota} 人 PK 晋级对阵树";
+        chart.Children.Clear();
+        chart.Width = Pad*2 + rounds*Card + (rounds-1)*Gap;
+        double middle = Head + template.Length*Step/2;
+        double finalGap = d.SmallFinal ? 81 : 0;
+        double summaryTop = middle + finalGap + 81;
+        chart.Height = Math.Max(Head + template.Length*Step + 12, summaryTop + 252);
+        Label(competition+"　"+Title,Pad,9,chart.Width-2*Pad,Navy,true,19);
+        Label(preview ? "数字为资格赛名次，确认晋级后显示选手。" :
+            d.SmallFinal ? "蓝框为当前组。半决赛前两名沿绿线进入大决赛，后两名沿橙线进入小决赛。决赛显示总名次。"
+                         : "蓝框为当前组，绿色为晋级选手。色块表示背心颜色，最右列为本组名次。",Pad,40,chart.Width-2*Pad,Muted);
+        double Center(int level,int index) => Head + ((index+0.5)*(1<<level))*Step;
+        Match? Find(int size,int index) => d.Matches.FirstOrDefault(m=>m.Size==size && m.Number==index+1);
+        for (int level=0;level<rounds;level++)
+        {
+            int size = d.Quota >> level;
+            double x = Pad + level*(Card+Gap);
+            string heading = size switch {32=>"1/8 决赛",16=>"1/4 决赛",8=>"半决赛",_=>"最终决赛"};
+            Box(x,65,Card,28,Navy,null,4);
+            bool twoFinals = size == 4 && d.SmallFinal;
+            string title = twoFinals ? "决赛     第 1–8 名" : size == 8 && d.SmallFinal ? "半决赛     分流至大小决赛"
+                : heading+(size>4?$"     {size} 进 {size/2}":"     第 1–4 名");
+            Label(title,x+10,69,Card-20,"#FFFFFF",true,14);
+            for (int i=0;i<(twoFinals ? 2 : size/4);i++)
+            {
+                var match = Find(size,i);
+                bool done = match?.Order.Length>0;
+                bool current = match!=null && match==d.Next;
+                bool small = twoFinals && i==0;
+                const string bronze = "#A94B05";
+                double center = twoFinals ? middle + (small ? -finalGap : finalGap) : Center(level,i);
+                if (size==8 && d.SmallFinal)
+                {
+                    foreach (bool lowerPair in new[] { true, false })
+                    {
+                        double mid = x+Card+(lowerPair ? 10 : Gap-10);
+                        double start = center + (lowerPair ? 37 : -11);
+                        double end = middle + (lowerPair ? -finalGap : finalGap) + (i==0 ? -9 : 9);
+                        Put(new Polyline { Stroke=Brush(lowerPair?bronze:Green),StrokeThickness=2,Opacity=done?1:0.35,
+                            Points = new PointCollection { new(x+Card,start),new(mid,start),new(mid,end),new(x+Card+Gap,end) } },0,0);
+                    }
+                }
+                else if (size>4)
+                {
+                    double mid = x+Card+Gap/2, target = Center(level+1,i/2);
+                    Put(new Polyline { Stroke=Brush(done?Green:"#A9B9CF"),StrokeThickness=done?2:1.5,
+                        Points = new PointCollection { new(x+Card,center),new(mid,center),new(mid,target),new(x+Card+Gap,target) } },0,0);
+                }
+                double top = center-63;
+                Box(x,top,Card,126,current?"#EAF1FF":"#F6F8FC",current?Blue:"#CBD6E6",6);
+                Label(twoFinals?(small?"小决赛":"大决赛"):size==4?"决赛":$"第 {i+1} 组",x+10,top+4,66,current?Blue:Navy,true);
+                Label(done?"已确认":current?"当前组":match!=null?"待比赛":"待晋级",x+83,top+4,110,
+                    done?Green:current?Blue:Muted,true);
+                if (twoFinals) Label(small?"第 5–8 名":"第 1–4 名",x+160,top+4,80,small?bronze:Green,true,12);
+                Label("名次",x+244,top+4,36,Muted,false,12);
+                for (int row=0;row<4;row++)
+                {
+                    double y = top+27+24*row;
+                    string? id = null;
+                    string placeholder = "";
+                    int vest = row;
+                    if (match!=null)
+                    {
+                        id = (done?match.Order:match.Ids)[row];
+                        vest = Array.IndexOf(match.Ids,id);
+                    }
+                    else if (level==0) placeholder = $"资格赛第 {template[i][row]} 名";
+                    else
+                    {
+                        int feeder = (twoFinals ? 0 : i*2)+row/2;
+                        int sourceRow = row%2 + (small ? 2 : 0);
+                        var source = Find(size*2,feeder);
+                        if (source?.Order.Length>0) id = source.Order[sourceRow];
+                        else placeholder = $"上轮第 {feeder+1} 组 · 第 {sourceRow+1} 名";
+                    }
+                    bool advanced = done && size>4 && row<2;
+                    bool consolation = done && size==8 && d.SmallFinal && row>=2;
+                    Box(x+2,y,Card-4,23,advanced?"#E2F6ED":consolation?"#FFF1E2":"#FFFFFF");
+                    if (match!=null || level==0)
+                    {
+                        Box(x+9,y+5,12,13,Colors[vest],null,2);
+                        Label(Vests[vest],x+25,y+2,22,Muted,false,12);
+                    }
+                    if (id==null) { Label(placeholder,x+48,y+2,218,Muted); continue; }
+                    var a = people[id];
+                    string ink = advanced?Green:consolation?bronze:Navy;
+                    Label(a.Bib,x+47,y+2,46,ink,true);
+                    Label(a.Name,x+94,y+2,81,ink,true);
+                    Label(a.Team,x+176,y+2,63,Muted,false,12);
+                    var result = results[(match?.HeatId,id)].FirstOrDefault();
+                    string place = result?.State switch
+                    {
+                        RunState.Dsq=>"DSQ", RunState.Dns=>"DNS", RunState.Dnf=>"DNF",
+                        _=>done?match!.Place(row+1).ToString():""
+                    };
+                    Label(place,x+245,y+2,38,ink,true,12);
+                }
+            }
+        }
+        double left = chart.Width-Pad-Card+8;
+        Label("最终排名",left,summaryTop,Card-16,Navy,true,16);
+        for (int place=1;place<=8;place++)
+        {
+            double y = summaryTop+30+(place-1)*26;
+            if (standings.Length>0)
+            {
+                var entry=standings[place-1];
+                var person=people[entry.AthleteId];
+                Label($"{entry.Label}　{person.Bib}　{person.Name}　{person.Team}",left,y,Card-16,place==1?Blue:Navy,true,14);
+                continue;
+            }
+            var final = d.Matches.FirstOrDefault(m=>m.Size==4 && m.IsSmallFinal==(place>4));
+            if (final?.Order.Length!=4)
+            {
+                Label($"{place}　待决赛确认",left,y,Card-16,Muted);
+                continue;
+            }
+            var a = people[final.Order[(place-1)%4]];
+            var r = results[(final.HeatId,a.Id)].FirstOrDefault();
+            if (r!=null && r.Placement==null)
+            {
+                Label($"{place}　—",left,y,Card-16,Muted);
+                continue;
+            }
+            Label($"{place}　{a.Bib}　{a.Name}　{a.Team}",left,y,Card-16,place==1?Blue:Navy,true,14);
+        }
+        ResizeChart();
+    }
+}

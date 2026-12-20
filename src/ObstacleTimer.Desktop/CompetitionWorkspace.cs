@@ -21,6 +21,7 @@ public partial class MainWindow
     private void DisplayCompetitionInformation(CompetitionInformation information)
     {
         CompetitionDetails.Populate(information);
+        ApplyCompetition(information);
         string title = information.Name.Length > 0 ? information.Name : "未命名赛事";
         CurrentCompetitionLabel.Text = title;
         Title = $"障碍竞速 · {title}" + (hub.DesktopPreview ? " · 离线预览" : "");
@@ -110,6 +111,7 @@ public partial class MainWindow
             try
             {
                 result = editor.Read();
+                if (!result.SkiCross && !result.SnowboardCross) throw new DomainException("请选择单板或双板");
                 window.DialogResult = true;
             }
             catch (DomainException error) { validation.Text = error.Message; }

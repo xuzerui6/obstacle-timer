@@ -109,7 +109,7 @@ public sealed partial class TimingHub
         MapReviewClosingCheck(app);
         app.MapGet("/api/native-view/heats",(HttpContext c)=>{
             if(!NativeViewer(c))return Results.StatusCode(403);
-            lock(gate)return Results.Json(Engine.Heats.Where(h=>!h.Deleted && h.Phase != HeatPhase.Qualification).Select(h=>new{h.Id,h.Name,h.State,h.Version,h.Phase,h.SessionId,hasStart=h.Start!=null}).ToArray(),Wire.Json);
+            lock(gate)return Results.Json(Engine.Heats.Where(h=>!h.Deleted && h.Phase != HeatPhase.Qualification).Select(h=>new{h.Id,h.Name,h.State,h.Version,h.Phase,h.SessionId,h.OrderOnly,hasStart=h.Start!=null}).ToArray(),Wire.Json);
         });
         app.MapGet("/api/native-view/heats/{id}/manual-review",(string id,HttpContext c)=>{
             if(!NativeViewer(c))return Results.StatusCode(403);

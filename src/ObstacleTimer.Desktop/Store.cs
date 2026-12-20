@@ -83,6 +83,13 @@ public sealed partial class Store : IDisposable
         LoadRows("heats", engine.Heats); LoadRows("device_impulses", engine.DeviceImpulses); LoadRows("binding_history", engine.BindingHistory);
         LoadRows("validation_profiles", engine.ValidationProfiles);
         foreach (var run in engine.Runs) run.HeatDeleted = run.HeatId != null && engine.Heats.Any(h => h.Id == run.HeatId && h.Deleted);
+        using var flow = db.CreateCommand();
+        flow.CommandText = "SELECT json FROM competition_information WHERE id='divisions'";
+        if (flow.ExecuteScalar() is string json)
+            engine.Divisions = JsonSerializer.Deserialize<List<Division>>(json, Wire.Json)!;
+        flow.CommandText = "SELECT json FROM competition_information WHERE id='mixed'";
+        if (flow.ExecuteScalar() is string mixed)
+            engine.Teams = JsonSerializer.Deserialize<List<MixedEntry>>(mixed,Wire.Json)!;
         engine.RecoverAfterRestart();
     }
     private void LoadRows<T>(string table, List<T> target)
@@ -94,6 +101,9 @@ public sealed partial class Store : IDisposable
     public void Save(RaceEngine engine, string kind, object detail,Action<SqliteTransaction>? extra=null)
     {
         using var tx = db.BeginTransaction();
+        Upsert("competition_information","mixed",JsonSerializer.Serialize(engine.Teams,Wire.Json),tx);
+        if (engine.Divisions.Count != 0)
+            Upsert("competition_information","divisions",JsonSerializer.Serialize(engine.Divisions,Wire.Json),tx);
         foreach (var a in engine.Athletes) Upsert("athletes", a.Id, JsonSerializer.Serialize(a, Wire.Json), tx);
         foreach (var r in engine.Runs) Upsert("runs", r.Id, JsonSerializer.Serialize(r, Wire.Json), tx);
         foreach (var h in engine.Heats) Upsert("heats", h.Id, JsonSerializer.Serialize(h, Wire.Json), tx);

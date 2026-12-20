@@ -26,6 +26,13 @@ public partial class CompetitionEditor : UserControl
         SkiCrossField.IsChecked = information.SkiCross;
         SnowboardCrossField.IsChecked = information.SnowboardCross;
         MixedTeamField.IsChecked = information.SnowboardMixedTeam;
+        SmallFinalField.IsChecked = information.SmallFinal;
+        QuotaField.SelectedIndex = information.Quota == 32 ? 1 : 0;
+    }
+
+    private void SportChanged(object sender,System.Windows.RoutedEventArgs e)
+    {
+        if (MixedTeamField != null) MixedTeamField.IsChecked = sender == SnowboardCrossField;
     }
 
     internal void FocusName() => NameField.Focus();
@@ -36,7 +43,8 @@ public partial class CompetitionEditor : UserControl
             ReadDate(DateField, "比赛日期"), ReadTime(StartTimeField.Text.Trim()), ReadDate(EndDateField, "结束日期"),
             TechnicalDelegateField.Text.Trim(), ChiefField.Text.Trim(), RefereeField.Text.Trim(), WeatherField.Text.Trim(),
             Temperature(AirField, "气温"), Temperature(SnowTemperatureField, "雪温"), SnowConditionField.Text.Trim(),
-            SkiCrossField.IsChecked == true, SnowboardCrossField.IsChecked == true, MixedTeamField.IsChecked == true);
+            SkiCrossField.IsChecked == true, SnowboardCrossField.IsChecked == true, MixedTeamField.IsChecked == true, QuotaField.SelectedIndex == 1 ? 32 : 16,
+            SmallFinalField.IsChecked == true);
         information.Validate();
         return information;
     }

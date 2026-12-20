@@ -66,9 +66,18 @@
   </UniformGrid>
   <TextBlock Text="比赛项目" FontSize="15" FontWeight="SemiBold" Margin="0,16,0,4" />
   <WrapPanel Margin="0,4,0,0">
-   <CheckBox x:Name="SkiCrossField" Content="双板障碍追逐个人赛" Margin="0,0,16,8" />
-   <CheckBox x:Name="SnowboardCrossField" Content="单板障碍追逐个人赛" Margin="0,0,16,8" />
-   <CheckBox x:Name="MixedTeamField" Content="单板障碍追逐混合团体" Margin="0,0,0,8" />
+   <RadioButton GroupName="Sport" Checked="SportChanged" x:Name="SkiCrossField" Content="双板障碍追逐个人赛" Margin="0,0,16,8" />
+   <RadioButton GroupName="Sport" Checked="SportChanged" x:Name="SnowboardCrossField" Content="单板障碍追逐个人赛" Margin="0,0,16,8" />
+   <CheckBox x:Name="MixedTeamField" Content="混合团体" Margin="0,0,16,8" />
+  </WrapPanel>
+  <WrapPanel Margin="0,4,0,0">
+   <ComboBox x:Name="QuotaField" Width="138" SelectedIndex="0"><ComboBoxItem Content="晋级 16 人"/><ComboBoxItem Content="晋级 32 人"/></ComboBox>
+   <CheckBox x:Name="SmallFinalField" Content="启用小决赛（第 5–8 名）" IsChecked="False"
+             Margin="14,0,0,0" VerticalAlignment="Center" />
+  </WrapPanel>
+  <WrapPanel>
+   <TextBlock Margin="0,6,0,0" Foreground="#52647A" TextWrapping="Wrap"
+              Text="开启后，半决赛各组后两名先比小决赛，前两名再比大决赛。混合团体不受影响。" />
   </WrapPanel>
  </StackPanel>
 </UserControl>
