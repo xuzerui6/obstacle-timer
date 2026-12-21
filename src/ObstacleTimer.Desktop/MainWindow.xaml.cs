@@ -247,6 +247,9 @@ public partial class MainWindow : Window
             Visibility videoDetail = qualification ? Visibility.Collapsed : Visibility.Visible;
             bool orderOnly = h?.OrderOnly == true;
             HeatRankColumn.Header = orderOnly ? "名次" : "用时排名";
+            bool two=qualification && Flight?.TwoRuns==true;
+            FieldOne.Visibility=FieldTwo.Visibility=two?Visibility.Visible:Visibility.Collapsed;
+            FieldElapsedColumn.Header=two?"最佳 / 秒":"用时 / 秒";
             FieldElapsedColumn.Visibility = orderOnly ? Visibility.Collapsed : Visibility.Visible;
             ArmButton.Visibility = orderOnly ? Visibility.Collapsed : Visibility.Visible;
             if (orderOnly && enlargedPanel == FinishPanel) SetFieldLayout(null);
@@ -297,7 +300,10 @@ public partial class MainWindow : Window
             int profiles=snapshot.GetProperty("validationProfiles").GetArrayLength();
             ValidationLabel.Text=$"本机 USB 配置标识：{snapshot.GetProperty("rigFingerprint").GetString()}\n已审核配置：{profiles}。完整配置≥100次、最大绝对误差≤10ms；每个事件仍需同步、帧对应、画面和证据核验。";
             string? selectedResult = (ResultsGrid.SelectedItem as ResultRow)?.Id;
-            var all = HistoryRows(ranking); if(UpdateRows(ResultsGrid,all))ResultsGrid.SelectedItem = all.FirstOrDefault(r => r.Id == selectedResult);
+            var all = HistoryRows(ranking);
+            bool replaced=UpdateRows(ResultsGrid,all);
+            UpdateQualificationSheet(all,replaced);
+            if(replaced) ResultsGrid.SelectedItem = all.FirstOrDefault(r => r.Id == selectedResult);
             RefreshWorkspaceOverview();
             UpdateActionButtons();VisionSelected(this,new SelectionChangedEventArgs(Selector.SelectionChangedEvent,Array.Empty<object>(),Array.Empty<object>()));
             if (hub.LastError.Length > 0) MessageLabel.Text = hub.LastError;
@@ -410,7 +416,7 @@ public partial class MainWindow : Window
         HeatPhaseList.IsEnabled=PrepareButton.IsEnabled;
         bool pkSelected = (HeatPhaseList.SelectedItem as PhaseChoice)?.Phase == HeatPhase.Knockout;
         PrecisionList.IsEnabled = RoundingList.IsEnabled = ProfileConfirmed.IsEnabled = !pkSelected;
-        PrepareButton.Content = pkSelected ? "准备录像" : "准备出发";
+        PrepareButton.Content = pkSelected ? "准备本组" : "准备出发";
         CloseGroupButton.IsEnabled=CloseGroupButton2.IsEnabled=editable && Flight?.Next?.HeatId!=h?.Id;
         CancelGroupButton.IsEnabled=Flight==null&&editable&&h!.Start==null&&(!h.OrderOnly||!h.RecordingLive&&!h.RecordingStopped);
         BindVisionButton.IsEnabled=editable&&available&&visual is {Ignored:false,RunId:null}&&runner!.VisionEventId==null;
@@ -471,25 +477,55 @@ public partial class MainWindow : Window
     {
         int quota = int.Parse(((ComboBoxItem)QualificationQuota.SelectedItem).Content.ToString()!, CultureInfo.InvariantCulture);
         var division=Flight;
+        QuotaLabel.Visibility=QualificationQuota.Visibility=division==null?Visibility.Visible:Visibility.Collapsed;
         if (division!=null) quota=division.Quota;
-        var standings = QualificationPlace.Calculate(heats.Where(h=>division==null || division.Qualifiers.Contains(h.Id)), runs, quota);
+        var standings = QualificationPlace.Calculate(heats.Where(h=>division==null || division.Qualifiers.Contains(h.Id)), runs, quota, division);
+        bool interim=division!=null && !RoundsClosed(division);
+        bool pending=division!=null && !interim && standings.Length<3;
+        if(division!=null && !interim && !pending)
+        {
+            quota=division.Places(standings.Length);
+            if(quota!=division.Quota)
+                standings=QualificationPlace.Calculate(heats.Where(h=>division.Qualifiers.Contains(h.Id)),runs,quota,division);
+        }
         int qualified = standings.Count(p => p.Status == QualificationStatus.Qualified);
         int tied = standings.Count(p => p.Status == QualificationStatus.CutoffTie);
-        if (division?.Seeds.Length>0) { qualified=division.Quota; tied=0; }
-        QualificationSummary.Text = (division==null?"":division.Name+" · ")+$"有效成绩 {standings.Length} 人 · 当前晋级 {qualified} 人" +
+        if (division?.Seeds.Length>0) { qualified=division.Seeds.Length; tied=0; }
+        QualificationSummary.Text = (division==null?"":division.Name+" · ")+(pending?$"有效成绩 {standings.Length} 人 · 待赛事方裁定":interim?$"暂列 {standings.Length} 人":$"有效成绩 {standings.Length} 人 · {(division!=null && division.Seeds.Length==0?"预计晋级":"当前晋级")} {qualified} 人") +
+            (division!=null && !interim && !pending?" · "+Division.Describe(division.Format(standings.Length),standings.Length):"") +
             (tied > 0 ? $" · {tied} 人并列争夺 {quota - qualified} 个名额，待裁定" : "");
 
         var rows = Rows(standings.Select(p => p.Run), standings);
-        return rows.Select((row, i) => row with
+        var ranked=rows.Select((row, i) => row with
         {
 
-            Advancement = division?.Seeds.Length>0 ? (division.Seeds.Contains(standings[i].Run.Athlete.Id)?"晋级":"未晋级") : standings[i].Status switch
+            RoundOne=QualificationPlace.Display(standings[i].First),RoundTwo=QualificationPlace.Display(standings[i].Second),
+            Team=standings[i].Run.Athlete.Team,
+            FisCode=standings[i].Run.Athlete.FisCode,
+            Year=standings[i].Run.Athlete.BirthYear?.ToString()??"",
+            Gap=i==0?"—":"+"+new TimingProfile(Math.Min(standings[0].Run.Profile!.UnitUs,standings[i].Run.Profile!.UnitUs)).Format(row.SortUs-rows[0].SortUs),
+            Advancement = pending?"待裁定":interim?"暂列":division?.Seeds.Length>0 ? (division.Seeds.Contains(standings[i].Run.Athlete.Id)?"晋级":"未晋级") : standings[i].Status switch
             {
                 QualificationStatus.Qualified => "晋级",
                 QualificationStatus.CutoffTie => "并列待裁定",
                 _ => "未晋级"
             }
         }).ToArray();
+        if(division?.TwoRuns!=true || interim) return ranked;
+
+        var valid=standings.Select(p=>p.Run.Athlete.Id).ToHashSet();
+        var slots=division.Qualifiers.ToHashSet();
+        var unranked=runs.Where(r=>r.HeatId!=null && slots.Contains(r.HeatId) && !valid.Contains(r.Athlete.Id))
+            .GroupBy(r=>r.Athlete.Id).Where(g=>g.Count()==2 && g.All(r=>r.Start?.Source!="simulation"))
+            .Select(g=>
+            {
+                var legs=g.OrderBy(r=>division.Qualifiers.IndexOf(r.HeatId!)).ToArray();
+                var a=legs[0].Athlete;
+                return Rows([legs[0]])[0] with { Rank="—",Time="—",Team=a.Team,FisCode=a.FisCode,
+                    Year=a.BirthYear?.ToString()??"",Advancement="无有效成绩",
+                    RoundOne=QualificationPlace.Display(legs[0]),RoundTwo=QualificationPlace.Display(legs[1]) };
+            });
+        return ranked.Concat(unranked).ToArray();
     }
 
     private ResultRow[] Rows(IEnumerable<RaceRun> source, QualificationPlace[]? standings = null)
@@ -663,7 +699,7 @@ public partial class MainWindow : Window
     private sealed record RoundingChoice(string Name,RoundingMode Mode);
     private sealed record PhaseChoice(string Name, HeatPhase Phase);
     private sealed record PrecisionChoice(string Name, long Unit);
-    private sealed record ResultRow(string Id, string Heat, string Rank, string Bib, string Name, string Status, string Time, int Revision, string Quality, string Reviews, long SortUs, string Video, string Backup, string Delta, string Source, string Manual, string Advancement = "") { public string Label => Bib+" · "+Name; }
+    private sealed record ResultRow(string Id, string Heat, string Rank, string Bib, string Name, string Status, string Time, int Revision, string Quality, string Reviews, long SortUs, string Video, string Backup, string Delta, string Source, string Manual, string Advancement = "",string Team="",string FisCode="",string Year="",string Gap="",string RoundOne="",string RoundTwo="") { public string Label => Bib+" · "+Name; }
     private sealed record VisionRow(string Id,string Track,string Bib,string Time,string Status,int Revision);
     private sealed record FinishRow(string Id, int Number, string DeviceTime, string Status);
 }

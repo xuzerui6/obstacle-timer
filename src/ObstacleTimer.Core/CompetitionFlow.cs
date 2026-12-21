@@ -11,6 +11,9 @@ public sealed class Division
 {
     public string Name { get; set; } = "";
     public string[] OriginalStarts { get; set; } = [];
+    public bool TwoRuns { get; set; }
+    public string StartLabel(int index) => TwoRuns
+        ? $"第{index/OriginalStarts.Length+1}轮 第{index%OriginalStarts.Length+1}位" : (index+1).ToString();
     public string[] Starts { get; set; } = [];
     public int Quota { get; set; }
     public bool SmallFinal { get; set; }
@@ -23,26 +26,67 @@ public sealed class Division
 
     public static int[][] Bracket(int size) => size switch
     {
+        4 => [[1,2,3,4]],
+        8 => [[1,4,5,8],[2,3,6,7]],
         16 => [[1,8,9,16],[4,5,12,13],[3,6,11,14],[2,7,10,15]],
         32 => [[1,16,17,32],[8,9,24,25],[5,12,21,28],[4,13,20,29],
                [3,14,19,30],[6,11,22,27],[7,10,23,26],[2,15,18,31]],
-        _ => throw new DomainException("请选择 16 人或 32 人制")
+        _ => throw new DomainException("请选择 4、8、16 或 32 人签表")
     };
 
-    public void Seed(string[] ids, QualificationPlace[] table)
+    public static bool UsesQhr(int count) => count is 5 or 6;
+
+    // Keep the event quota as a preference. Saved matches pin the chosen format.
+    public int Recommend(int count) => count switch
     {
-        if (Seeds.Length != 0 || ids.Length != Quota || ids.Distinct().Count() != Quota ||
+        <3 => 0,
+        <=5 => 4,
+        <=11 => 8,
+        <32 => 16,
+        _ => Quota
+    };
+
+    public int[] Options(int count) => count switch
+    {
+        <3 => [],
+        5 => [4,5],
+        >=9 and <=11 => [8,16],
+        _ => [Recommend(count)]
+    };
+
+    public int Format(int count) => Matches.FirstOrDefault()?.Size ?? Recommend(count);
+    public int Places(int count) => Seeds.Length>0 ? Seeds.Length : Math.Min(count,Recommend(count));
+    public static string Describe(int size,int count) => size switch
+    {
+        0 => "不足 3 人，待赛事方裁定",
+        4 => count>4?"前 4 名直接决赛":$"{count} 人直接决赛",
+        5 or 6 => $"QHR · 前两名直通决赛，其余 {count-2} 人争两席",
+        _ => count<size?$"{size} 人签表 · {count} 人参赛，{size-count} 个空位":$"前 {size} 名进入 {size} 人签表"
+    };
+
+    public void Seed(string[] ids, QualificationPlace[] table, int? choice=null)
+    {
+        int size=choice??Recommend(table.Length);
+        if (!Options(table.Length).Contains(size)) throw new DomainException("当前有效人数不适用此编排，请重新核对");
+        int required=Math.Min(size,table.Length);
+        if (Seeds.Length != 0 || ids.Length != required || ids.Distinct().Count() != required ||
             ids.Except(table.Select(p => p.Run.Athlete.Id)).Any())
-            throw new DomainException($"需确认 {Quota} 名不同的有效选手，不能重复编排");
-        var template = Bracket(Quota);
+            throw new DomainException($"需确认 {required} 名不同的有效选手，不能重复编排");
+        if(UsesQhr(size))
+        {
+            Seeds=ids.ToArray();
+            Matches=[new Match(required,1,Seeds[2..])];
+            return;
+        }
+        var template = Bracket(size);
         Seeds = ids.ToArray();
-        Matches = template.Select((row,i) => new Match(Quota,i+1,row.Select(n => Seeds[n-1]).ToArray())).ToList();
+        Matches = template.Select((row,i) => new Match(size,i+1,row.Where(n=>n<=required).Select(n => Seeds[n-1]).ToArray())).ToList();
     }
 
     // Derive overall places from confirmed heats without rewriting their local finish order.
     public FinalPlace[] Standings(QualificationPlace[] table, IEnumerable<RaceRun> runs)
     {
-        if (Seeds.Length != Quota || Next != null || !Matches.Any(m => m.Size == 4 && !m.IsSmallFinal))
+        if (Seeds.Length==0 || Next != null || !Matches.Any(m => m.Size == 4 && !m.IsSmallFinal))
             return [];
         var results = runs.Where(r => r.HeatId != null).ToLookup(r => (r.HeatId,r.Athlete.Id));
         var qualification = table.ToDictionary(p => p.Run.Athlete.Id,p => p.Rank);
@@ -58,12 +102,17 @@ public sealed class Division
                 rows.Add(new(id,rows.Count+1,basis));
         }
         foreach (var final in Matches.Where(m => m.Size == 4).OrderBy(m => m.IsSmallFinal))
-            for (int i=0;i<4;i++) Add(final,i);
+            for (int i=0;i<final.Order.Length;i++) Add(final,i);
 
-        foreach (var round in Matches.Where(m => m.Size > (SmallFinal ? 8 : 4)).GroupBy(m => m.Size).OrderBy(g => g.Key))
+        if(UsesQhr(Matches[0].Size))
+        {
+            var qhr=Matches.Single(m=>UsesQhr(m.Size));
+            for(int i=2;i<qhr.Order.Length;i++) Add(qhr,i);
+        }
+        else foreach (var round in Matches.Where(m => m.Size > (SmallFinal ? 8 : 4)).GroupBy(m => m.Size).OrderBy(g => g.Key))
             for (int i=2;i<4;i++)
                 // Equal qualifying times use the seed order confirmed by the organiser.
-                foreach (var m in round.OrderBy(m => qualification.GetValueOrDefault(m.Order[i],int.MaxValue))
+                foreach (var m in round.Where(m=>m.Order.Length>i).OrderBy(m => qualification.GetValueOrDefault(m.Order[i],int.MaxValue))
                                        .ThenBy(m => Array.IndexOf(Seeds,m.Order[i])))
                     Add(m,i);
 
@@ -82,10 +131,16 @@ public sealed class Division
     public void Advance(string[] order)
     {
         var m = Next ?? throw new DomainException("本小项已结束");
-        if (order.Length != 4 || !order.ToHashSet().SetEquals(m.Ids))
-            throw new DomainException("请按过线顺序选择本组四人");
+        if (order.Length != m.Ids.Length || !order.ToHashSet().SetEquals(m.Ids))
+            throw new DomainException($"请按过线顺序选择本组 {m.Ids.Length} 人");
         m.Order = order.ToArray();
         if (Next != null || m.Size == 4) return;
+        if(UsesQhr(m.Size))
+        {
+            var finalists=Seeds.Take(2).Concat(Seeds.Where(id=>m.Order.Take(2).Contains(id))).ToArray();
+            Matches.Add(new Match(4,1,finalists));
+            return;
+        }
         var round = Matches.Where(x => x.Size == m.Size).ToArray();
         for (int i = 0; i < round.Length; i += 2)
         {
@@ -106,7 +161,7 @@ public sealed record Match(int Size, int Number, string[] Ids)
     public string[] Order { get; set; } = [];
     public bool IsSmallFinal { get; init; }
     public int Place(int position) => position + (IsSmallFinal ? 4 : 0);
-    public string Label => Size != 4 ? $"{Size}进{Size/2} 第{Number}组"
+    public string Label => Division.UsesQhr(Size) ? $"QHR 资格淘汰轮 · {Ids.Length} 进 2" : Size != 4 ? $"{Size}进{Size/2} 第{Number}组"
         : IsSmallFinal ? "小决赛" : Number == 2 ? "大决赛" : "最终决赛";
 }
 
@@ -138,7 +193,7 @@ public sealed partial class RaceEngine
         }
         if (d.Qualifiers.Count >= d.Starts.Length) throw new DomainException("请核对资格赛排名");
         if (ActiveHeat != null || !TimyOnline) throw new DomainException("请先结束当前组次并连接 Timy3");
-        var h = PrepareHeat([d.Starts[d.Qualifiers.Count]], $"{d.Name} 资格赛 {d.Qualifiers.Count+1}", profile, phase: HeatPhase.Qualification);
+        var h = PrepareHeat([d.Starts[d.Qualifiers.Count]], $"{d.Name} 资格赛 {d.StartLabel(d.Qualifiers.Count)}", profile, phase: HeatPhase.Qualification);
         d.Qualifiers.Add(h.Id);
         ArmHeat(h.Id);
         return h;
@@ -148,7 +203,7 @@ public sealed partial class RaceEngine
     {
         if (ActiveHeat is not {Phase: HeatPhase.Qualification, State: HeatState.Running, Interrupted:false,
             Finishes.Count:1, Start: {} start} h || h.Warning?.Length > 0) return;
-        var d = Divisions.FirstOrDefault(x => x.Qualifiers.LastOrDefault() == h.Id);
+        var d = Divisions.FirstOrDefault(x => x.Qualifiers.Contains(h.Id));
         var f = h.Finishes[0];
         if (d == null || d.Paused || !TimyOnline || f.Issue.Length > 0 || f.RunId != null || f.Ignored ||
             start.Source != f.Impulse.Source || f.Impulse.DeviceTimeUs <= start.DeviceTimeUs ||
@@ -159,7 +214,7 @@ public sealed partial class RaceEngine
 
     public void CompleteStart(Division d, Heat h)
     {
-        if (d.Qualifiers.LastOrDefault() != h.Id || h != ActiveHeat) throw new DomainException("当前出发位已变化");
+        if (!d.Qualifiers.Contains(h.Id) || h != ActiveHeat) throw new DomainException("当前出发位已变化");
         CloseHeat(h.Id,h.Version);
         if (!d.Paused && d.Qualifiers.Count < d.Starts.Length && TimyOnline)
             BeginDivision(d,h.Profile);
@@ -171,8 +226,8 @@ public sealed partial class RaceEngine
         var match = d.Next!;
         var h = GetHeat(heatId);
         if (!h.OrderOnly || h.Deleted || h.Version != version || h.RecordingLive || !h.RecordingStopped ||
-            string.IsNullOrEmpty(recordingId) || order.Length != 4 || !order.ToHashSet().SetEquals(h.RunIds))
-            throw new DomainException("请核对当前组次、录像状态和四人名次");
+            string.IsNullOrEmpty(recordingId) || order.Length != match.Ids.Length || order.Length != h.RunIds.Count || !order.ToHashSet().SetEquals(h.RunIds))
+            throw new DomainException($"请核对当前组次、录像状态和本组 {match.Ids.Length} 人名次");
         var runners = order.Select(Get).ToArray();
         int finishers=runners.Count(r=>!r.IsTerminal);
         if (finishers<2 || runners.Take(finishers).Any(r=>r.IsTerminal) ||

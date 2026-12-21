@@ -33,7 +33,7 @@ public partial class MainWindow
     {
         if (bracket == null) return;
         bracket.Display(CurrentCompetitionLabel.Text, Flight ?? new Division { Name = "签表预览", Quota = quota, SmallFinal = smallFinal },
-            picks.Select(p => p.Athlete), runs, Flight is {} d && d.Next == null && d.Seeds.Length>0 ? Table(d) : []);
+            picks.Select(p => p.Athlete), runs, Flight is {} d && d.Next == null && d.Seeds.Length>0 ? Table(d) : [], Flight is {} flight ? FieldCount(flight) : quota);
     }
 }
 
@@ -186,9 +186,78 @@ public sealed class BracketWindow : Window
             TextTrimming=TextTrimming.CharacterEllipsis },x,y);
     }
 
-    public void Display(string competition,Division d,IEnumerable<Athlete> roster,IEnumerable<RaceRun> runs, QualificationPlace[]? qualification = null)
+    private void DrawQhr(string competition, Division d, int count, Dictionary<string,Athlete> people,
+        FinalPlace[] standings, ILookup<(string?,string),RaceRun> results)
     {
-        var nextSignature = JsonSerializer.Serialize(new { competition,d.Name,d.Quota,d.SmallFinal,d.Seeds,d.Matches, ranks=qualification?.Select(p=>new {p.Run.Athlete.Id,p.Rank}) });
+        var qhr=d.Matches.FirstOrDefault();
+        var final=d.Matches.ElementAtOrDefault(1);
+        Title=$"{d.Name} · {count} 人 PK 晋级对阵树";
+        status.Text=qhr==null?"签表预览":$"已完成 {d.Matches.Count(m=>m.Order.Length>0)} / 2 场";
+        chart.Children.Clear();
+        chart.Width=Pad*2+3*Card+2*Gap;
+        chart.Height=410;
+        Label(competition+"　"+Title,Pad,12,chart.Width-2*Pad,Navy,true,19);
+        Label($"本赛制采用计时资格赛 + QHR。前两名直通决赛，其余 {count-2} 人争夺两个席位。决赛排前四，QHR 其余完赛选手按过线顺序排名。",Pad,46,chart.Width-2*Pad,Muted);
+        double x1=Pad,x2=Pad+Card+Gap,x3=x2+Card+Gap;
+        void Link(double x,double y,double end,bool done)
+        {
+            double mid=x+Card+Gap/2;
+            Put(new Polyline { Stroke=Brush(done?Green:"#A9B9CF"),StrokeThickness=2,
+                Points=new PointCollection{new(x+Card,y),new(mid,y),new(mid,end),new(x+Card+Gap,end)} },0,0);
+        }
+        Link(x1,131,189,true);
+        Link(x1,286,267,final!=null);
+        Link(x2,228,228,standings.Length>0);
+        void Panel(double x,double top,string heading,int rows,bool current=false)
+        {
+            Box(x,top,Card,46+rows*30,"#F4F7FC",current?Blue:"#CAD5E5",6);
+            Box(x,top,Card,33,current?Blue:Navy,null,5);
+            Label(heading+(current?"　· 当前组":""),x+10,top+6,Card-18,"#FFFFFF",true,14);
+        }
+        void Person(double x,double y,string? id,string hint,string mark,bool advance,int vest=-1)
+        {
+            Box(x+2,y,Card-4,28,advance?"#E2F6ED":"#FFFFFF");
+            if(vest>=0)Box(x+8,y+7,8,14,Colors[vest],null,2);
+            if(id==null){Label(hint,x+23,y+4,240,Muted);return;}
+            var a=people[id];
+            Label(a.Bib+"　"+a.Name,x+22,y+4,132,advance?Green:Navy,true);
+            Label(a.Team,x+156,y+4,74,Muted,false,12);
+            Label(mark,x+232,y+4,50,advance?Green:Blue,true);
+        }
+        Panel(x1,78,"资格赛前两名 · 直通决赛",2);
+        for(int i=0;i<2;i++)
+            Person(x1,117+i*30,d.Seeds.ElementAtOrDefault(i),$"资格赛第 {i+1} 名","直通",true);
+        void Race(double x,double top,Match? match,bool deciding)
+        {
+            int n=deciding?4:count-2;
+            bool done=match?.Order.Length>0;
+            Panel(x,top,deciding?"最终决赛 · 第 1–4 名":$"QHR 资格淘汰轮 · {n} 进 2",n,match!=null && d.Next==match);
+            for(int i=0;i<n;i++)
+            {
+                string? id=match!=null?(done?match.Order:match.Ids)[i]:deciding && i<2?d.Seeds.ElementAtOrDefault(i):null;
+                string hint=deciding?(i<2?$"资格赛第 {i+1} 名":$"QHR 晋级席位 {i-1}"):$"资格赛第 {i+3} 名";
+                var run=id==null?null:results[(match?.HeatId,id)].FirstOrDefault();
+                string mark=!done?"":run?.State switch {
+                    RunState.Dns=>"DNS",RunState.Dnf=>"DNF",RunState.Dsq=>"DSQ",_=>$"第{i+1}名"};
+                Person(x,top+39+i*30,id,hint,mark,done && !deciding && i<2,
+                    match==null?i:Array.IndexOf(match.Ids,id));
+            }
+        }
+        Race(x1,204,qhr,false);
+        Race(x2,145,final,true);
+        Panel(x3,228-(46+count*30)/2,"最终排名",count);
+        for(int i=0;i<count;i++)
+        {
+            var row=standings.ElementAtOrDefault(i);
+            Person(x3,267-(46+count*30)/2+i*30,row?.AthleteId,$"第 {i+1} 名 · 待确认",
+                row?.Rank is int rank?$"第{rank}名":"待核",i==0 && row?.Rank==1);
+        }
+        ResizeChart();
+    }
+
+    public void Display(string competition,Division d,IEnumerable<Athlete> roster,IEnumerable<RaceRun> runs, QualificationPlace[]? qualification = null,int? previewCount=null)
+    {
+        var nextSignature = JsonSerializer.Serialize(new { competition,previewCount,d.Name,d.Quota,d.SmallFinal,d.Seeds,d.Matches, ranks=qualification?.Select(p=>new {p.Run.Athlete.Id,p.Rank}) });
         if (signature == nextSignature) return;
         signature = nextSignature;
         if (divisionName != d.Name) scroll.ScrollToHome();
@@ -207,34 +276,54 @@ public sealed class BracketWindow : Window
                 资格赛名次=ranks?.GetValueOrDefault(a.Id) is >0 ? ranks[a.Id].ToString() : "—",
                 晋级种子=seed>=0 ? (seed+1).ToString() : "—", 排名依据=p.Basis };
         }).ToArray();
-        var template = Division.Bracket(d.Quota);
-        int rounds = d.Quota == 32 ? 4 : 3;
-        int total = d.Quota / 2 - (d.SmallFinal ? 0 : 1);
+        int count=d.Seeds.Length>0?d.Seeds.Length:previewCount??d.Quota;
+        int format=d.Format(count);
+        if(format==0)
+        {
+            chart.Children.Clear();
+            chart.Width=620;chart.Height=130;
+            Title=d.Name+" · 待裁定";
+            status.Text="未生成对阵";
+            Label(Title,Pad,20,580,Navy,true,18);
+            Label(Division.Describe(0,count),Pad,65,580,Muted);
+            ResizeChart();
+            return;
+        }
+        if(Division.UsesQhr(format))
+        {
+            DrawQhr(competition,d,format,people,standings,results);
+            return;
+        }
+        int entrants=Math.Min(format,count);
+        bool smallFinal=d.SmallFinal && format>=8;
+        var template = Division.Bracket(format);
+        int rounds = format switch {32=>4,16=>3,8=>2,_=>1};
+        int total = format / 2 - (smallFinal ? 0 : 1);
         bool preview = d.Seeds.Length == 0;
         int completed = d.Matches.Count(m=>m.Order.Length>0);
         status.Text = preview ? "资格赛排名预览" : $"已完成 {completed} / {total} 场";
-        Title = $"{d.Name} · {d.Quota} 人 PK 晋级对阵树";
+        Title = $"{d.Name} · {entrants} 人 PK 晋级对阵树";
         chart.Children.Clear();
-        chart.Width = Pad*2 + rounds*Card + (rounds-1)*Gap;
-        double middle = Head + template.Length*Step/2;
-        double finalGap = d.SmallFinal ? 81 : 0;
-        double summaryTop = middle + finalGap + 81;
-        chart.Height = Math.Max(Head + template.Length*Step + 12, summaryTop + 252);
+        chart.Width = Pad*2 + Math.Max(2,rounds)*Card + Math.Max(1,rounds-1)*Gap;
+        double middle = Head + template.Length*Step/2 + (smallFinal && format==8?18:0);
+        double finalGap = smallFinal ? 81 : 0;
+        double summaryTop = format==4?Head:middle + finalGap + 81;
+        chart.Height = Math.Max(Head + template.Length*Step + 12, summaryTop + 44 + 26*Math.Min(8,standings.Length>0?standings.Length:entrants));
         Label(competition+"　"+Title,Pad,9,chart.Width-2*Pad,Navy,true,19);
         Label(preview ? "数字为资格赛名次，确认晋级后显示选手。" :
-            d.SmallFinal ? "蓝框为当前组。半决赛前两名沿绿线进入大决赛，后两名沿橙线进入小决赛。决赛显示总名次。"
+            smallFinal ? "蓝框为当前组。半决赛前两名沿绿线进入大决赛，其余选手沿橙线进入小决赛。决赛显示总名次。"
                          : "蓝框为当前组，绿色为晋级选手。色块表示背心颜色，最右列为本组名次。",Pad,40,chart.Width-2*Pad,Muted);
         double Center(int level,int index) => Head + ((index+0.5)*(1<<level))*Step;
         Match? Find(int size,int index) => d.Matches.FirstOrDefault(m=>m.Size==size && m.Number==index+1);
         for (int level=0;level<rounds;level++)
         {
-            int size = d.Quota >> level;
+            int size = format >> level;
             double x = Pad + level*(Card+Gap);
             string heading = size switch {32=>"1/8 决赛",16=>"1/4 决赛",8=>"半决赛",_=>"最终决赛"};
             Box(x,65,Card,28,Navy,null,4);
-            bool twoFinals = size == 4 && d.SmallFinal;
-            string title = twoFinals ? "决赛     第 1–8 名" : size == 8 && d.SmallFinal ? "半决赛     分流至大小决赛"
-                : heading+(size>4?$"     {size} 进 {size/2}":"     第 1–4 名");
+            bool twoFinals = size == 4 && smallFinal;
+            string title = twoFinals ? $"决赛     第 1–{Math.Min(8,entrants)} 名" : size == 8 && smallFinal ? "半决赛     分流至大小决赛"
+                : heading+(size>4?$"     {Math.Min(entrants,size)} 进 {size/2}":$"     第 1–{Math.Min(4,entrants)} 名");
             Label(title,x+10,69,Card-20,"#FFFFFF",true,14);
             for (int i=0;i<(twoFinals ? 2 : size/4);i++)
             {
@@ -244,7 +333,7 @@ public sealed class BracketWindow : Window
                 bool small = twoFinals && i==0;
                 const string bronze = "#A94B05";
                 double center = twoFinals ? middle + (small ? -finalGap : finalGap) : Center(level,i);
-                if (size==8 && d.SmallFinal)
+                if (size==8 && smallFinal)
                 {
                     foreach (bool lowerPair in new[] { true, false })
                     {
@@ -266,7 +355,7 @@ public sealed class BracketWindow : Window
                 Label(twoFinals?(small?"小决赛":"大决赛"):size==4?"决赛":$"第 {i+1} 组",x+10,top+4,66,current?Blue:Navy,true);
                 Label(done?"已确认":current?"当前组":match!=null?"待比赛":"待晋级",x+83,top+4,110,
                     done?Green:current?Blue:Muted,true);
-                if (twoFinals) Label(small?"第 5–8 名":"第 1–4 名",x+160,top+4,80,small?bronze:Green,true,12);
+                if (twoFinals) Label(small?$"第 5–{Math.Min(8,entrants)} 名":"第 1–4 名",x+160,top+4,80,small?bronze:Green,true,12);
                 Label("名次",x+244,top+4,36,Muted,false,12);
                 for (int row=0;row<4;row++)
                 {
@@ -274,6 +363,14 @@ public sealed class BracketWindow : Window
                     string? id = null;
                     string placeholder = "";
                     int vest = row;
+                    bool vacant=match!=null?row>=match.Ids.Length:
+                        level==0?template[i][row]>entrants:
+                        small && level==1 && template[row/2][2+row%2]>entrants;
+                    if(vacant)
+                    {
+                        Label("空位",x+48,y+2,180,Muted);
+                        continue;
+                    }
                     if (match!=null)
                     {
                         id = (done?match.Order:match.Ids)[row];
@@ -289,7 +386,7 @@ public sealed class BracketWindow : Window
                         else placeholder = $"上轮第 {feeder+1} 组 · 第 {sourceRow+1} 名";
                     }
                     bool advanced = done && size>4 && row<2;
-                    bool consolation = done && size==8 && d.SmallFinal && row>=2;
+                    bool consolation = done && size==8 && smallFinal && row>=2;
                     Box(x+2,y,Card-4,23,advanced?"#E2F6ED":consolation?"#FFF1E2":"#FFFFFF");
                     if (match!=null || level==0)
                     {
@@ -314,7 +411,7 @@ public sealed class BracketWindow : Window
         }
         double left = chart.Width-Pad-Card+8;
         Label("最终排名",left,summaryTop,Card-16,Navy,true,16);
-        for (int place=1;place<=8;place++)
+        for (int place=1;place<=Math.Min(8,standings.Length>0?standings.Length:entrants);place++)
         {
             double y = summaryTop+30+(place-1)*26;
             if (standings.Length>0)
@@ -325,7 +422,7 @@ public sealed class BracketWindow : Window
                 continue;
             }
             var final = d.Matches.FirstOrDefault(m=>m.Size==4 && m.IsSmallFinal==(place>4));
-            if (final?.Order.Length!=4)
+            if (final==null || final.Order.Length<=(place-1)%4)
             {
                 Label($"{place}　待决赛确认",left,y,Card-16,Muted);
                 continue;

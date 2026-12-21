@@ -4,6 +4,87 @@ using System.IO.Compression;
 
 internal static class FlowTests
 {
+    // Optional local fixture: never persist names or birth dates from the entry lists.
+    private static void RunEntryList(string dir,Athlete[] imported,bool snowboard,Action<bool,string> check)
+    {
+        var roster=imported.Select((a,i)=>new Athlete("r"+i,a.Bib,"Runner "+i,"Test",a.Division)).ToArray();
+        var random=new Random(202701);
+        var path=Path.Combine(dir,snowboard?"SBX":"SX");
+        var timer=new TimingHub(path,38031,true);
+        int starts=0,heats=0,ranked=0;
+        try
+        {
+            timer.SaveCompetitionInformation(CompetitionInformation.Empty with
+                {Name="Roster simulation",SnowboardCross=snowboard,SkiCross=!snowboard,Quota=16});
+            timer.ImportRoster(roster);
+            var draw=roster.GroupBy(a=>a.Division).SelectMany(g=>
+            {
+                var ids=g.Select(a=>a.Id).ToArray();
+                random.Shuffle(ids);
+                return ids;
+            }).ToArray();
+            timer.SaveDraw(draw);
+            var engine=timer.Engine;
+            engine.TimyOnline=true;
+            foreach(var d in engine.Divisions)
+            {
+                var ids=draw.Where(id=>roster.Single(a=>a.Id==id).Division==d.Name).ToArray();
+                int n=ids.Length;
+                check(d.OriginalStarts.SequenceEqual(ids) && d.Starts.Length==n*(snowboard?2:1),"draw "+d.Name+" "+n);
+                engine.OnlinePhone=null;
+                timer.StartFlight(d.Name,new TimingProfile(10000,RoundingMode.Cut,true));
+                var scores=new Dictionary<string,int>();
+                foreach(string id in d.Starts)
+                {
+                    var h=engine.ActiveHeat!;
+                    if(engine.Members(h).Single().Athlete.Id!=id)throw new Exception("wrong start slot");
+                    int position=Array.IndexOf(ids,id);
+                    bool second=d.Qualifiers.IndexOf(h.Id)>=n;
+                    int seconds=20+(second?n-1-position:position);
+                    scores[id]=Math.Min(scores.GetValueOrDefault(id,int.MaxValue),seconds);
+                    string clock=$"{10+starts/60:00}:{starts%60:00}";
+                    engine.OnImpulse(TimyParser.Parse($"{starts+1:0000} C0 {clock}:00.0000 00","device","wire",starts*60000000L+1)!);
+                    engine.OnImpulse(TimyParser.Parse($"{starts+1:0000} C1 {clock}:{seconds:00}.0000 00","device","wire",starts*60000000L+seconds*1000000L+1)!);
+                    engine.AutoFinish();
+                    starts++;
+                }
+                var table=QualificationPlace.Calculate(engine.Heats.Where(h=>d.Qualifiers.Contains(h.Id)),engine.Runs,d.Quota,d);
+                check(engine.ActiveHeat==null && table.Length==n && table.All(p=>p.Run.ElapsedUs==scores[p.Run.Athlete.Id]*1000000L) &&
+                    table.Select(p=>p.Run.ElapsedUs).SequenceEqual(table.Select(p=>p.Run.ElapsedUs).Order()),"timed ranking "+d.Name);
+                int size=n switch {3 or 5=>4,6 or 7 or 8 or 11=>8,12 or 14 or 20=>16,_=>throw new Exception("unexpected roster size")};
+                var seeds=table.Take(size).Select(p=>p.Run.Athlete.Id).ToArray();
+                engine.OnlinePhone="test";
+                timer.SeedDivision(d.Name,seeds,table.Select(p=>p.Fingerprint).ToArray());
+                check(d.Matches[0].Size==size && d.Matches.SelectMany(m=>m.Ids).Order().SequenceEqual(seeds.Order()),"seed field "+d.Name);
+                int played=0;
+                while(d.Next is {} match)
+                {
+                    var heat=engine.ActiveHeat!;
+                    heat.RecordingStopped=true;
+                    var order=heat.RunIds.ToArray();
+                    random.Shuffle(order);
+                    engine.ConfirmOrder(heat.Id,heat.Version,"test-recording",order);
+                    if(!match.Order.SequenceEqual(order.Select(r=>engine.Get(r).Athlete.Id)))throw new Exception("wrong finish order");
+                    played++;
+                }
+                var final=d.Standings(table,engine.Runs);
+                check(engine.ActiveHeat==null && played==size/2-1 && final.Length==n &&
+                    final.Select(p=>p.Rank).SequenceEqual(Enumerable.Range(1,n).Cast<int?>()) &&
+                    final.Select(p=>p.AthleteId).Order().SequenceEqual(ids.Order()) &&
+                    final.Take(4).Select(p=>p.AthleteId).SequenceEqual(d.Matches.Last().Order) &&
+                    final.Skip(size).Select(p=>p.AthleteId).SequenceEqual(table.Skip(size).Select(p=>p.Run.Athlete.Id)),
+                    $"roster {(snowboard?"SBX":"SX")} {d.Name}: athletes={n} seeds={seeds.Length} heats={played} ranks={final.Length}");
+                ranked+=final.Length;
+                heats+=played;
+            }
+            // Without small finals: bracket counts in 甲男、甲女、乙男、乙女、丙男、丙女 order.
+            int expectedHeats=snowboard ? 3+3+1+1+3+7 : 3+1+1+0+7+7;
+            check(starts==roster.Length*(snowboard?2:1) && ranked==roster.Length && heats==expectedHeats,
+                $"roster totals starts={starts} heats={heats} ranks={ranked}");
+        }
+        finally{timer.DisposeAsync().AsTask().GetAwaiter().GetResult();}
+    }
+
     public static void Run(Action<bool,string> check,Action<Action,string> reject)
     {
         var dir=Directory.CreateTempSubdirectory("competition-flow-").FullName;
@@ -24,6 +105,20 @@ internal static class FlowTests
         }
         var athletes=RosterImport.Read(sheet,[],2026);
         check(athletes.Select(a=>a.Division).Distinct().Count()==6 && athletes.Select(a=>a.Bib).Distinct().Count()==6,"Excel six classes and unique assigned bibs");
+        if(Environment.GetEnvironmentVariable("TEST_PUBLIC_LISTS") is string folder)
+        foreach(bool publicSbx in new[]{true,false})
+        {
+            var warnings=new List<int>();
+            var file=Directory.GetFiles(folder,publicSbx?"*单板滑雪障碍追逐*公示表(1).xlsx":"*自由式滑雪障碍追逐*公示表(1).xlsx").Single();
+            var imported=RosterImport.Read(file,[],2026,warnings);
+            RunEntryList(dir,imported,publicSbx,check);
+            var counts=new[]{"甲组男子","甲组女子","乙组男子","乙组女子","丙组男子","丙组女子"}
+                .Select(key=>imported.Count(a=>a.Division==key)).ToArray();
+            check(counts.SequenceEqual(publicSbx?new[]{8,6,3,3,7,12}:new[]{11,5,3,0,20,14}) &&
+                warnings.Count==(publicSbx?9:7) && imported.All(a=>a.BirthYear!=null) &&
+                imported.Select(a=>a.Bib).Distinct().Count()==imported.Length,
+                $"public roster {imported.Length} athletes, {warnings.Count} age warnings, divisions "+string.Join(",",counts));
+        }
         var csv=Path.Combine(dir,"bad.csv");
         File.WriteAllText(csv,"号码,姓名,组别,性别\n1,甲,甲,男\n1,乙,乙,女");
         reject(()=>RosterImport.Read(csv,[],2026),"reject duplicate bib");
@@ -101,6 +196,96 @@ internal static class FlowTests
             check(engine.Heats.Count(h=>h.Mixed!=null)==6 && MixedRace.Results(engine.Teams.ToArray(),engine.Heats,engine.Runs)[0].Entry.Man=="m4","mixed ranking survives restart");
         }
         finally{loaded.DisposeAsync().AsTask().GetAwaiter().GetResult();}
+        var sbx=new TimingHub(Path.Combine(dir,"two-runs"),38029,true);
+        try
+        {
+            sbx.SaveCompetitionInformation(CompetitionInformation.Empty with {Name="两轮",SnowboardCross=true,FirstSeedCount=2});
+            var entries=Enumerable.Range(1,6).Select(i=>new Athlete("a"+i,i.ToString(),"运动员"+i,"队","乙组男子")).ToArray();
+            sbx.ImportRoster(entries);
+            sbx.SaveDraw(entries.Select(a=>a.Id).ToArray());
+            var d=sbx.Engine.Divisions.Single();
+            check(d.Starts.Skip(6).SequenceEqual(new[]{"a2","a1","a3","a4","a5","a6"}),"reverse first two seeds only");
+            var e=sbx.Engine;
+            e.TimyOnline=true;
+            e.BeginDivision(d,new TimingProfile(10000,RoundingMode.Cut,true));
+            int[] secs=[20,21,20,20,20,20,20,22,21,21,21,21];
+            QualificationPlace[] Board()=>QualificationPlace.Calculate(e.Heats,e.Runs,3,d);
+            for(int i=0;i<secs.Length;i++)
+            {
+                e.OnImpulse(TimyParser.Parse($"0001 C0 12:{i:00}:00.0000 00","device","wire",i*1000000+1)!);
+                e.OnImpulse(TimyParser.Parse($"0001 C1 12:{i:00}:{secs[i]:00}.0000 00","device","wire",i*1000000+100)!);
+                e.AutoFinish();
+                if(i==5) check(Board().Count(p=>p.Rank==1)==5,"round one provisional ties retained");
+            }
+            RaceRun Leg(int i)=>e.Members(e.GetHeat(d.Qualifiers[i])).Single();
+            Leg(10).State=RunState.Dnf;
+            Leg(11).State=RunState.Dns;
+            check(Board().Select(p=>p.Run.Athlete.Id).SequenceEqual(new[]{"a4","a3","a2","a1","a5","a6"}),"two runs tie by combined time, later starter and DNF before DNS");
+            Leg(1).State=RunState.Dnf;
+            Leg(5).State=RunState.Dns;
+            check(Board().Length==5 && Board().Single(p=>p.Run.Athlete.Id=="a2").Run==Leg(6),"valid second run counts after DNF and no finishers excluded");
+        }
+        finally { sbx.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
+        foreach(int n in new[]{0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,20,31,32,33})
+        foreach(bool consolation in new[]{true,false})
+        {
+            var d=new Division{Quota=32,SmallFinal=consolation};
+            int[] choices=d.Options(n);
+            check(choices.SequenceEqual(n switch {<3=>Array.Empty<int>(),<=4=>[4],5=>[4,5],<=8=>[8],<=11=>[8,16],<32=>[16],_=>[32]}),"recommended format "+n);
+            foreach(int format in choices)
+            {
+                var division=new Division{Quota=32,SmallFinal=consolation};
+                var table=Enumerable.Range(1,n).Select(i=>new QualificationPlace(new RaceRun{
+                    Athlete=new Athlete("id"+i,i.ToString(),"选手"+i,"单位")},i,QualificationStatus.Qualified)).ToArray();
+                var selected=table.Take(format).Select(p=>p.Run.Athlete.Id).ToArray();
+                division.Seed(selected,table,format);
+                while(division.Next is {} m)
+                {
+                    if(m.Ids.Length is <2 or >4) throw new Exception("wrong heat size");
+                    division.Advance(m.Ids.Reverse().ToArray());
+                }
+                var ranks=division.Standings(table,[]);
+                check(ranks.Length==n && ranks.Select(p=>p.AthleteId).Distinct().Count()==n &&
+                    ranks.Select(p=>p.Rank).SequenceEqual(Enumerable.Range(1,n).Cast<int?>()) &&
+                    ranks.Skip(selected.Length).Select(p=>p.AthleteId).SequenceEqual(table.Skip(selected.Length).Select(p=>p.Run.Athlete.Id)),
+                    $"all ranks including eliminated athletes {n}/{format}/{consolation}");
+            }
+        }
+        foreach(int count in new[]{5,6})
+        {
+            var engine=new RaceEngine("qhr"){TimyOnline=true};
+            for(int i=0;i<count;i++) engine.Athletes.Add(new Athlete("q"+i,i.ToString(),"Q"+i,"队","甲组男子"));
+            var ids=engine.Athletes.Select(a=>a.Id).ToArray();
+            var d=new Division{Name="甲组男子",Quota=count==5?16:32,SmallFinal=true,OriginalStarts=ids,
+                Starts=count==5?ids:ids.Concat(ids.Reverse()).ToArray(),TwoRuns=count==6};
+            engine.Divisions.Add(d);
+            engine.BeginDivision(d,new TimingProfile(10000,RoundingMode.Cut,true));
+            for(int i=0;i<d.Starts.Length;i++)
+            {
+                engine.OnImpulse(TimyParser.Parse($"0001 C0 12:{i:00}:00.0000 00","device","wire",i*1000000+1)!);
+                engine.OnImpulse(TimyParser.Parse($"0001 C1 12:{i:00}:{i+10:00}.0000 00","device","wire",i*1000000+100)!);
+                engine.AutoFinish();
+            }
+            var table=QualificationPlace.Calculate(engine.Heats,engine.Runs,d.Quota,d);
+            reject(()=>d.Seed(ids[..^1],table,5),"cannot omit a QHR athlete");
+            if(count==5) d.Seed(ids,table,5);
+            else { d.Seeds=ids; d.Matches=[new Match(6,1,ids[2..])]; } // Legacy saved six-person QHR.
+            check(d.Next!.Ids.SequenceEqual(ids.Skip(2)) && d.Matches.Count==1,"QHR excludes top two "+count);
+            engine.OnlinePhone="phone";
+            var heat=engine.BeginDivision(d,new());
+            heat.RecordingStopped=true;
+            var order=heat.RunIds.AsEnumerable().Reverse().ToArray();
+            reject(()=>engine.ConfirmOrder(heat.Id,heat.Version,"clip",order[..^1]),"incomplete QHR blocked");
+            engine.ConfirmOrder(heat.Id,heat.Version,"clip",order);
+            var final=engine.ActiveHeat!;
+            check(d.Next!.Ids.SequenceEqual(new[]{ids[0],ids[1],ids[^2],ids[^1]}) && d.Matches.Count==2 &&
+                d.Standings(table,engine.Runs).Length==0,"QHR top two join direct seeds in seed order");
+            final.RecordingStopped=true;
+            engine.ConfirmOrder(final.Id,final.Version,"final",final.RunIds.ToArray());
+            var ranks=d.Standings(table,engine.Runs);
+            check(ranks.Select(r=>r.AthleteId).SequenceEqual(d.Matches.Last().Order.Concat(ids.Skip(2).Reverse().Skip(2))) &&
+                ranks.Select(r=>r.Rank).SequenceEqual(Enumerable.Range(1,count).Cast<int?>()) && engine.ActiveHeat==null,"QHR final ranks and no consolation "+count);
+        }
         foreach (bool small in new[]{false,true})
         foreach (int quota in new[]{16,32})
         {

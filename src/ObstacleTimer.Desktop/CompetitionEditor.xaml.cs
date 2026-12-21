@@ -27,11 +27,14 @@ public partial class CompetitionEditor : UserControl
         SnowboardCrossField.IsChecked = information.SnowboardCross;
         MixedTeamField.IsChecked = information.SnowboardMixedTeam;
         SmallFinalField.IsChecked = information.SmallFinal;
+        SeedCount.Text=information.FirstSeedCount.ToString();
+        SeedPanel.Visibility=information.SnowboardCross?System.Windows.Visibility.Visible:System.Windows.Visibility.Collapsed;
         QuotaField.SelectedIndex = information.Quota == 32 ? 1 : 0;
     }
 
     private void SportChanged(object sender,System.Windows.RoutedEventArgs e)
     {
+        if (SeedPanel!=null) SeedPanel.Visibility=sender==SnowboardCrossField?System.Windows.Visibility.Visible:System.Windows.Visibility.Collapsed;
         if (MixedTeamField != null) MixedTeamField.IsChecked = sender == SnowboardCrossField;
     }
 
@@ -44,7 +47,8 @@ public partial class CompetitionEditor : UserControl
             TechnicalDelegateField.Text.Trim(), ChiefField.Text.Trim(), RefereeField.Text.Trim(), WeatherField.Text.Trim(),
             Temperature(AirField, "气温"), Temperature(SnowTemperatureField, "雪温"), SnowConditionField.Text.Trim(),
             SkiCrossField.IsChecked == true, SnowboardCrossField.IsChecked == true, MixedTeamField.IsChecked == true, QuotaField.SelectedIndex == 1 ? 32 : 16,
-            SmallFinalField.IsChecked == true);
+            SmallFinalField.IsChecked == true, SnowboardCrossField.IsChecked!=true?0:
+                int.TryParse(SeedCount.Text,out var count)?count:throw new DomainException("请填写第一种子组人数，默认填 0"));
         information.Validate();
         return information;
     }

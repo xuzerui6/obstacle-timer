@@ -18,6 +18,7 @@ public partial class MainWindow
 
     private void ApplyCompetition(CompetitionInformation info)
     {
+        reportInfo=info;
         quota=info.Quota;
         smallFinal=info.SmallFinal;
         if (info.SnowboardCross || info.SkiCross)
@@ -28,6 +29,7 @@ public partial class MainWindow
             ((ComboBoxItem)PlanningProject.Items[2]).IsEnabled=info.SnowboardMixedTeam;
             ((ComboBoxItem)PlanningProject.Items[2]).Content="混合团体";
         }
+        previewFormat=null;
         BracketTitle.Text=$"{quota} 人 PK 首轮签表";
         BracketPreviewGrid.ItemsSource=Division.Bracket(quota).Select((r,i)=>new PreviewBracketRow(i+1,r[0],r[1],r[2],r[3])).ToArray();
         QualificationQuota.SelectedIndex=quota==16?2:3;
@@ -63,8 +65,10 @@ public partial class MainWindow
         {
             var info=hub.ReadCompetitionInformation();
             var date=info.Date??DateOnly.FromDateTime(DateTime.Today);
-            var data=RosterImport.Read(file.FileName,picks.Select(p=>p.Athlete),date.Year-(date.Month<7?1:0));
+            var warnings=new List<int>();
+            var data=RosterImport.Read(file.FileName,picks.Select(p=>p.Athlete),date.Year-(date.Month<7?1:0),warnings);
             var summary=string.Join("\n",data.GroupBy(a=>a.Division).Select(g=>$"{g.Key}　{g.Count()} 人"));
+            if(warnings.Count>0) summary+=$"\n\n{warnings.Count} 人出生日期与组别不符，保留表中组别。请核对第 {string.Join("、",warnings.Take(20))} 行"+(warnings.Count>20?"等。":"。");
             if (MessageBox.Show(this,summary+"\n请核对号码，空号将自动分配。确认导入？","导入运动员",MessageBoxButton.OKCancel)!=MessageBoxResult.OK) return;
             hub.ImportRoster(data);
             Refresh();
@@ -92,6 +96,11 @@ public partial class MainWindow
         if (Flight is {} d) selectedHeat=d.Next?.HeatId??d.Matches.LastOrDefault()?.HeatId??d.Qualifiers.LastOrDefault();
         Refresh();
     }
+
+    private (int Size,int Count,bool Confirmed)? previewFormat;
+
+    private int FieldCount(Division d) => d.Seeds.Length>0 ? d.Seeds.Length :
+        RoundsClosed(d) ? Table(d).Length : d.OriginalStarts.Length;
 
     private void RefreshFlight(JsonElement snapshot)
     {
@@ -124,6 +133,17 @@ public partial class MainWindow
                 WorkspaceTabs.SelectedItem=FieldTab;
         }
         if (Flight is not {} d) return;
+        int countForDraw=FieldCount(d);
+        int size=d.Format(countForDraw);
+        if(previewFormat!=(size,countForDraw,d.Seeds.Length>0))
+        {
+            previewFormat=(size,countForDraw,d.Seeds.Length>0);
+            BracketTitle.Text=(d.Seeds.Length==0?"推荐 · ":"已确认 · ")+Division.Describe(size,countForDraw);
+            BracketPreviewGrid.ItemsSource=size==0 ? Array.Empty<PreviewBracketRow>() :
+                Division.UsesQhr(size)?new[]{new PreviewBracketRow(1,3,4,5,size==6?6:null)}:
+                Division.Bracket(size).Select((r,i)=>new PreviewBracketRow(i+1,r[0],r[1],
+                    r[2]<=countForDraw?r[2]:null,r[3]<=countForDraw?r[3]:null)).ToArray();
+        }
         UpdateBracket();
         FlightBar.Visibility=PlanningProject.SelectedIndex==2?Visibility.Collapsed:Visibility.Visible;
         QualificationQuota.IsEnabled=false;
@@ -137,12 +157,15 @@ public partial class MainWindow
             int index=PlanningProject.SelectedIndex;
             var rows=flights.SelectMany(x=>(x.OriginalStarts.Length>0?x.OriginalStarts:x.Starts).Select((id,i)=>new PreviewStartRow(i+1,all[id].Bib,all[id].Name,all[id].Team,x.Name))).ToArray();
             if (!rows.SequenceEqual(plannedStarts[index])) { plannedStarts[index]=rows; UpdatePlanningPreview(); }
-            DrawPreviewHeading.Text=$"已确认出发单 · {rows.Length} 人";
+            DrawPreviewHeading.Text=$"已确认出发单 · {rows.Length} 人{(d.TwoRuns?" · 单板两轮取最佳，打印和导出含两轮顺序":"")}";
         }
         DrawPreviewButton.IsEnabled=flights.All(x=>x.Qualifiers.Count==0);
         var pk=d.Seeds.Length>0;
         var current=running==d && !pk;
         var done=d.Qualifiers.Count-(current?1:0);
+        int slot=current?d.Qualifiers.IndexOf(active!.Id):done;
+        int count=d.TwoRuns?d.OriginalStarts.Length:d.Starts.Length;
+        string progress=slot<done?$"{d.StartLabel(slot)} 重跑":d.TwoRuns?$"第 {(slot<count?1:2)} 轮 · 完成 {Math.Clamp(done-(slot<count?0:count),0,count)}/{count}":$"完成 {done}/{count}";
         RepeatFlight.Visibility=!pk && done>0 && active==null?Visibility.Visible:Visibility.Collapsed;
         FieldFlight.IsEnabled=FlightList.IsEnabled=running==null;
         if (running!=null) HistoryFlight.IsEnabled=false;
@@ -153,10 +176,10 @@ public partial class MainWindow
         FlightStart.IsEnabled=(active==null || running==d) && (pk?d.Next!=null:done<d.Starts.Length);
         PauseRotation.Visibility=current?Visibility.Visible:Visibility.Collapsed;
         PauseRotation.Content=d.Paused?"恢复轮转":"暂停轮转";
-        ReviewSeeds.Content=pk?"PK 晋级对阵树":"核对晋级";
+        ReviewSeeds.Content=pk?"PK 晋级对阵树":"核对晋级与编排";
         FlightStatus.Text=pk ? d.Next is {} m ? $"{m.Label}　"+string.Join("　",m.Ids.Select(Person)):"比赛完成，点击「PK 晋级对阵树」查看最终排名"
-            : $"完成 {done}/{d.Starts.Length}　"+(done<d.Starts.Length?$"当前 {Person(d.Starts[done])} {all[d.Starts[done]].Team}　":"请核对晋级　")+
-            (done+1<d.Starts.Length?$"下一位 {Person(d.Starts[done+1])}　":"")+
+            : $"{progress}　"+(slot<d.Starts.Length?$"当前 {Person(d.Starts[slot])} {all[d.Starts[slot]].Team}　":Division.Describe(size,countForDraw)+"　")+
+            (done+1<d.Starts.Length?$"下一位 {(d.TwoRuns && done+1==count?"第 2 轮 ":"")}{Person(d.Starts[done+1])}　":"")+
             (done>0 && runs.FirstOrDefault(r=>r.HeatId==d.Qualifiers[done-1]) is {} last ?
                 $"上一位 {Person(last.Athlete.Id)} "+(last.ElapsedUs is long us?last.Profile!.Format(us)+" 秒":StateName(last.State)):"");
     }
@@ -166,7 +189,7 @@ public partial class MainWindow
         if (Flight is not {} d) return;
         var list=new ListBox();
         var items=d.Qualifiers.Select(id=>runs.Single(r=>r.HeatId==id)).ToArray();
-        list.ItemsSource=items.Select(r=>$"{r.Athlete.Bib}　{r.Athlete.Name}　{StateName(r.State)}").ToArray();
+        list.ItemsSource=items.Select((r,i)=>$"{d.StartLabel(i)}　{r.Athlete.Bib}　{r.Athlete.Name}　{StateName(r.State)}").ToArray();
         var panel=new DockPanel();
         var confirm=new Button {Content="保留原记录，安排重跑"};
         DockPanel.SetDock(confirm,Dock.Bottom);
@@ -191,21 +214,40 @@ public partial class MainWindow
     });
     private void PauseFlight(object sender,RoutedEventArgs args) => Act(()=>hub.ToggleRotation(Flight!.Name));
 
-    private QualificationPlace[] Table(Division d) => QualificationPlace.Calculate(heats.Where(h=>d.Qualifiers.Contains(h.Id)),runs,d.Quota);
+    private bool RoundsClosed(Division d) => d.Qualifiers.Count==d.Starts.Length &&
+        !d.Qualifiers.Except(heats.Where(h=>!h.Deleted && h.State==HeatState.Closed).Select(h=>h.Id)).Any();
+
+    private QualificationPlace[] Table(Division d) => QualificationPlace.Calculate(heats.Where(h=>d.Qualifiers.Contains(h.Id)),runs,d.Quota,d);
 
     private void CheckSeeds(object sender,RoutedEventArgs args)
     {
         if (Flight is not {} d) return;
         if (d.Seeds.Length>0) { OpenBracket(sender,args); return; }
         var table=Table(d);
+        if(!RoundsClosed(d))
+        { MessageBox.Show(this,"请完成本小项全部资格赛后再确认晋级。"); return; }
+        var options=d.Options(table.Length);
+        if(options.Length==0)
+        { MessageBox.Show(this,$"{d.Name} 仅有 {table.Length} 人取得有效成绩，暂不生成对阵，请交赛事方裁定。"); return; }
+        int size=options[0];
         var order=table.ToList();
         var list=new ListBox { FontSize=16 };
         var panel=new DockPanel { Margin=new Thickness(16) };
         var bar=new WrapPanel();
         DockPanel.SetDock(bar,Dock.Bottom);
         panel.Children.Add(bar);
+        var header=new StackPanel { Margin=new Thickness(0,0,0,12) };
+        DockPanel.SetDock(header,Dock.Top);
+        header.Children.Add(new TextBlock {Text=$"{d.Name} · 有效成绩 {table.Length} 人",FontSize=20,FontWeight=FontWeights.Bold});
+        var selector=new ComboBox {FontSize=16,Margin=new Thickness(0,10,0,6),
+            ItemsSource=options.Select((n,i)=>(i==0?"推荐　":"备选　")+Division.Describe(n,table.Length)).ToArray(),
+            SelectedIndex=0, Visibility=options.Length>1?Visibility.Visible:Visibility.Collapsed};
+        header.Children.Add(selector);
+        var detail=new TextBlock {FontSize=15,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,0)};
+        header.Children.Add(detail);
+        panel.Children.Add(header);
         panel.Children.Add(list);
-        var dialog=new Window { Owner=this, Title=d.Name+" · 前 "+d.Quota+" 人晋级 · 并列由赛事方裁定",
+        var dialog=new Window { Owner=this, Title="核对晋级与编排 · 并列由赛事方裁定",
             Width=720,Height=Math.Min(740,SystemParameters.WorkArea.Height),WindowStartupLocation=WindowStartupLocation.CenterOwner,Content=panel };
         void Add(string text,Action action)
         {
@@ -214,7 +256,21 @@ public partial class MainWindow
             bar.Children.Add(button);
         }
         {
-            void Render()=>list.ItemsSource=order.Select((p,i)=>$"{i+1}　{(i<d.Quota?"晋级":"候补")}　原第 {p.Rank} 名　{p.Run.Athlete.Bib}　{p.Run.Athlete.Name}　{p.Run.Athlete.Team}　{p.Run.Profile!.Format(p.Run.ElapsedUs!.Value)} 秒").ToArray();
+            void Render()
+            {
+                bool qhr=Division.UsesQhr(size);
+                int places=Math.Min(table.Length,size);
+                var heats=qhr?Array.Empty<int[]>():Division.Bracket(size);
+                detail.Text=(options.Length==1?"推荐 · "+Division.Describe(size,table.Length)+"　":"")+
+                    (qhr?"计时资格赛后加赛一场 QHR，前两名晋级。":
+                    size==4?"按决赛过线顺序排名。":
+                    "首轮各组人数　"+string.Join(" / ",heats.Select(h=>h.Count(n=>n<=places)))+"　每组前两名晋级。"+
+                    (size==16 && places<12?"两人组仍须比赛并确认名次。":""));
+                string Route(int i)=>i>=places?"未晋级":qhr?(i<2?"直通决赛":"参加 QHR"):
+                    size==4?"决赛":$"第 {Array.FindIndex(heats,h=>h.Contains(i+1))+1} 组";
+                list.ItemsSource=order.Select((p,i)=>$"{i+1}　{Route(i)}　原第 {p.Rank} 名　{p.Run.Athlete.Bib}　{p.Run.Athlete.Name}　{p.Run.Athlete.Team}　{p.Run.Profile!.Format(p.Run.ElapsedUs!.Value)} 秒"+(d.TwoRuns?$"　第一轮 {QualificationPlace.Display(p.First)}　第二轮 {QualificationPlace.Display(p.Second)}":"")).ToArray();
+            }
+            selector.SelectionChanged+=(_,_)=>{if(selector.SelectedIndex>=0){size=options[selector.SelectedIndex];Render();}};
             void Move(int diff)
             {
                 int i=list.SelectedIndex,j=i+diff;
@@ -223,15 +279,15 @@ public partial class MainWindow
             }
             Render();
             Add("上移",()=>Move(-1)); Add("下移",()=>Move(1));
-            Add("确认晋级并生成 PK 分组",()=>
+            Add("确认并生成对阵树",()=>
             {
-                if (order.GroupBy(p=>p.Rank).Any(g=>g.Count()>1 && g.Key<=d.Quota) &&
+                if (order.GroupBy(p=>p.Rank).Any(g=>g.Count()>1 && g.Key<=size) &&
                     MessageBox.Show(dialog,"有并列成绩，赛事方已确认当前种子顺序？","裁定",MessageBoxButton.YesNo)!=MessageBoxResult.Yes) return;
                 try
                 {
-                    hub.SeedDivision(d.Name,order.Take(d.Quota).Select(p=>p.Run.Athlete.Id).ToArray(),
-                        table.Select(p=>p.Run.Id+":"+p.Run.Revision).ToArray());
-                    dialog.Close(); Refresh(); WorkspaceTabs.SelectedItem=FieldTab;
+                    hub.SeedDivision(d.Name,order.Take(size).Select(p=>p.Run.Athlete.Id).ToArray(),
+                        table.Select(p=>p.Fingerprint).ToArray(),size);
+                    dialog.Close(); Refresh(); WorkspaceTabs.SelectedItem=FieldTab; OpenBracket(sender,args);
                 }
                 catch(Exception e){MessageBox.Show(dialog,e.Message);}
             });
@@ -240,9 +296,23 @@ public partial class MainWindow
         dialog.ShowDialog();
     }
 
+    private IEnumerable<PreviewStartRow> ScheduleRows()
+    {
+        var preview=DrawPreviewGrid.Items.OfType<PreviewStartRow>();
+        if(SaveDrawButton.IsEnabled || !flights.Any(d=>d.TwoRuns) || PlanningProject.SelectedIndex!=1)
+            return preview;
+        var all=picks.ToDictionary(p=>p.Athlete.Id,p=>p.Athlete);
+        return flights.SelectMany(d=>d.Starts.Select((id,i)=>
+        {
+            int n=d.OriginalStarts.Length;
+            var a=all[id];
+            return new PreviewStartRow(i%n+1,a.Bib,a.Name,a.Team,$"{d.Name} 第 {i/n+1} 轮");
+        }));
+    }
+
     private void PrintDraw(object sender,RoutedEventArgs args) => Act(()=>
     {
-        var rows=DrawPreviewGrid.Items.OfType<PreviewStartRow>().ToArray();
+        var rows=ScheduleRows().ToArray();
         if (rows.Length==0) throw new DomainException("请先抽签");
         var print=new PrintDialog();
         if (print.ShowDialog()!=true) return;
@@ -274,7 +344,7 @@ public partial class MainWindow
         if (starts)
         {
             Row("小项","出发顺序","号码","姓名","单位");
-            foreach (var r in DrawPreviewGrid.Items.OfType<PreviewStartRow>()) Row(r.Division,r.Order.ToString(),r.Bib,r.Name,r.Team);
+            foreach (var r in ScheduleRows()) Row(r.Division,r.Order.ToString(),r.Bib,r.Name,r.Team);
             return;
         }
         Row("小项","轮次","名次","号码","姓名","单位","用时","晋级种子","排名依据");
@@ -287,13 +357,16 @@ public partial class MainWindow
                 int seed=Array.IndexOf(d.Seeds,a.Id);
                 Row(d.Name,"最终排名",place.Label,a.Bib,a.Name,a.Team,"",seed<0?"":(seed+1).ToString(),place.Basis);
             }
+            if(d.TwoRuns)
+                foreach(var r in runs.Where(r=>r.HeatId!=null && d.Qualifiers.Contains(r.HeatId)))
+                    Row(d.Name,d.StartLabel(d.Qualifiers.IndexOf(r.HeatId!)),"",r.Athlete.Bib,r.Athlete.Name,r.Athlete.Team,QualificationPlace.Display(r),"","");
             foreach (var p in table)
             {
                 var a=p.Run.Athlete;
                 int seed=Array.IndexOf(d.Seeds,a.Id);
-                Row(d.Name,"资格赛",p.Rank.ToString(),a.Bib,a.Name,a.Team,p.Run.Profile!.Format(p.Run.ElapsedUs!.Value),seed<0?"":(seed+1).ToString(),"");
+                Row(d.Name,d.TwoRuns?"资格赛最佳":"资格赛",p.Rank.ToString(),a.Bib,a.Name,a.Team,p.Run.Profile!.Format(p.Run.ElapsedUs!.Value),seed<0?"":(seed+1).ToString(),"");
             }
-            foreach (var r in runs.Where(r=>r.HeatId!=null && d.Qualifiers.Contains(r.HeatId) && RaceEngine.RankOf(r,[])==null))
+            if(!d.TwoRuns) foreach (var r in runs.Where(r=>r.HeatId!=null && d.Qualifiers.Contains(r.HeatId) && RaceEngine.RankOf(r,[])==null))
                 Row(d.Name,"资格赛",StateName(r.State),r.Athlete.Bib,r.Athlete.Name,r.Athlete.Team,"","","");
             foreach (var m in d.Matches.OrderBy(m=>m.IsSmallFinal))
                 for (int i=0;i<m.Order.Length;i++)

@@ -167,5 +167,5 @@ public partial class MainWindow
 
     private sealed record WorkspaceHeatRow(string Id, string Name, int Members, string Status);
     private sealed record PreviewStartRow(int Order, string Bib, string Name, string Team, string Division = "");
-    private sealed record PreviewBracketRow(int Heat, int Red, int Green, int Blue, int Yellow);
+    private sealed record PreviewBracketRow(int Heat, int Red, int Green, int? Blue, int? Yellow);
 }

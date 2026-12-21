@@ -163,7 +163,7 @@ public sealed partial class TimingHub : IAsyncDisposable
     public void Arm(string run) => Mutate("runArmed", () => { Engine.Arm(run); return true; });
     public void SetStatus(string run, RunState state, string note, int? expectedHeatVersion = null, int? expectedRunRevision = null) => Mutate("statusChanged", () => { Engine.SetStatus(run, state, note, expectedHeatVersion, expectedRunRevision);
         if (Engine.ActiveHeat is {Phase: HeatPhase.Qualification} heat && heat.RunIds.Contains(run) &&
-            Engine.Divisions.FirstOrDefault(d=>d.Qualifiers.LastOrDefault()==heat.Id) is {} flight &&
+            Engine.Divisions.FirstOrDefault(d=>d.Qualifiers.Contains(heat.Id)) is {} flight &&
             heat.Finishes.All(f=>f.Ignored)) Engine.CompleteStart(flight,heat);
         return true; });
     private void NotifyChanged()

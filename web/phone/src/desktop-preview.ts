@@ -303,6 +303,7 @@ function scheduledRoster(){
  const data=workspaceData;
  const key=recordingId+'-'+data.heatId+'-'+data.heatVersion;
  if(orderKey!==key){orderedRuns=[];orderKey=key;}
+ const incomplete=()=>orderedRuns.length<2||orderedRuns.length+penalties.length!==data.members.length;
  const penalties=data.members.filter((r:any)=>['Dns','Dnf','Dsq'].includes(r.status)).map((r:any)=>r.runId);
  const add=(label:string,action:()=>void,disabled=false)=>{
   const b=document.createElement('button');
@@ -325,7 +326,7 @@ function scheduledRoster(){
  const message=document.createElement('p');
  const id=recordingId;
  add(orderSaving?'保存中…':'确认名次并继续',async()=>{
-  if(orderSaving||id!==recordingId||data!==workspaceData||orderedRuns.length+penalties.length!==4)return;
+  if(orderSaving||id!==recordingId||data!==workspaceData||incomplete())return;
   orderSaving=true;
   for(const button of roster.querySelectorAll('button'))button.disabled=true;
   try{
@@ -344,7 +345,7 @@ function scheduledRoster(){
     const error=document.createElement('p');error.textContent=String(e);roster.append(error);
    }
   }finally{orderSaving=false;}
- },orderedRuns.length+penalties.length!==4||orderedRuns.length<2).classList.add('primary');
+ },incomplete()).classList.add('primary');
  message.textContent='按过线顺序点击有效完赛选手，确认后进入下一组。';
  roster.append(message);
 }
