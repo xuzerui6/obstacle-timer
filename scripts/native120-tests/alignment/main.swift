@@ -11,6 +11,16 @@ precondition(restoredZero.version == 2 && restoredZero.requestId == "z")
 print("PASS readonly replay uses frozen zero and actual PTS; missing clocks, pre-zero frames and interruption never produce an elapsed time")
 func check(_ value: Bool, _ label: String) { precondition(value, label); print("PASS \(label)") }
 let session = "test-session"
+for state in [NativeRecordingReadiness.waitingForMap, .calibrating, .slowLink, .poorMap, .waitingForAnchor] {
+    check(state.captureBlock(orderOnly: false) == nil && state.quality != "ready", "capture and timing remain independent")
+}
+for state in [NativeRecordingReadiness.unpaired, .connecting, .unsupportedComputer] {
+    check(state.captureBlock(orderOnly: true) != nil && state.captureBlock(orderOnly: false) != nil, "require authenticated computer")
+}
+check(NativeRecordingReadiness.waitingForTimy.captureBlock(orderOnly: true) == nil &&
+      NativeRecordingReadiness.waitingForTimy.captureBlock(orderOnly: false) != nil, "only PK can omit Timy")
+let pk = try JSONDecoder().decode(NativeHeat.self, from: Data(#"{"id":"pk","name":"pk","sessionId":"test-session","state":"running","orderOnly":true}"#.utf8))
+check(pk.orderOnly == true, "read desktop order-only flag")
 do {
     // Only one in three round trips qualifies. 4 Hz still supplies five
     // observations in the last five seconds without relaxing the RTT budget.

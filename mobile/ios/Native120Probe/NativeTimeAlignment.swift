@@ -157,6 +157,15 @@ enum NativeClockPrecision {
 enum NativeRecordingReadiness: Equatable {
     case unpaired, connecting, unsupportedComputer, waitingForTimy, waitingForMap, calibrating, slowLink, poorMap, waitingForAnchor, ready
 
+    // Capture permission never grants permission to timestamp or score a frame.
+    func captureBlock(orderOnly: Bool) -> String? {
+        switch self {
+        case .unpaired, .connecting, .unsupportedComputer: return reason
+        case .waitingForTimy: return orderOnly ? nil : reason
+        case .waitingForMap, .calibrating, .slowLink, .poorMap, .waitingForAnchor, .ready: return nil
+        }
+    }
+
     var reason: String? {
         switch self {
         case .unpaired: return "打开电脑0.7.13或更新版本，插入USB线后自动连接"
@@ -286,6 +295,7 @@ struct NativeRaceStart: Codable {
 struct NativeHeat: Codable {
     let id: String, sessionId: String, name: String, state: String
     let start: NativeRaceStart?
+    var orderOnly: Bool? = nil
 }
 struct NativeAlignedTime: Codable {
     let frameClientUs: Int64

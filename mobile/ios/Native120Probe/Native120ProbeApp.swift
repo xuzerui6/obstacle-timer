@@ -47,7 +47,7 @@ private enum NativeCapturePhase: Equatable {
     var selectedMode: CaptureMode? { modes.first { $0.id == modeID && $0.fps == 120 } }
     var startBlock: String? {
         if link.pairing { return "正在配对电脑" }
-        if let reason = link.recordingReadiness().reason { return reason }
+        if let reason = link.captureBlock() { return reason }
         if preparing { return "正在处理，请稍候" }
         if selectedMode == nil { return "没有可用的120fps相机模式" }
         return nil
@@ -154,6 +154,10 @@ private enum NativeCapturePhase: Equatable {
         case .recording: return "录像中 · 实际入片 \(Self.fpsText(layoutPreview ? 119.8 : writtenFPS))"
         case .finishing: return "停止封装"
         case .idle:
+            if !layoutPreview, startBlock == nil {
+                if link.orderOnly { return "可录像 · PK 只判名次" }
+                if controlReadiness != .ready { return "可录像 · 计时未就绪" }
+            }
             switch controlReadiness {
             case .unpaired: return "未配对"
             case .ready: return layoutPreview || startBlock == nil ? "可录像" : "无法开录"
@@ -493,7 +497,7 @@ struct Native120Screen: View {
     }
     private var details: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("120fps · USB自动连接 0.5.8").font(.title2.bold())
+            Text("120fps · USB自动连接 0.5.9").font(.title2.bold())
             Text("App打开时插入USB线，自动连接电脑，无需扫码或选择模式。").font(.callout)
             Text("不使用Safari采集，不插帧，不自动降级。录完后按实际原片PTS检查帧率。").foregroundStyle(.secondary)
             Text(model.link.status).font(.callout)
@@ -599,6 +603,11 @@ private struct NativeCameraControls: View {
                     .accessibilityIdentifier("cameraUploadQueueState")
                 if let warning = model.cadenceWarning {
                     Text(warning).font(.caption.bold()).foregroundStyle(.orange)
+                }
+                if model.link.recordingOrderOnly {
+                    Text("PK 只判名次").font(.caption.bold())
+                } else if model.link.awaitingTiming {
+                    Text("原片录制中 · 对时合格后才能计时").font(.caption.bold()).foregroundStyle(.orange)
                 }
                 if let warning = model.link.evidenceWarning {
                     Text(warning).font(.caption).foregroundStyle(.orange).lineLimit(2)

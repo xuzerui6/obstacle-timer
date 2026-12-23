@@ -104,6 +104,14 @@ struct NativeQueueEntry: Codable, Equatable {
     private var connecting = false, needsPair = false
     private var lastReceivedUs: Int64 = 0
     private var archive: NativeAlignmentArchive?
+    @Published private(set) var recordingOrderOnly = false
+    @Published private(set) var awaitingTiming = false
+    var orderOnly: Bool {
+        currentHeat?.sessionId == sessionID && currentHeat?.state != "closed" && currentHeat?.orderOnly == true
+    }
+    func captureBlock() -> String? {
+        recordingReadiness().captureBlock(orderOnly: orderOnly)
+    }
     private var archiveFolder: URL?
     private let decoder = JSONDecoder()
     private var previewUploading = false
@@ -151,7 +159,8 @@ struct NativeQueueEntry: Codable, Equatable {
         }
         maintenance = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 250_000_000)
+                let recovering = self?.readiness == .slowLink || self?.readiness == .poorMap
+                try? await Task.sleep(nanoseconds: recovering ? 125_000_000 : 250_000_000)
                 guard let self, !Task.isCancelled else { return }
                 if self.connected {
                     await self.sync()
@@ -225,7 +234,7 @@ struct NativeQueueEntry: Codable, Equatable {
         guard persistent, let folder = usbDocuments else { return }
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            var value: [String: Any] = ["version": 1, "deviceId": deviceID, "appVersion": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.5.8",
+            var value: [String: Any] = ["version": 1, "deviceId": deviceID, "appVersion": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.5.9",
                                         "connected": connected && credentials?.usb != nil]
             if let usb = credentials?.usb {
                 value["bootstrapId"] = usb.bootstrapId; value["computerId"] = usb.computerId; value["sessionId"] = usb.sessionId
@@ -298,11 +307,10 @@ struct NativeQueueEntry: Codable, Equatable {
         receiving = Task { [weak self] in
             do {
                 while !Task.isCancelled {
-                    let message = try await ws.receive(), received = monoUs()
+                    let (message, received) = try await Self.timedReceive(ws)
                     guard let self, self.socket === ws else { return }
                     let bytes: Data
                     switch message { case .string(let text): bytes = Data(text.utf8); case .data(let data): bytes = data; @unknown default: continue }
-                    self.updateReadiness(now: received)
                     self.lastReceivedUs = received
                     try self.receive(bytes, received: received)
                 }
@@ -317,11 +325,17 @@ struct NativeQueueEntry: Codable, Equatable {
             }
         }
     }
+    // Timestamp completion before returning to the UI actor. Preview rendering
+    // must not be counted as network round-trip time.
+    nonisolated private static func timedReceive(_ ws: URLSessionWebSocketTask) async throws -> (URLSessionWebSocketTask.Message, Int64) {
+        let message = try await ws.receive()
+        return (message, monoUs())
+    }
     private func receive(_ bytes: Data, received: Int64) throws {
         let envelope = try decoder.decode(NativeEnvelope.self, from: bytes)
         guard let object = try JSONSerialization.jsonObject(with: bytes) as? [String: Any], let body = object["data"] else { return }
         let data = try JSONSerialization.data(withJSONObject: body)
-        defer { updateReadiness(now: received) }
+        defer { updateReadiness(now: monoUs()) }
         switch envelope.type {
         case "state":
             let state = try decoder.decode(NativeState.self, from: data)
@@ -342,7 +356,7 @@ struct NativeQueueEntry: Codable, Equatable {
                 self.archive?.start = currentHeat?.start
             }
             if !state.timyOnline {
-                interruptEvidence("录像期间Timy3离线，需要重新核验")
+                if !recordingOrderOnly { interruptEvidence("录像期间Timy3离线，需要重新核验") }
                 latestClock = nil; anchors = []
             } else if let clock = state.deviceClock { acceptClock(clock) }
             status = state.timyOnline ? "电脑已连接；持续采样对齐中" : "电脑已连接，等待Timy3在线"
@@ -357,7 +371,7 @@ struct NativeQueueEntry: Codable, Equatable {
             guard sample.valid else { return }
             if sample.rtt <= NativeClockPrecision.maxRtt {
                 if let before = lastQualifiedSample, NativeClockPrecision.isStep(before, sample) {
-                    if archive?.clockEpoch == clockEpoch {
+                    if !recordingOrderOnly, archive?.clockEpoch == clockEpoch {
                         archive?.invalidate(at: before.t4, reason: "检测到手机与电脑时钟跳变")
                         evidenceWarning = "同步证据已中断：时钟跳变；原片继续保存"
                         checkpointIfDue(now: received, force: true)
@@ -368,14 +382,14 @@ struct NativeQueueEntry: Codable, Equatable {
                 lastQualifiedSample = sample
             }
             samples.append(sample)
-            samples = Array(samples.filter { received - $0.t4 <= NativeSyncLimits.historyUs }.suffix(280))
+            samples = Array(samples.filter { received - $0.t4 <= NativeSyncLimits.historyUs }.suffix(520))
             if let map = NativeClockMap.make(session: sessionID, samples: NativeClockMap.fitInput(samples, now: received), now: received, epoch: clockEpoch) {
                 // A sliding bucket boundary can temporarily lose a fit point.
                 // Never refresh the previous proof's timestamp or archive it twice.
                 if let previous = latestMap, !map.usable,
                    previous.canBridge(map, observation: sample) { return }
                 latestMap = map; maps.append(map); maps = Array(maps.suffix(120))
-                if archive?.sessionId == sessionID, archive?.clockEpoch == clockEpoch,
+                if !recordingOrderOnly, !awaitingTiming, archive?.sessionId == sessionID, archive?.clockEpoch == clockEpoch,
                    archive?.invalidFromClientUs == nil, map.usable { archive?.maps.append(map) }
             }
         case "error":
@@ -400,7 +414,7 @@ struct NativeQueueEntry: Codable, Equatable {
         }
         lastTimyHostUs = clock.hostUs
         latestClock = clock; anchors.append(clock); anchors = Array(anchors.suffix(30))
-        if archive?.sessionId == sessionID, archive?.invalidFromClientUs == nil { archive?.anchors.append(clock) }
+        if !recordingOrderOnly, !awaitingTiming, archive?.sessionId == sessionID, archive?.invalidFromClientUs == nil { archive?.anchors.append(clock) }
     }
     private func resetSession(_ session: String) {
         if session != sessionID {
@@ -434,6 +448,17 @@ struct NativeQueueEntry: Codable, Equatable {
         let state = recordingReadiness(now: now)
         if readiness != state { readiness = state }
         guard archive != nil, archive?.invalidFromClientUs == nil else { return }
+        guard !recordingOrderOnly else { return }
+        if awaitingTiming {
+            // No pre-roll evidence. Begin the timed portion with the first
+            // qualified proof, only in the original session and epoch.
+            guard state == .ready, let map = latestMap, map.usable,
+                  let anchor = latestClock, archive?.sessionId == sessionID,
+                  archive?.clockEpoch == clockEpoch else { return }
+            archive?.maps.append(map)
+            archive?.anchors.append(anchor)
+            awaitingTiming = false
+        }
         guard state == .ready else {
             interruptEvidence(state.reason ?? "录像同步证据已中断")
             return
@@ -532,32 +557,39 @@ struct NativeQueueEntry: Codable, Equatable {
     func beginRecording(folder: URL) throws {
         guard !pairing else { throw failure("请等待电脑配对结束，再开始录像") }
         let now = monoUs()
-        if let reason = recordingReadiness(now: now).reason { throw failure(reason) }
+        let timing = recordingReadiness(now: now)
+        if let reason = timing.captureBlock(orderOnly: orderOnly) { throw failure(reason) }
         guard archive == nil else { throw failure("上次录像时间记录尚未保存，请先停止并检查原片") }
         let heat = currentHeat?.state != "closed" ? currentHeat : nil
-        var initial = NativeAlignmentArchive(session: sessionID, heat: heat, maps: maps.filter(\.usable), anchors: anchors)
+        let timed = !orderOnly && timing == .ready
+        var initial = NativeAlignmentArchive(session: sessionID, heat: heat,
+                                             maps: timed ? maps.filter(\.usable) : [], anchors: timed ? anchors : [])
         initial.clockEpoch = clockEpoch
         initial.clientDeviceId = deviceID; initial.computerId = computerID; initial.recordingStartedClientUs = now
         try JSONEncoder().encode(initial).write(to: folder.appendingPathComponent("alignment-initial.json"), options: .atomic)
+        recordingOrderOnly = orderOnly
+        awaitingTiming = !timed && !recordingOrderOnly
         archive = initial; archiveFolder = folder
         evidenceWarning = nil; lastCheckpointUs = now
         checkpointNeedsFlush = false; savedFrozenEvidence = false
     }
     func recordingStartBlock() -> String? {
         guard let archive, archive.sessionId == sessionID else { return "同步会话已改变，请重新开录" }
-        return archive.invalidReason ?? recordingReadiness().reason
+        guard archive.heatId == (currentHeat?.state == "closed" ? nil : currentHeat?.id),
+              recordingOrderOnly == orderOnly else { return "组次已改变，请重新开录" }
+        return recordingReadiness().captureBlock(orderOnly: recordingOrderOnly)
     }
     func finishRecording() throws -> URL? {
         updateReadiness(now: monoUs())
         guard var archive, let folder = archiveFolder else { return nil }
         if archive.evidenceCompleteness == nil { archive.evidenceCompleteness = "finalized" }
-        defer { self.archive = nil; archiveFolder = nil }
+        defer { self.archive = nil; archiveFolder = nil; awaitingTiming = false; recordingOrderOnly = false }
         let file = folder.appendingPathComponent("timy-alignment.json")
         try JSONEncoder().encode(archive).write(to: file, options: .atomic)
         return file
     }
     func liveTime() -> NativeAlignedTime? {
-        guard recordingReadiness() == .ready else { return nil }
+        guard !recordingOrderOnly, !orderOnly, recordingReadiness() == .ready else { return nil }
         return NativeAlignmentArchive(session: sessionID, heat: currentHeat, maps: maps, anchors: anchors).align(clientUs: monoUs(), frameClockVerified: true)
     }
     func request(_ path: String, method: String = "GET", body: Data? = nil, contentType: String = "application/json") async throws -> [String: Any] {

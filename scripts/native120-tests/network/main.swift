@@ -65,6 +65,14 @@ final class FixtureTrust: NSObject, URLSessionDelegate {
         let server = "https://127.0.0.1:\(port)"
         await link.pair(server + "/setup#secret=fixture-secret")
         try await wait("native app pairs and receives v4 state over TLS", { link.connected && link.timyOnline && link.currentHeat?.start != nil }, detail: { "status=\(link.status) connected=\(link.connected)" })
+        let early = folder.appendingPathComponent("early-capture")
+        try FileManager.default.createDirectory(at: early, withIntermediateDirectories: true)
+        try link.beginRecording(folder: early)
+        require(link.recordingStartBlock() == nil && link.awaitingTiming, "early capture should not require a drift fit")
+        guard let earlyFile = try link.finishRecording() else { preconditionFailure("missing early archive") }
+        let untimed = try JSONDecoder().decode(NativeAlignmentArchive.self, from: Data(contentsOf: earlyFile))
+        require(untimed.maps.isEmpty && untimed.anchors.isEmpty, "early capture cannot fabricate timing evidence")
+        print("PASS immediate capture without timing evidence")
         try await wait("native text WebSocket sync produces five-sample clock maps", { link.latestMap != nil && link.latestClock != nil }, detail: { "status=\(link.status) map=\(String(describing: link.latestMap))" })
         try await wait("recording waits for qualified tracking support", { link.recordingReadiness() == .ready }, timeoutUs: 120_000_000, detail: { "fresh=\(link.recordingReadiness()) stored=\(link.readiness) map=\(String(describing: link.latestMap))" })
         var live: NativeAlignedTime?
