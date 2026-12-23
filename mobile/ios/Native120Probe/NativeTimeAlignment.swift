@@ -218,6 +218,22 @@ extension NativeClockMap {
             (0...NativeSyncLimits.maxJitterUs).contains(jitterUs)
     }
 
+    func canBridge(_ next: NativeClockMap, observation: NativeSyncSample) -> Bool {
+        let now = observation.t4
+        let gate = NativeClockPrecision.self
+        guard next.sampledClientUs == now, clockEpoch == next.clockEpoch,
+              isFresh(session: next.sessionId, now: now), usable(at: now),
+              next.replayUsable, next.driftState == "tracking",
+              next.jitterUs <= gate.spread, let residual = next.fitResidualUs,
+              residual <= gate.fitBudget, let driftPpm else { return false }
+        let rate = driftPpm / 1_000_000
+        let expected = offsetUs + rate * Double(now - sampledClientUs)
+        guard abs(expected - next.offsetUs) <= gate.fitBudget else { return false }
+        if observation.rtt > gate.maxRtt { return true }
+        let predicted = offsetUs + rate * (gate.mid(observation) - Double(sampledClientUs))
+        return abs(predicted - observation.offset) <= gate.fitBudget
+    }
+
     func hasRecentSupport(at clientUs: Int64) -> Bool {
         let good = samples.filter { (0...NativeClockPrecision.maxRtt).contains($0.rtt) }
         return good.filter { sampledClientUs - $0.t4 <= NativeSyncLimits.mapAgeUs }.count >= 5 &&

@@ -36,6 +36,10 @@ do {
     check(stable.sampleSpanUs! > 50_000_000 && stable.samples.count <= 120, "one minute retained within evidence budget")
     let replay = NativeClockMap.make(session: session, samples: stable.samples, now: stable.sampledClientUs, epoch: "test")!
     check(replay.offsetUs == stable.offsetUs && replay.driftPpm == stable.driftPpm, "compact proof replays identically")
+    let previous = fitWindow(Array(ticks.dropLast()))
+    check(previous.canBridge(stable, observation: ticks.last!), "previous proof still covers this instant")
+    let expired = fitWindow(Array(ticks.dropLast(8)))
+    check(!expired.canBridge(stable, observation: ticks.last!), "never extend expired support")
     let slow = fitWindow(ticks.filter { $0.rtt > 1_500 })
     check(!slow.usable && state(slow) == .slowLink, "sustained latency still blocks recording")
 }

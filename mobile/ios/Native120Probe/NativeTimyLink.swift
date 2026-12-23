@@ -370,6 +370,10 @@ struct NativeQueueEntry: Codable, Equatable {
             samples.append(sample)
             samples = Array(samples.filter { received - $0.t4 <= NativeSyncLimits.historyUs }.suffix(280))
             if let map = NativeClockMap.make(session: sessionID, samples: NativeClockMap.fitInput(samples, now: received), now: received, epoch: clockEpoch) {
+                // A sliding bucket boundary can temporarily lose a fit point.
+                // Never refresh the previous proof's timestamp or archive it twice.
+                if let previous = latestMap, !map.usable,
+                   previous.canBridge(map, observation: sample) { return }
                 latestMap = map; maps.append(map); maps = Array(maps.suffix(120))
                 if archive?.sessionId == sessionID, archive?.clockEpoch == clockEpoch,
                    archive?.invalidFromClientUs == nil, map.usable { archive?.maps.append(map) }
