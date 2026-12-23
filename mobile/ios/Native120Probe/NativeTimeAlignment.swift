@@ -53,6 +53,24 @@ struct NativeClockMap: Codable {
     func offset(at clientUs: Int64) -> Double {
         offsetUs + (algorithm == Self.autoAlgorithm ? (driftPpm ?? 0) / 1_000_000 * (Double(clientUs) - Double(sampledClientUs)) : 0)
     }
+    // Keep the entire recent window for the five best RTTs and local support.
+    // Older samples only contribute their bucket winner to make(). Rebuild the
+    // sliding buckets from raw history every time, never from a previous fit.
+    static func fitInput(_ history: [NativeSyncSample], now: Int64) -> [NativeSyncSample] {
+        guard history.count > 120 else { return history }
+        let recent = history.filter { now - $0.t4 <= NativeSyncLimits.mapAgeUs }
+        let older = history.filter { now - $0.t4 > NativeSyncLimits.mapAgeUs }
+        let buckets = Dictionary(grouping: older, by: { (now - $0.t4) / 2_000_000 })
+        let winners = buckets.values.compactMap { bucket in
+            bucket.min { a, b in
+                if a.rtt != b.rtt { return a.rtt < b.rtt }
+                if a.t4 != b.t4 { return a.t4 < b.t4 }
+                return a.id < b.id
+            }
+        }
+        return Array((winners.sorted { $0.t4 < $1.t4 } + recent).suffix(120))
+    }
+
     static func make(session: String, samples: [NativeSyncSample], now: Int64, epoch: String? = nil) -> NativeClockMap? {
         // Same procedure as NativeAutoSync.Estimate on Windows. Signed evidence
         // is retained so desktop adoption recomputes rather than trusts this fit.
@@ -137,7 +155,7 @@ enum NativeClockPrecision {
 }
 
 enum NativeRecordingReadiness: Equatable {
-    case unpaired, connecting, unsupportedComputer, waitingForTimy, waitingForMap, poorMap, waitingForAnchor, ready
+    case unpaired, connecting, unsupportedComputer, waitingForTimy, waitingForMap, calibrating, slowLink, poorMap, waitingForAnchor, ready
 
     var reason: String? {
         switch self {
@@ -146,7 +164,9 @@ enum NativeRecordingReadiness: Equatable {
         case .unsupportedComputer: return "自动对时需要电脑0.7.10或更新版本"
         case .waitingForTimy: return "等待Timy3在线"
         case .waitingForMap: return "等待当前会话的时间映射"
-        case .poorMap: return "同步质量下降，等待网络恢复"
+        case .calibrating: return "正在校准时钟，需至少 20 秒有效采样，请保持亮屏"
+        case .slowLink: return "对时延迟偏高，请保持 USB 连接，正在重试"
+        case .poorMap: return "时钟同步暂不稳定，正在重新核对"
         case .waitingForAnchor: return "等待有效的Timy3 USB锚点"
         case .ready: return nil
         }
@@ -155,7 +175,7 @@ enum NativeRecordingReadiness: Equatable {
     var quality: String {
         switch self {
         case .ready: return "ready"
-        case .poorMap: return "degraded"
+        case .poorMap, .slowLink: return "degraded"
         default: return "waiting"
         }
     }
@@ -167,7 +187,12 @@ enum NativeRecordingReadiness: Equatable {
         guard authenticated, !session.isEmpty else { return .connecting }
         guard timyOnline else { return .waitingForTimy }
         guard let map, map.isFresh(session: session, now: now) else { return .waitingForMap }
-        guard map.usable(at: now) else { return .poorMap }
+        guard map.usable(at: now) else {
+            if map.driftState == "collecting" && map.replayUsable &&
+                (map.sampleSpanUs ?? 0) < NativeClockPrecision.minimumSpan { return .calibrating }
+            if !map.hasRecentSupport(at: now) { return .slowLink }
+            return .poorMap
+        }
         guard let anchor, anchor.sessionId == session, anchor.hostUs > 0,
               !anchor.deviceId.isEmpty, !anchor.connectionId.isEmpty,
               anchor.source == "timy" || (allowSimulation && anchor.source == "simulation"),
@@ -191,6 +216,12 @@ extension NativeClockMap {
             (algorithm == nil || algorithm == Self.autoAlgorithm && (driftPpm ?? .nan).isFinite && abs(driftPpm ?? .nan) <= 200) &&
             (0...NativeSyncLimits.maxRttUs).contains(rttUs) &&
             (0...NativeSyncLimits.maxJitterUs).contains(jitterUs)
+    }
+
+    func hasRecentSupport(at clientUs: Int64) -> Bool {
+        let good = samples.filter { (0...NativeClockPrecision.maxRtt).contains($0.rtt) }
+        return good.filter { sampledClientUs - $0.t4 <= NativeSyncLimits.mapAgeUs }.count >= 5 &&
+            good.contains { abs(NativeClockPrecision.mid($0) - Double(clientUs)) <= NativeClockPrecision.supportAge }
     }
 
     func usable(at clientUs: Int64) -> Bool {

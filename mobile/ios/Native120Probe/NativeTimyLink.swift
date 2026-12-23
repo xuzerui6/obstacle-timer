@@ -151,7 +151,7 @@ struct NativeQueueEntry: Codable, Equatable {
         }
         maintenance = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 500_000_000)
+                try? await Task.sleep(nanoseconds: 250_000_000)
                 guard let self, !Task.isCancelled else { return }
                 if self.connected {
                     await self.sync()
@@ -225,7 +225,7 @@ struct NativeQueueEntry: Codable, Equatable {
         guard persistent, let folder = usbDocuments else { return }
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            var value: [String: Any] = ["version": 1, "deviceId": deviceID, "appVersion": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.5.7",
+            var value: [String: Any] = ["version": 1, "deviceId": deviceID, "appVersion": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.5.8",
                                         "connected": connected && credentials?.usb != nil]
             if let usb = credentials?.usb {
                 value["bootstrapId"] = usb.bootstrapId; value["computerId"] = usb.computerId; value["sessionId"] = usb.sessionId
@@ -368,8 +368,8 @@ struct NativeQueueEntry: Codable, Equatable {
                 lastQualifiedSample = sample
             }
             samples.append(sample)
-            samples = Array(samples.filter { received - $0.t4 <= NativeSyncLimits.historyUs }.suffix(120))
-            if let map = NativeClockMap.make(session: sessionID, samples: samples, now: received, epoch: clockEpoch) {
+            samples = Array(samples.filter { received - $0.t4 <= NativeSyncLimits.historyUs }.suffix(280))
+            if let map = NativeClockMap.make(session: sessionID, samples: NativeClockMap.fitInput(samples, now: received), now: received, epoch: clockEpoch) {
                 latestMap = map; maps.append(map); maps = Array(maps.suffix(120))
                 if archive?.sessionId == sessionID, archive?.clockEpoch == clockEpoch,
                    archive?.invalidFromClientUs == nil, map.usable { archive?.maps.append(map) }
