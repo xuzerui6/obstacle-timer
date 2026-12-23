@@ -493,7 +493,7 @@ struct Native120Screen: View {
     }
     private var details: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("120fps · USB自动连接 0.5.5").font(.title2.bold())
+            Text("120fps · USB自动连接 0.5.7").font(.title2.bold())
             Text("App打开时插入USB线，自动连接电脑，无需扫码或选择模式。").font(.callout)
             Text("不使用Safari采集，不插帧，不自动降级。录完后按实际原片PTS检查帧率。").foregroundStyle(.secondary)
             Text(model.link.status).font(.callout)

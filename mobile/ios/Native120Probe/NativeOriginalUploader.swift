@@ -42,7 +42,7 @@ private struct NativeUploadJob: Codable {
             refreshQueue()
             if !paused {
                 status = "停录后继续补传 · 电脑确认前本机文件保留"
-                Task { await retry() }
+                Task { if rescanRequested { await recover() } else { await retry() } }
             }
         }
     }
@@ -82,7 +82,15 @@ private struct NativeUploadJob: Codable {
         await retry()
     }
 
+    // A reconnect can rescan Documents through a different sandbox path alias.
+    // Match the recording ID before recovering evidence or hashing a growing MP4.
+    private func isActiveTake(_ folder: URL) -> Bool {
+        guard let active = activeRecordingFolder else { return false }
+        return active.lastPathComponent == folder.lastPathComponent
+    }
+
     private func register(_ folder: URL) async {
+        guard !isActiveTake(folder) else { return }
         guard registration.insert(folder).inserted else {
             registrationRequested.insert(folder)
             return
@@ -182,11 +190,12 @@ private struct NativeUploadJob: Codable {
     }
 
     func recover() async {
+        guard !paused else { rescanRequested = true; return }
         if recovering { rescanRequested = true; return }
         recovering = true
         repeat {
             rescanRequested = false
-            for folder in folders() ?? [] where folder.path != activeRecordingFolder?.path {
+            for folder in folders() ?? [] where !isActiveTake(folder) {
                 let hasOriginal = FileManager.default.fileExists(atPath: folder.appendingPathComponent("recording.mp4").path)
                 let hasJob = FileManager.default.fileExists(atPath: folder.appendingPathComponent("transfer-job.json").path)
                 if hasOriginal || hasJob { await register(folder) }
@@ -229,7 +238,7 @@ private struct NativeUploadJob: Codable {
         let pairing = link.pairingRevision
         for largePhase in [false, true] {
             if !largePhase { smallPending = false }
-            for folder in folders {
+            for folder in folders where !isActiveTake(folder) {
                 guard !paused, connected(), pairing == link.pairingRevision else { return }
                 let jobFile = folder.appendingPathComponent("transfer-job.json")
                 guard FileManager.default.fileExists(atPath: jobFile.path) else { continue }
