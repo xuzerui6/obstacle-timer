@@ -128,6 +128,15 @@ final class FixtureTrust: NSObject, URLSessionDelegate {
         let json = try JSONSerialization.data(withJSONObject: ["v": 1, "clientUs": monoUs()-5000])
         var length = UInt32(json.count).bigEndian
         var packet = withUnsafeBytes(of: &length) { Data($0) }; packet.append(json); packet.append(Data([0,0,0,2,65,1]))
+        // Upload retries can outlast qualified support. Verify both contracts.
+        let unclocked = try NativeStreamTiming.stamp(packet, queuedUs: monoUs()-1000, sentUs: monoUs(), map: nil, session: link.sessionID)
+        let rawLength = [UInt8](unclocked.prefix(4)).reduce(0) { ($0 << 8) | Int($1) }
+        let rawHeader = try JSONSerialization.jsonObject(with: unclocked.subdata(in: 4..<(4+rawLength))) as? [String: Any]
+        require(rawHeader?["sentClientUs"] != nil && rawHeader?["clockSessionId"] == nil && unclocked.suffix(6) == packet.suffix(6), "preview without a clock must remain untimed")
+        try await wait("qualified clock returns after upload", {
+            guard let map = link.latestMap else { return false }
+            return map.isFresh(session: link.sessionID, now: monoUs()) && map.usable
+        })
         let stamped = try NativeStreamTiming.stamp(packet, queuedUs: monoUs()-1000, sentUs: monoUs(), map: link.latestMap, session: link.sessionID)
         require(stamped.suffix(6) == Data([0,0,0,2,65,1]), "stream stamp altered encoded bytes")
         let head = [UInt8](stamped.prefix(4)).reduce(0) { ($0 << 8) | Int($1) }
