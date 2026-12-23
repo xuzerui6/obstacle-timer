@@ -227,6 +227,17 @@ extension NativeClockMap {
             (0...NativeSyncLimits.maxJitterUs).contains(jitterUs)
     }
 
+    // Both independently verifiable fits must support a shared instant.
+    // Do not synthesize samples or advance either proof's timestamp.
+    func overlaps(_ next: NativeClockMap) -> Bool {
+        guard sessionId == next.sessionId, clockEpoch == next.clockEpoch,
+              next.sampledClientUs >= sampledClientUs,
+              Double(next.sampledClientUs - sampledClientUs) <= NativeClockPrecision.supportAge else { return false }
+        let instant = sampledClientUs + (next.sampledClientUs - sampledClientUs) / 2
+        return usable && next.usable && usable(at: instant) && next.usable(at: instant) &&
+            abs(offset(at: instant) - next.offset(at: instant)) <= NativeClockPrecision.fitBudget
+    }
+
     func canBridge(_ next: NativeClockMap, observation: NativeSyncSample) -> Bool {
         let now = observation.t4
         let gate = NativeClockPrecision.self

@@ -186,7 +186,7 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         }
         return result.sorted { $0.fps == $1.fps ? $0.dimensions.width * $0.dimensions.height > $1.dimensions.width * $1.dimensions.height : $0.fps > $1.fps }
     }
-    func start(folder: URL, mode: CaptureMode, orientation: AVCaptureVideoOrientation = .portrait,
+    func start(folder: URL, mode: CaptureMode, automaticExposure: Bool = false, orientation: AVCaptureVideoOrientation = .portrait,
                pcAppVersion: String? = nil, algorithmVersion: String? = nil,
                approveStart: (@MainActor () -> String?)? = nil) {
         guard !recording else { return }; recording = true
@@ -223,7 +223,11 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                 mode.device.activeFormat = mode.format
                 mode.device.activeVideoMinFrameDuration = CMTime(value: 1, timescale: CMTimeScale(mode.fps))
                 mode.device.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: CMTimeScale(mode.fps))
-                if mode.device.isExposureModeSupported(.custom) {
+                if automaticExposure && mode.device.isExposureModeSupported(.continuousAutoExposure) {
+                    // Keep the requested frame period. Let the sensor adapt
+                    // shutter duration and gain to the light in the scene.
+                    mode.device.exposureMode = .continuousAutoExposure
+                } else if mode.device.isExposureModeSupported(.custom) {
                     let target = CMTime(value: 1, timescale: 1_000)
                     let shortest = mode.device.activeFormat.minExposureDuration
                     let formatMaximum = mode.device.activeFormat.maxExposureDuration

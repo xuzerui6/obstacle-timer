@@ -240,7 +240,7 @@ private enum NativeCapturePhase: Equatable {
             record = nil; alignment = nil; generator = nil; frameImage = nil; alignedTime = nil; replayZero = nil; generation += 1
             decodedFrameIndex = nil; requestedFrameIndex = nil; seeker = NativeFrameSeek()
             status = "正在配置原生120fps相机…"
-            capture.start(folder: folder, mode: mode, orientation: NativeCameraOrientation.current,
+            capture.start(folder: folder, mode: mode, automaticExposure: true, orientation: NativeCameraOrientation.current,
                           pcAppVersion: link.pcAppVersion, algorithmVersion: NativeClockPrecision.version + "+fixed-zero-pts-v1") { [weak self] in
                 guard let self, self.phase == .configuring, self.activeFolder == folder else { return "录像配置已取消" }
                 return self.link.recordingStartBlock()
@@ -497,7 +497,7 @@ struct Native120Screen: View {
     }
     private var details: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("120fps · USB自动连接 0.5.9").font(.title2.bold())
+            Text("120fps · USB自动连接 0.5.10").font(.title2.bold())
             Text("App打开时插入USB线，自动连接电脑，无需扫码或选择模式。").font(.callout)
             Text("不使用Safari采集，不插帧，不自动降级。录完后按实际原片PTS检查帧率。").foregroundStyle(.secondary)
             Text(model.link.status).font(.callout)
@@ -607,7 +607,7 @@ private struct NativeCameraControls: View {
                 if model.link.recordingOrderOnly {
                     Text("PK 只判名次").font(.caption.bold())
                 } else if model.link.awaitingTiming {
-                    Text("原片录制中 · 对时合格后才能计时").font(.caption.bold()).foregroundStyle(.orange)
+                    Text("原片录制中 · 等待有效对时，请勿采信当前用时").font(.caption.bold()).foregroundStyle(.orange)
                 }
                 if let warning = model.link.evidenceWarning {
                     Text(warning).font(.caption).foregroundStyle(.orange).lineLimit(2)
