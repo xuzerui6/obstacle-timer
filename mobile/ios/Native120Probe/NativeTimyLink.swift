@@ -234,7 +234,7 @@ struct NativeQueueEntry: Codable, Equatable {
         guard persistent, let folder = usbDocuments else { return }
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            var value: [String: Any] = ["version": 1, "deviceId": deviceID, "appVersion": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.5.11",
+            var value: [String: Any] = ["version": 1, "deviceId": deviceID, "appVersion": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.5.12",
                                         "connected": connected && credentials?.usb != nil]
             if let usb = credentials?.usb {
                 value["bootstrapId"] = usb.bootstrapId; value["computerId"] = usb.computerId; value["sessionId"] = usb.sessionId

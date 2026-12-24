@@ -350,7 +350,24 @@ private struct NativeUploadJob: Codable {
             return []
         } catch { return nil }
     }
+    @Published private(set) var reviewedReceipt = "等待电脑确认"
+    var reviewedFolder: URL? { didSet { updateReceipt() } }
+
+    private func updateReceipt() {
+        guard let folder = reviewedFolder,
+              let job = try? load(folder.appendingPathComponent("transfer-job.json")),
+              job.manifest.recordingId == folder.lastPathComponent else {
+            if reviewedReceipt != "等待电脑确认" { reviewedReceipt = "等待电脑确认" }
+            return
+        }
+        let count = ["video", "frames", "alignment", "cadence", "session"].filter(job.acknowledged.contains).count
+        let text = job.requiredFilesConfirmed ? "电脑已确认 5/5" :
+            (job.blocked == nil && job.pending ? "电脑已确认 \(count)/5" : "待核查 \(count)/5")
+        if text != reviewedReceipt { reviewedReceipt = text }
+    }
+
     private func refreshQueue() {
+        updateReceipt()
         guard let folders = folders() else { link.uploadQueue = nil; return }
         var entries: [NativeQueueEntry] = []
         var issue: String?

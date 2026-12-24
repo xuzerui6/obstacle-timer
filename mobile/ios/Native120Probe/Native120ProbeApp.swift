@@ -188,6 +188,23 @@ private enum NativeCapturePhase: Equatable {
         case .idle: return "开启相机并录像"
         }
     }
+    var isTakingVideo: Bool { controlPhase == .recording }
+    var offlineTake: Bool { isTakingVideo && (layoutPreview ? layoutState == "--camera-state=recording-offline" : !link.connected) }
+    var reviewing: Bool { showPairEntry && (record != nil || layoutState == "--camera-state=saved") }
+    var receipt: String { layoutPreview ? "电脑已确认 5/5" : uploader.reviewedReceipt }
+    var takeTime: String {
+        let seconds = isTakingVideo ? (layoutPreview ? 18 : elapsed) : 0
+        return String(format: "%02d:%02d", seconds / 60, seconds % 60)
+    }
+    func prepareNext() {
+        guard !captureInProgress, !preparing else { return }
+        generation += 1
+        generator?.cancelAllCGImageGeneration()
+        record = nil; generator = nil; frameImage = nil; alignedTime = nil; bib = ""
+        decodedFrameIndex = nil; requestedFrameIndex = nil; seeker = NativeFrameSeek()
+        uploader.reviewedFolder = nil
+        status = "准备下一组 · 上一段原片保留，补传继续"
+    }
     var cameraActionEnabled: Bool { controlPhase != .finishing && controlBlock == nil }
     var cameraActionIsStop: Bool { controlPhase != .idle }
     var showPairEntry: Bool { controlPhase == .idle }
@@ -234,6 +251,7 @@ private enum NativeCapturePhase: Equatable {
         if let reason = startBlock { status = reason; return }
         guard let mode = selectedMode else { return }
         phase = .configuring
+        uploader.reviewedFolder = nil
         do {
             let base = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
                 .appendingPathComponent("Native120Runs", isDirectory: true)
@@ -370,6 +388,7 @@ private enum NativeCapturePhase: Equatable {
     private func openReview(_ record: CaptureRecord, alignment: NativeAlignmentArchive?) {
         clientBreaks = Array(repeating: 0, count: record.clientTimes.count)
         if record.clientTimes.count > 1 { for i in 1..<record.clientTimes.count { clientBreaks[i] = clientBreaks[i-1] + (record.clientTimes[i] <= record.clientTimes[i-1] ? 1 : 0) } }
+        uploader.reviewedFolder = record.folder
         self.record = record; self.alignment = alignment; replayZero = nil; replayBasis = "尚未固定片段0秒；回放先显示历史映射预览（估算）"
         generation += 1; requestedFrameIndex = nil; decodedFrameIndex = nil; seeker = NativeFrameSeek()
         let generator = AVAssetImageGenerator(asset: AVURLAsset(url: record.video)); generator.appliesPreferredTrackTransform = true
@@ -459,7 +478,13 @@ private enum NativeCapturePhase: Equatable {
 
 struct Native120Screen: View {
     @StateObject private var model = Native120Model()
-    @State private var fullScreen = false
+    @State private var fullScreen = true
+    @Environment(\.scenePhase) private var scenePhase
+    private var standbyDevice: AVCaptureDevice? {
+        guard scenePhase == .active, !model.layoutPreview, !model.captureInProgress,
+              !model.showScanner, !model.showExport, !model.reviewing else { return nil }
+        return model.selectedMode?.device
+    }
     private let timer = Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()
     var body: some View {
         NavigationStack {
@@ -474,6 +499,8 @@ struct Native120Screen: View {
                 // and fullscreen changes; neither action restarts the capture session.
                 arrangement {
                     NativeCameraViewport(model: model, fullScreen: $fullScreen)
+                        .ignoresSafeArea(.container, edges: fullScreen ? .all : [])
+                        .overlay { NativeCameraControls(model: model, fullScreen: $fullScreen) }
                         .frame(width: previewWidth, height: previewHeight)
                     if !fullScreen {
                         ScrollView { details.padding(12) }
@@ -487,7 +514,8 @@ struct Native120Screen: View {
             .background { if fullScreen { Color.black.ignoresSafeArea() } }
             .navigationTitle("终点相机").navigationBarTitleDisplayMode(.inline)
             .toolbar(fullScreen ? .hidden : .visible, for: .navigationBar)
-            .safeAreaInset(edge: .bottom, spacing: 0) { NativeCameraControls(model: model, showStatus: fullScreen) }
+            .onChange(of: standbyDevice?.uniqueID) { _ in model.capture.setViewfinder(standbyDevice) }
+            .onDisappear { model.capture.setViewfinder(nil) }
             .task { await model.inspect() }
             .onReceive(timer) { _ in model.tick() }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
@@ -506,13 +534,13 @@ struct Native120Screen: View {
     }
     private var details: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("120fps · USB自动连接 0.5.11").font(.title2.bold())
+            Text("120fps · USB自动连接 0.5.12").font(.title2.bold())
             Text("App打开时插入USB线，自动连接电脑，无需扫码或选择模式。").font(.callout)
             Text("不使用Safari采集，不插帧，不自动降级。录完后按实际原片PTS检查帧率。").foregroundStyle(.secondary)
             Text(model.link.status).font(.callout)
             Text(model.link.transportLabel).font(.headline)
             Text(model.link.streamStatus).font(.caption).foregroundStyle(.secondary)
-            Text(model.uploader.status).font(.callout).foregroundStyle(.secondary)
+            Text(model.uploader.status).font(.callout).foregroundStyle(.secondary).accessibilityIdentifier("cameraUploadQueueState")
             if let issue = model.uploader.queueIssue { Text(issue).font(.callout).foregroundStyle(.orange) }
             DisclosureGroup("备用连接方式") {
             Button("粘贴配对链接") { model.showPairText.toggle() }
@@ -588,59 +616,155 @@ struct Native120Screen: View {
         }
     }
 }
-private struct NativeCameraControls: View {
-    @ObservedObject var model: Native120Model
-    var showStatus = false
-    var body: some View {
-        VStack(spacing: 5) {
-            HStack(spacing: 12) {
-                Text(model.cameraStateText).font(.title2.bold()).monospacedDigit()
-                    .accessibilityIdentifier("cameraFieldState")
-                    .lineLimit(1).minimumScaleFactor(0.7)
-                if model.showPairEntry {
-                    Spacer(minLength: 0)
-                    Button { model.showScanner = true } label: { Label("备用连接", systemImage: "qrcode.viewfinder") }
-                        .buttonStyle(.bordered).disabled(!model.canPair)
-                        .accessibilityIdentifier("cameraPairEntry")
-                }
-            }.frame(maxWidth: .infinity)
-            if let reason = model.controlBlock {
-                Text(reason).font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("cameraGuardReason")
-            }
-            if model.captureInProgress {
-                Text(model.uploader.status).font(.caption).foregroundStyle(.secondary)
-                    .accessibilityIdentifier("cameraUploadQueueState")
-                if let warning = model.cadenceWarning {
-                    Text(warning).font(.caption.bold()).foregroundStyle(.orange)
-                }
-                if model.link.recordingOrderOnly {
-                    Text("PK 只判名次").font(.caption.bold())
-                } else if model.link.awaitingTiming {
-                    Text("原片录制中 · 等待有效对时，请勿采信当前用时").font(.caption.bold()).foregroundStyle(.orange)
-                }
-                if let warning = model.link.evidenceWarning {
-                    Text(warning).font(.caption).foregroundStyle(.orange).lineLimit(2)
-                }
-                if showStatus, let configuration = model.configuration {
-                    Text(configuration.label + (configuration.matched ? "" : " · 与请求不同"))
-                        .font(.caption).foregroundStyle(configuration.matched ? Color.secondary : Color.orange)
-                    Text("采集PTS \(Native120Model.fpsText(model.acquisitionFPS)) · 电脑监看接收帧率见电脑")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            } else if showStatus && model.controlBlock == nil {
-                Text(model.status).font(.caption).lineLimit(2).accessibilityIdentifier("fullscreenCaptureStatus")
-            }
-            if showStatus {
-                HStack { Text("终点线"); Slider(value: $model.finishLine, in: 0...1).accessibilityIdentifier("fullscreenFinishLinePosition"); Button("居中") { model.finishLine = 0.5 } }
-            }
-            Button { model.cameraAction() } label: {
-                Label(model.cameraActionLabel, systemImage: model.cameraActionIsStop ? "stop.circle.fill" : "video.fill")
-                    .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 5)
-            }.buttonStyle(.borderedProminent)
-                .accessibilityIdentifier("primaryCameraAction").disabled(!model.cameraActionEnabled)
-        }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 8).background(.regularMaterial)
+private extension View {
+    func cameraGlass() -> some View {
+        padding(.horizontal, 10).padding(.vertical, 6)
+            .background(.black.opacity(0.44), in: Capsule())
+            .overlay { Capsule().strokeBorder(.white.opacity(0.26), lineWidth: 0.7) }
     }
 }
+
+private struct NativeCameraControls: View {
+    @ObservedObject var model: Native120Model
+    @Binding var fullScreen: Bool
+    @State private var adjusting = false
+
+    var body: some View {
+        GeometryReader { geometry in
+            let wide = geometry.size.width > geometry.size.height
+            ZStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .top, spacing: 4) {
+                        badges
+                        Spacer(minLength: 0)
+                        Button { fullScreen.toggle() } label: {
+                            Image(systemName: fullScreen ? "gearshape.fill" : "arrow.up.left.and.arrow.down.right")
+                                .font(.headline).cameraGlass().frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel(fullScreen ? "退出全屏，设置与判读" : "全屏")
+                        .accessibilityIdentifier("cameraFullscreenToggle")
+                    }
+                    notices.padding(.trailing, wide ? 165 : 0)
+                    Spacer(minLength: 0)
+                    if adjusting {
+                        HStack {
+                            Slider(value: $model.finishLine, in: 0...1).tint(.green)
+                                .accessibilityIdentifier("fullscreenFinishLinePosition")
+                            Button("居中") { model.finishLine = 0.5 }
+                            Button("完成") { adjusting = false }
+                        }.cameraGlass().frame(maxWidth: 340)
+                    } else {
+                        HStack(spacing: 0) {
+                            Button { adjusting = true } label: {
+                                Image(systemName: "slider.horizontal.3").cameraGlass().frame(width: 44, height: 44)
+                            }.accessibilityLabel("调整终点线").accessibilityIdentifier("cameraLineToggle")
+                            if model.showPairEntry {
+                                Button { model.showScanner = true } label: {
+                                    Image(systemName: "qrcode.viewfinder").cameraGlass().frame(width: 44, height: 44)
+                                }.accessibilityLabel("备用连接").disabled(!model.canPair)
+                                    .accessibilityIdentifier("cameraPairEntry")
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                shutter
+                    .padding(.bottom, !wide && adjusting ? 52 : 0)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: wide ? .trailing : .bottom)
+            }
+            .padding(10)
+            .foregroundStyle(.white).font(.caption.bold()).buttonStyle(.plain)
+            .monospacedDigit().dynamicTypeSize(...DynamicTypeSize.large)
+        }
+    }
+
+    private var badges: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if model.offlineTake {
+                Label("电脑已断开 · 手机仍在录像", systemImage: "exclamationmark.triangle.fill")
+                    .padding(8).background(Color.red, in: Capsule())
+                    .accessibilityIdentifier("cameraOfflineWarning")
+            }
+            HStack(spacing: 4) {
+                if model.link.connected && !model.offlineTake { Image(systemName: "link").foregroundStyle(.green) }
+                Text(model.cameraStateText).lineLimit(1).minimumScaleFactor(0.68)
+                    .accessibilityIdentifier("cameraFieldState")
+                if !model.isTakingVideo && model.selectedMode != nil { Text("120 fps") }
+            }.cameraGlass()
+            if model.reviewing {
+                Text("原片回放").cameraGlass()
+            } else if let heat = model.link.currentHeat, heat.state != "closed" {
+                Text(heat.name).lineLimit(1).cameraGlass()
+            }
+            if adjusting && fullScreen {
+                TimelineView(.animation(minimumInterval: 1.0 / 15, paused: model.layoutPreview)) { _ in
+                    VStack(alignment: .leading) {
+                        Text("Timy3估算 \(Native120Model.deviceText(model.reviewing ? model.alignedTime?.deviceTimeUs : model.link.liveTime()?.deviceTimeUs))")
+                            .accessibilityIdentifier("fullscreenTimyTime")
+                        Text("本组用时 \(Native120Model.elapsedText(model.reviewing ? model.alignedTime?.elapsedUs : model.link.liveTime()?.elapsedUs))")
+                            .accessibilityIdentifier("fullscreenElapsedTime")
+                    }.cameraGlass()
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var notices: some View {
+        if let reason = model.controlBlock {
+            Text(reason).cameraGlass().accessibilityIdentifier("cameraGuardReason")
+        }
+        if model.captureInProgress {
+            if model.link.recordingOrderOnly {
+                Text("PK 只判名次").cameraGlass()
+            } else if model.link.awaitingTiming {
+                Text("等待有效对时，请勿采信用时").cameraGlass()
+            }
+            if let issue = model.cadenceWarning ?? model.link.evidenceWarning {
+                Text(issue).lineLimit(2).cameraGlass().foregroundStyle(.yellow)
+            }
+        } else if !model.layoutPreview && !model.preparing && model.selectedMode != nil &&
+                    (model.status.contains("失败") || model.status.hasPrefix("无法开录") || model.status.contains("；已保存原片")) {
+            Text(model.status).lineLimit(2).cameraGlass()
+        }
+    }
+
+    @ViewBuilder private var shutter: some View {
+        if model.reviewing {
+            VStack(spacing: 10) {
+                Text("手机已保存 · \(model.receipt)").cameraGlass()
+                    .accessibilityIdentifier("cameraReceipt")
+                Button { model.prepareNext() } label: {
+                    Label("准备下一组", systemImage: "arrow.right").font(.subheadline.bold()).cameraGlass()
+                        .frame(minHeight: 44)
+                }.disabled(model.preparing).accessibilityIdentifier("cameraNext")
+            }
+        } else {
+            VStack(spacing: 4) {
+                HStack(spacing: 5) {
+                    Circle().fill(model.isTakingVideo ? Color.red : model.cameraActionEnabled ? Color.green : Color.gray)
+                        .frame(width: 8, height: 8)
+                    Text(model.takeTime)
+                }.cameraGlass().accessibilityLabel("录像时长 \(model.takeTime)")
+                Button { model.cameraAction() } label: {
+                    ZStack {
+                        Circle().fill(.black.opacity(0.35))
+                        Circle().strokeBorder(.white, lineWidth: 4)
+                        if model.cameraActionIsStop {
+                            RoundedRectangle(cornerRadius: 5).fill(.red).frame(width: 26, height: 26)
+                        } else {
+                            Circle().fill(model.cameraActionEnabled ? Color.red : Color.gray).padding(8)
+                        }
+                    }.frame(width: 72, height: 72)
+                }.accessibilityLabel(model.cameraActionLabel)
+                    .accessibilityIdentifier("primaryCameraAction").disabled(!model.cameraActionEnabled)
+                Text(model.cameraActionIsStop ? (model.cameraActionEnabled ? "停止录像" : "封装中") : "开始录像")
+                    .cameraGlass()
+            }
+        }
+    }
+}
+
 private struct Native120Export: UIViewControllerRepresentable {
     let files: [URL]
     func makeUIViewController(context: Context) -> UIActivityViewController { UIActivityViewController(activityItems: files, applicationActivities: nil) }

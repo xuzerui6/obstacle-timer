@@ -59,41 +59,14 @@ struct NativeCameraViewport: View {
                     }.coordinateSpace(name: "replayImage").frame(width: geometry.size.width, height: geometry.size.height)
                 }
             } else {
-                Native120Preview(session: model.capture.session, finishLine: $model.finishLine)
-                if !model.captureInProgress && !model.preparing {
-                    VStack(spacing: 12) {
-                        Image(systemName: "camera").font(.largeTitle)
-                        Text("相机尚未开启").font(.headline)
-                        if model.controlBlock == nil { Text("点击下方“开启相机并录像”").font(.callout) }
-                    }.foregroundStyle(.white.opacity(0.8)).allowsHitTesting(false)
+                Native120Preview(session: model.capture.session, fill: fullScreen, finishLine: $model.finishLine)
+                    .clipped()
+                if !model.captureInProgress && model.selectedMode == nil && !model.layoutPreview {
+                    Text(model.status).padding().foregroundStyle(.white)
                 }
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: fullScreen ? 0 : 12))
-        .overlay(alignment: .top) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(model.recording ? "● 录像中 · \(model.elapsed)秒" : model.frameImage == nil ? "相机预览" : "原片判读")
-                        .font(.callout.bold()).monospacedDigit()
-                    if fullScreen {
-                        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: model.layoutPreview)) { _ in
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Timy3估算 \(Native120Model.deviceText(model.frameImage != nil && !model.recording ? model.alignedTime?.deviceTimeUs : model.link.liveTime()?.deviceTimeUs))")
-                                    .font(.caption).monospacedDigit().accessibilityIdentifier("fullscreenTimyTime")
-                                Text("本组用时 \(Native120Model.elapsedText(model.frameImage != nil && !model.recording ? model.alignedTime?.elapsedUs : model.link.liveTime()?.elapsedUs))")
-                                    .font(.caption).monospacedDigit().accessibilityIdentifier("fullscreenElapsedTime")
-                            }
-                        }
-                    }
-                }.padding(10).background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
-                Spacer(minLength: 8)
-                Button { fullScreen.toggle() } label: {
-                    Label(fullScreen ? "退出全屏" : "全屏", systemImage: fullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                        .font(.callout.bold()).padding(12)
-                }.background(.black.opacity(0.65), in: Capsule())
-                    .accessibilityIdentifier("cameraFullscreenToggle")
-            }.padding(12).foregroundStyle(.white)
-        }
     }
 }
 
@@ -107,7 +80,7 @@ private final class Native120PreviewView: UIView {
     var lineChanged: ((Double) -> Void)?
     override init(frame: CGRect) {
         super.init(frame: frame)
-        line.backgroundColor = .systemGreen; line.isUserInteractionEnabled = false; addSubview(line)
+        line.backgroundColor = UIColor(red: 0.65, green: 0.94, blue: 0.18, alpha: 1); line.isUserInteractionEnabled = false; addSubview(line)
         addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(moveLine(_:))))
         orientationObserver = NotificationCenter.default.addObserver(forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.setNeedsLayout() }
         observer = NotificationCenter.default.addObserver(forName: AVCaptureSession.didStartRunningNotification, object: nil, queue: .main) { [weak self] note in
@@ -137,13 +110,14 @@ private final class Native120PreviewView: UIView {
 }
 private struct Native120Preview: UIViewRepresentable {
     let session: AVCaptureSession
+    let fill: Bool
     @Binding var finishLine: Double
     func makeUIView(context: Context) -> Native120PreviewView {
         let view = Native120PreviewView(); view.preview.session = session
-        view.preview.videoGravity = .resizeAspect; view.linePosition = finishLine; view.lineChanged = { finishLine = $0 }
+        view.preview.videoGravity = fill ? .resizeAspectFill : .resizeAspect; view.linePosition = finishLine; view.lineChanged = { finishLine = $0 }
         return view
     }
-    func updateUIView(_ view: Native120PreviewView, context: Context) { view.linePosition = finishLine; view.lineChanged = { finishLine = $0 }; view.setNeedsLayout() }
+    func updateUIView(_ view: Native120PreviewView, context: Context) { view.preview.videoGravity = fill ? .resizeAspectFill : .resizeAspect; view.linePosition = finishLine; view.lineChanged = { finishLine = $0 }; view.setNeedsLayout() }
 }
 
 #if DEBUG
