@@ -4,7 +4,18 @@ import UIKit
 import Combine
 
 @main struct Native120ProbeApp: App {
-    var body: some Scene { WindowGroup { Native120Screen() } }
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some Scene {
+        WindowGroup {
+            Native120Screen()
+                .onAppear { UIApplication.shared.isIdleTimerDisabled = scenePhase == .active }
+        }
+        // Keep the timing station awake between heats, including review and upload.
+        .onChange(of: scenePhase) { phase in
+            UIApplication.shared.isIdleTimerDisabled = phase == .active
+        }
+    }
 }
 
 private enum NativeCapturePhase: Equatable {
@@ -231,7 +242,6 @@ private enum NativeCapturePhase: Equatable {
             if let available = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage, available < 268_435_456 { throw failure("可用空间不足256MB，请先保留并转存旧原片，再开始录像") }
             try link.beginRecording(folder: folder)
             activeFolder = folder; uploader.activeRecordingFolder = folder; uploader.paused = true
-            UIApplication.shared.isIdleTimerDisabled = true
             activeHeat = link.currentHeat?.state == "closed" ? nil : link.currentHeat?.id; activeSession = link.sessionID
             lifecycle.change(folder: folder, heatId: activeHeat, session: activeSession, state: "starting", note: "正在配置120fps相机")
             report = nil; exports = []; elapsed = 0; started = nil; captureFailure = nil
@@ -276,7 +286,6 @@ private enum NativeCapturePhase: Equatable {
         endBackgroundSave()
         activeFolder = nil; activeHeat = nil; activeSession = ""
         phase = .idle; uploader.activeRecordingFolder = nil; uploader.paused = false
-        UIApplication.shared.isIdleTimerDisabled = false
     }
     private func failed(_ message: String) {
         guard let folder = activeFolder else { return }
@@ -497,7 +506,7 @@ struct Native120Screen: View {
     }
     private var details: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("120fps · USB自动连接 0.5.10").font(.title2.bold())
+            Text("120fps · USB自动连接 0.5.11").font(.title2.bold())
             Text("App打开时插入USB线，自动连接电脑，无需扫码或选择模式。").font(.callout)
             Text("不使用Safari采集，不插帧，不自动降级。录完后按实际原片PTS检查帧率。").foregroundStyle(.secondary)
             Text(model.link.status).font(.callout)
