@@ -59,7 +59,7 @@ struct NativeCameraViewport: View {
                     }.coordinateSpace(name: "replayImage").frame(width: geometry.size.width, height: geometry.size.height)
                 }
             } else {
-                Native120Preview(session: model.capture.session, fill: fullScreen, finishLine: $model.finishLine)
+                Native120Preview(model: model, fill: fullScreen, finishLine: $model.finishLine)
                     .clipped()
                 if !model.captureInProgress && model.selectedMode == nil && !model.layoutPreview {
                     Text(model.status).padding().foregroundStyle(.white)
@@ -109,11 +109,12 @@ private final class Native120PreviewView: UIView {
     }
 }
 private struct Native120Preview: UIViewRepresentable {
-    let session: AVCaptureSession
+    let model: Native120Model
     let fill: Bool
     @Binding var finishLine: Double
     func makeUIView(context: Context) -> Native120PreviewView {
-        let view = Native120PreviewView(); view.preview.session = session
+        let view = Native120PreviewView(); view.preview.session = model.capture.session
+        model.previewHost = view
         view.preview.videoGravity = fill ? .resizeAspectFill : .resizeAspect; view.linePosition = finishLine; view.lineChanged = { finishLine = $0 }
         return view
     }

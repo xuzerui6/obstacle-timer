@@ -189,11 +189,11 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     // The viewfinder has no file or sample-buffer output. Serialize all transitions
     // with recording so a delayed scene/rotation update cannot stop a take.
     private var standby = false
-    func setViewfinder(_ device: AVCaptureDevice?) {
+    func setViewfinder(_ device: AVCaptureDevice?, restart: Bool = false) {
         queue.async {
             guard !self.writing, !self.pendingStart else { return }
             if self.standby {
-                if let input = self.session.inputs.first as? AVCaptureDeviceInput,
+                if !restart, let input = self.session.inputs.first as? AVCaptureDeviceInput,
                    input.device.uniqueID == device?.uniqueID, self.session.isRunning { return }
                 self.session.stopRunning()
                 self.standby = false

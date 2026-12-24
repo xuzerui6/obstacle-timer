@@ -144,4 +144,16 @@ final class CameraLayoutUITests: XCTestCase {
             screenshot(orientation == .portrait ? "portrait-saved" : "landscape-saved")
         }
     }
+
+    func testColdStartWithoutFramesOffersRetryWithoutOpeningRecording() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--layout-preview", "--camera-state=preview-stalled"]
+        app.launch()
+        let retry = app.buttons["retryViewfinder"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["primaryCameraAction"].isEnabled)
+        retry.tap()
+        XCTAssertTrue(retry.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["primaryCameraAction"].isEnabled)
+    }
 }

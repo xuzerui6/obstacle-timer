@@ -24,6 +24,12 @@ private enum NativeCapturePhase: Equatable {
 
 @MainActor final class Native120Model: ObservableObject {
     let capture = CaptureEngine()
+    weak var previewHost: UIView?
+    var previewVisible: Bool {
+        guard let host = previewHost, host.window != nil,
+              let layer = host.layer as? AVCaptureVideoPreviewLayer else { return false }
+        return layer.isPreviewing
+    }
     let link = NativeTimyLink()
     lazy var uploader = NativeOriginalUploader(link: link)
     lazy var lifecycle = NativeCaptureLifecycle(link: link)
@@ -144,6 +150,7 @@ private enum NativeCapturePhase: Equatable {
     private var layoutState: String? {
         layoutPreview ? ProcessInfo.processInfo.arguments.first { $0.hasPrefix("--camera-state=") } : nil
     }
+    var simulateStalledPreview: Bool { layoutState == "--camera-state=preview-stalled" }
     var controlReadiness: NativeRecordingReadiness {
         switch layoutState {
         case "--camera-state=waiting": return .waitingForAnchor
@@ -244,7 +251,7 @@ private enum NativeCapturePhase: Equatable {
         guard allowed else { preparing = false; status = "相机权限未允许，请在系统设置中为本App开启相机权限"; return }
         modes = capture.modes().filter { $0.fps == 120 }
         modeID = modes.first?.id ?? -1; preparing = false
-        status = modes.isEmpty ? "系统未报告可用120fps后置相机模式；不会降到60fps" : "发现\(modes.count)个120fps模式；点击开始后才开启相机"
+        status = modes.isEmpty ? "系统未报告可用120fps后置相机模式；不会降到60fps" : "发现\(modes.count)个120fps模式；预览不保存录像"
     }
     func start() {
         guard !layoutPreview, !captureInProgress else { return }
@@ -480,10 +487,41 @@ struct Native120Screen: View {
     @StateObject private var model = Native120Model()
     @State private var fullScreen = true
     @Environment(\.scenePhase) private var scenePhase
+    @State private var previewRetry = 0
+    @State private var previewFailed = false
     private var standbyDevice: AVCaptureDevice? {
         guard scenePhase == .active, !model.layoutPreview, !model.captureInProgress,
               !model.showScanner, !model.showExport, !model.reviewing else { return nil }
         return model.selectedMode?.device
+    }
+    // Start on first appearance as well as device changes. A running session
+    // alone is not proof that the attached preview layer is displaying frames.
+    @MainActor private func startPreview() async {
+        guard !Task.isCancelled else { return }
+        previewFailed = false
+        let simulate = model.simulateStalledPreview
+        let device = standbyDevice
+        guard device != nil || simulate else {
+            model.capture.setViewfinder(nil)
+            return
+        }
+        for attempt in 0..<2 {
+            for _ in 0..<40 {
+                if simulate { break }
+                if let host = model.previewHost, host.window != nil, !host.bounds.isEmpty { break }
+                do { try await Task.sleep(nanoseconds: 50_000_000) } catch { return }
+            }
+            guard !Task.isCancelled, !model.captureInProgress, !model.reviewing,
+                  !model.showScanner, !model.showExport else { return }
+            if model.previewVisible { return }
+            if !simulate { model.capture.setViewfinder(device, restart: attempt > 0 || previewRetry > 0) }
+            for _ in 0..<30 {
+                do { try await Task.sleep(nanoseconds: simulate ? 10_000_000 : 100_000_000) } catch { return }
+                if model.previewVisible || model.captureInProgress { return }
+            }
+        }
+        guard !Task.isCancelled else { return }
+        previewFailed = true
     }
     private let timer = Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()
     var body: some View {
@@ -501,6 +539,17 @@ struct Native120Screen: View {
                     NativeCameraViewport(model: model, fullScreen: $fullScreen)
                         .ignoresSafeArea(.container, edges: fullScreen ? .all : [])
                         .overlay { NativeCameraControls(model: model, fullScreen: $fullScreen) }
+                        .overlay {
+                            if previewFailed && (standbyDevice != nil || model.simulateStalledPreview) {
+                                Button {
+                                    previewFailed = false
+                                    previewRetry += 1
+                                } label: {
+                                    Label("重试相机预览", systemImage: "arrow.clockwise")
+                                        .font(.headline).foregroundStyle(.white).cameraGlass()
+                                }.accessibilityIdentifier("retryViewfinder")
+                            }
+                        }
                         .frame(width: previewWidth, height: previewHeight)
                     if !fullScreen {
                         ScrollView { details.padding(12) }
@@ -514,10 +563,15 @@ struct Native120Screen: View {
             .background { if fullScreen { Color.black.ignoresSafeArea() } }
             .navigationTitle("终点相机").navigationBarTitleDisplayMode(.inline)
             .toolbar(fullScreen ? .hidden : .visible, for: .navigationBar)
-            .onChange(of: standbyDevice?.uniqueID) { _ in model.capture.setViewfinder(standbyDevice) }
+            .task(id: "\(standbyDevice?.uniqueID ?? "off")-\(previewRetry)") {
+                await startPreview()
+            }
             .onDisappear { model.capture.setViewfinder(nil) }
             .task { await model.inspect() }
-            .onReceive(timer) { _ in model.tick() }
+            .onReceive(timer) { _ in
+                model.tick()
+                if previewFailed && model.previewVisible { previewFailed = false }
+            }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
                 if model.canStop { model.stop() }
             }
@@ -534,7 +588,7 @@ struct Native120Screen: View {
     }
     private var details: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("120fps · USB自动连接 0.5.12").font(.title2.bold())
+            Text("120fps · USB自动连接 0.5.13").font(.title2.bold())
             Text("App打开时插入USB线，自动连接电脑，无需扫码或选择模式。").font(.callout)
             Text("不使用Safari采集，不插帧，不自动降级。录完后按实际原片PTS检查帧率。").foregroundStyle(.secondary)
             Text(model.link.status).font(.callout)
