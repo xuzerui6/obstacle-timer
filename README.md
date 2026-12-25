@@ -6,19 +6,25 @@
 
 在一台 Windows 电脑上管理赛事、计时和判读。资格赛直接使用 Timy3，PK 赛和混合团体赛通过 iPhone 原片逐帧核对终点。比赛数据保存在本机。
 
-[下载 Windows x64 安装包](https://github.com/xuzerui6/obstacle-timer/releases/download/v0.7.16/ObstacleTimer-Setup-0.7.16-win-x64.exe) · [单人比赛流程](docs/单人比赛测试.md) · [现场操作](docs/操作指南.md) · [安装与构建](docs/安装与构建.md) · [开发交接](docs/开发交接.md) · [文档目录](docs/README.md) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/xuzerui6/obstacle-timer/issues/new/choose)
+[下载 Windows x64 安装包](https://github.com/xuzerui6/obstacle-timer/releases/download/v0.7.17/ObstacleTimer-Setup-0.7.17-win-x64.exe) · [单人比赛流程](docs/单人比赛测试.md) · [现场操作](docs/操作指南.md) · [安装与构建](docs/安装与构建.md) · [开发交接](docs/开发交接.md) · [文档目录](docs/README.md) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/xuzerui6/obstacle-timer/issues/new/choose)
+
+## 微信扫码观赛
+
+在「赛事设置」预览成绩，确认后开启「微信扫码观赛」。首次上传成功后可保存二维码。在原电脑、原账号打开同一赛事会沿用该码，断网时照常计时，恢复后自动同步最新结果。需要部署观赛服务并为发布电脑配置凭据，未配置时仍可本机预览。
+
+观众可查看出发名单、已确认成绩、混合团体晋级和 PK 对阵树，点号码追踪选手。默认只公开号码，获准公开姓名后可在二维码窗口勾选。详见[现场操作与断网恢复](docs/live-results-rehearsal.md)。
 
 ## 按比赛阶段操作
 
 | 阶段 | 计时与判读 | 在哪里看结果 |
 | --- | --- | --- |
 | 资格赛 | 每组一人，用 Timy3 记录起终点，无需手机 | 「现场计时」查看总排名。「成绩与历史」可勾选「只看晋级名单」 |
-| PK 赛 | 只录像，按过线顺序点选四名选手，不生成用时 | 确认后自动推进，对阵树可查看完整排名 |
+| PK 赛 | 只录像，按过线顺序点选本组选手，不生成用时 | 确认后自动推进，对阵树可查看完整排名 |
 | 单板混合团体 | Timy3 起跑，录像逐帧判定终点。先男子后女子 | 两人成绩相加，前四队确认后重新计时决赛 |
 
 ### 资格赛排名与自动晋级
 
-下载模板并导入选手，按年龄组和性别分组，一键抽签。资格赛逐人自动轮转。由赛事方核对并列和种子顺序，确认后生成 16 或 32 人 PK 对阵。可选小决赛，默认关闭。
+下载模板并导入选手，优先沿用公示表组别，按小项一键抽签。单板两轮取最佳，双板一轮。软件按有效人数推荐签表，赛事方核对并列和种子顺序后确认晋级。可选小决赛，默认关闭。
 
 ![资格赛榜单，20 人的示例中前 16 名以绿色标为晋级](docs/images/qualification-standings.png)
 
@@ -47,4 +53,4 @@
 
 - **现场人员**　请从团队取得对应安装包或查看 [Releases](https://github.com/xuzerui6/obstacle-timer/releases)。GitHub 源码 ZIP 不含可直接运行的安装包和 Timy3 官方库。升级前请离线备份整个赛事目录。
 - **开发人员**　先看[开发交接](docs/开发交接.md)。桌面端采用 WPF、.NET 10、SQLite 和 WebView2，Timy3 由独立的 .NET Framework 4.8 进程接收。开发环境、SDK 导入和打包步骤见[安装与构建](docs/安装与构建.md)。
-- **版本识别**　Windows 0.7.16，iOS 工程为 0.5.6 (16)。复现问题时请附提交号、比赛阶段和操作步骤，避免上传真实赛事库、原片或配对信息。
+- **版本识别**　Windows 0.7.17，iOS 工程为 0.5.13 (23)。复现问题时请附提交号、比赛阶段和操作步骤，避免上传真实赛事库、原片或配对信息。

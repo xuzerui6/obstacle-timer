@@ -114,7 +114,7 @@ public partial class MainWindow
         bool individual = project is 0 or 1;
         UpdateDrawButtons();
         PersonalPlanning.Visibility = individual ? Visibility.Visible : Visibility.Collapsed;
-        DrawHelp.Text=individual?"资格赛随机抽签，由 Timy3 逐人计时。PK 签位依据资格赛排名。":"先男子后女子，按相同组次出发。男女用时相加，前四队进入决赛。";
+        DrawHelp.Text=individual?"资格赛随机抽签，由 Timy3 逐人计时。PK 签位依据资格赛排名。":"先男子后女子，按相同组次出发。男女用时相加，各组统一排名，前四队晋级，不足四队留空。";
         FlightBar.Visibility=individual && flights.Length>0?Visibility.Visible:Visibility.Collapsed;
         TeamPlanning.Visibility = individual ? Visibility.Collapsed : Visibility.Visible;
         if (individual)
@@ -123,12 +123,17 @@ public partial class MainWindow
             DrawPreviewGrid.ItemsSource = rows;
             DrawPreviewHeading.Text = rows.Length == 0 ? "资格赛出发单预览"
                 : $"资格赛出发单预览 · {rows.Length} 人";
+            if(picks.Any(p=>p.Athlete.Division!=""))
+            {
+                var empty=RosterImport.EmptyDivisions(picks.Select(p=>p.Athlete));
+                if(empty.Length>0) DrawHelp.Text+="　"+string.Join("、",empty)+"无人报名，不生成场次。";
+            }
         }
         PlanningDetails.Text = project switch
         {
             0 => "双板个人赛 · 计时资格赛全员随机抽签 · ICR §7502",
             1 => "单板个人赛 · 计时资格赛全员随机抽签 · ICR §5502",
-            _ => "混合团体 · Timy3 起跑，录像逐人判读。默认每组 4 队，可在抽签前修改。"
+            _ => "混合团体 · Timy3 起跑，录像逐人判读。随机均分，每组默认最多 4 队。"
         };
     }
 
@@ -167,5 +172,5 @@ public partial class MainWindow
 
     private sealed record WorkspaceHeatRow(string Id, string Name, int Members, string Status);
     private sealed record PreviewStartRow(int Order, string Bib, string Name, string Team, string Division = "");
-    private sealed record PreviewBracketRow(int Heat, int Red, int Green, int Blue, int Yellow);
+    private sealed record PreviewBracketRow(int Heat, int Red, int Green, int? Blue, int? Yellow);
 }

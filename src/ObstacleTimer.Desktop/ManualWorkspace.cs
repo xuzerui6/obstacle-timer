@@ -17,7 +17,7 @@ public sealed partial class TimingHub
             new RaceEngine.PhotocellNavigation(null,"录像未关联同组起跑，请先核对组次。");
         return new { runId = r.Id, bib = r.Athlete.Bib, name = r.Athlete.Name, state = r.State,
             revision = r.Revision, source = r.OfficialSource, elapsedUs = r.ElapsedUs,
-            display = r.ElapsedUs is long us ? r.Profile?.Format(us) : null,
+            display = r.ElapsedUs is long us ? heat?.Mixed != null ? MixedRace.Seconds(us) : r.Profile?.Format(us) : null,
             backupElapsedUs = r.BackupElapsedUs, rank = RaceEngine.RankOf(r, Engine.Runs.Where(x => x.HeatId == r.HeatId)),
             quality = r.Quality, adopted, latestReview = latest,
             photocellDeviceUs=photocell.DeviceUs,manualStopDeviceUs=photocell.ManualStopDeviceUs,photocellBlockReason=photocell.BlockReason };

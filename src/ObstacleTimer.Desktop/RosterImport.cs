@@ -16,13 +16,26 @@ public static class RosterImport
         template.CopyTo(file);
     }
 
-    static IEnumerable<string[]> ReadSheet(string path)
+    public sealed record DivisionReview(int Row,string Name,string Listed,string Estimated);
+
+    public static string[] EmptyDivisions(IEnumerable<Athlete> athletes)
+    {
+        var present=athletes.Select(a=>a.Division).ToHashSet();
+        return (from age in new[]{"甲组","乙组","丙组"} from sex in new[]{"男子","女子"}
+                where !present.Contains(age+sex) select age+sex).ToArray();
+    }
+
+    static IEnumerable<(int Line,string[] Cells)> ReadSheet(string path)
     {
         if (path.EndsWith(".csv",StringComparison.OrdinalIgnoreCase))
         {
             using var csv = new TextFieldParser(path);
             csv.SetDelimiters(",");
-            while (!csv.EndOfData) yield return csv.ReadFields()!;
+            while (!csv.EndOfData)
+            {
+                int rowNumber=(int)csv.LineNumber;
+                yield return (rowNumber,csv.ReadFields()!);
+            }
             yield break;
         }
         using var zip = ZipFile.OpenRead(path);
@@ -39,6 +52,7 @@ public static class RosterImport
         var sheet = Load("xl/workbook.xml").Descendants(ns+"sheet").First();
         var id = sheet.Attributes().First(a=>a.Name.LocalName=="id").Value;
         var target = Load("xl/_rels/workbook.xml.rels").Root!.Elements().Single(x=>(string?)x.Attribute("Id")==id).Attribute("Target")!.Value;
+        int sheetRow=0;
         foreach (var row in Load(target.StartsWith('/')?target[1..]:"xl/"+target).Descendants(ns+"row"))
         {
             var fields = new string[256];
@@ -53,11 +67,12 @@ public static class RosterImport
                     "s" => strings[int.Parse(value)], "inlineStr" => Text(c), _ => value
                 };
             }
-            yield return fields;
+            sheetRow=(int?)row.Attribute("r")??sheetRow+1;
+            yield return (sheetRow,fields);
         }
     }
 
-    public static Athlete[] Read(string path, IEnumerable<Athlete> existing, int year)
+    public static Athlete[] Read(string path, IEnumerable<Athlete> existing, int year, List<int>? ageWarnings=null, List<DivisionReview>? reviews=null)
     {
         var identities = existing.Select(a=>(a.Name,a.Team,a.Division)).ToHashSet();
         var bibs = existing.Select(a=>a.Bib).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -65,15 +80,13 @@ public static class RosterImport
         var errors = new List<string>();
         string[]? header=null;
         string unit="";
-        int line=0;
-        foreach (var row in ReadSheet(path))
+        foreach (var (line,row) in ReadSheet(path))
         {
-            line++;
             var cells=row.Select(x=>x?.Trim()??"").ToArray();
             if (header==null)
             {
                 var normalized=cells.Select(x=>string.Concat(x.Where(c=>!char.IsWhiteSpace(c)))).ToArray();
-                if (normalized.Contains("姓名")) header=normalized;
+                if (normalized.Contains("姓名") || (normalized.Contains("运动员") && normalized.Contains("性别"))) header=normalized;
                 else if (normalized.Any(c=>c.StartsWith("参赛单位")))
                     unit=string.Concat(normalized).Split("领队")[0].Replace("参赛单位","").Trim('：',':');
                 continue;
@@ -83,29 +96,36 @@ public static class RosterImport
                 var index=Array.FindIndex(header,names.Contains);
                 return index<0 || index>=cells.Length?"":cells[index];
             }
-            string name=Field("姓名"), bib=Field("号码","号码牌","运动员号码","比赛号码","背心号","编号");
+            string name=Field("姓名","运动员"), bib=Field("号码","号码牌","运动员号码","比赛号码","背心号","编号");
             string sex=Field("性别").Replace("子",""), group=Field("组别","年龄组").Replace("组","");
-            string team=Field("参赛单位","单位","队伍","代表队"), date=Field("出生日期","出生年月日");
+            string team=Field("参赛单位","单位","队伍","代表队"), date=Field("出生日期","出生年月日","出生年月");
             if (name+bib+sex+date+group=="") continue;
             void Error(string message) => errors.Add($"第 {line} 行 {name} {message}");
             if (name=="") Error("缺少姓名");
             if (sex is not ("男" or "女")) Error("性别请填男或女");
+            int? birthYear=null;
             if (date!="")
             {
                 if (int.TryParse(date,out int serial) && serial is >10000 and <80000)
                     date=DateTime.FromOADate(serial).ToString("yyyy-MM-dd");
                 if (DateOnly.TryParse(date.Replace('.','-'),out var birth))
                 {
+                    birthYear=birth.Year;
                     string expected=birth < new DateOnly(year-18,7,1) ? "" :
                         birth < new DateOnly(year-16,7,1)?"甲":birth < new DateOnly(year-14,7,1)?"乙":"丙";
                     if (group=="") group=expected;
-                    if (expected!=group || birth.Year>year) Error("出生日期与赛季组别不符");
+                    if (birth.Year>year+1) Error("出生日期超出赛季");
+                    else if (expected!=group)
+                    {
+                        ageWarnings?.Add(line);
+                        reviews?.Add(new(line,name,group+"组"+sex+"子",expected==""?"超出推算范围":expected+"组"));
+                    }
                 }
                 else Error("出生日期无效");
             }
             if (group is not ("甲" or "乙" or "丙")) Error("组别请填甲、乙或丙");
             if (bib!="" && !bibs.Add(bib)) Error($"号码 {bib} 重复");
-            var athlete=new Athlete(Wire.Id(),bib,name,team==""?unit:team,group+"组"+sex+"子");
+            var athlete=new Athlete(Wire.Id(),bib,name,team==""?unit:team,group+"组"+sex+"子",Field("FIS编码","FIS代码","FISCode","FISCODE","FIS号"),birthYear);
             if (!identities.Add((athlete.Name,athlete.Team,athlete.Division)) && bib=="")
                 Error("同小项同单位存在同名记录，核对重复并填写号码");
             result.Add(athlete);

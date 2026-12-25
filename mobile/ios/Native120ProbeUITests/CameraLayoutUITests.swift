@@ -18,6 +18,10 @@ final class CameraLayoutUITests: XCTestCase {
         let action = app.buttons["primaryCameraAction"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 15)); XCTAssertTrue(preview.exists)
         XCTAssertTrue(action.exists); XCTAssertFalse(action.isEnabled, "layout fixture must not open a camera or claim a 120fps recording")
+        XCTAssertTrue(toggle.label.contains("退出全屏"))
+        XCTAssertGreaterThan(action.frame.midY, app.frame.midY)
+        toggle.tap()
+        wait({ toggle.label == "全屏" }, "camera details open")
         let portraitHeight = preview.frame.height
         XCTAssertGreaterThan(portraitHeight, app.frame.height * 0.40)
         screenshot("portrait-adaptive")
@@ -25,6 +29,7 @@ final class CameraLayoutUITests: XCTestCase {
         wait({ toggle.label.contains("退出全屏") }, "fullscreen exit remains available")
         wait({ preview.frame.height > portraitHeight + 50 }, "fullscreen expands actual rendered viewport")
         XCTAssertTrue(action.isHittable)
+        app.buttons["cameraLineToggle"].tap()
         let deviceTime = app.staticTexts["fullscreenTimyTime"]
         let elapsedTime = app.staticTexts["fullscreenElapsedTime"]
         XCTAssertTrue(deviceTime.exists); XCTAssertTrue(elapsedTime.exists)
@@ -40,7 +45,9 @@ final class CameraLayoutUITests: XCTestCase {
         wait({ app.frame.width > app.frame.height && preview.frame.width > preview.frame.height }, "fullscreen rotates into landscape")
         XCTAssertTrue(toggle.isHittable); XCTAssertTrue(action.isHittable)
         XCTAssertGreaterThanOrEqual(elapsedTime.frame.minY, deviceTime.frame.maxY, "landscape time labels remain separated")
+        XCTAssertGreaterThan(action.frame.midX, app.frame.midX)
         screenshot("landscape-fullscreen")
+        app.buttons["完成"].tap()
         toggle.tap()
         wait({ toggle.label == "全屏" }, "return to regular layout without leaving camera screen")
         wait({ preview.frame.maxX < app.frame.maxX - 200 }, "landscape settings move beside the preview")
@@ -67,6 +74,8 @@ final class CameraLayoutUITests: XCTestCase {
             let scanner = app.buttons["cameraPairEntry"]
             let toggle = app.buttons["cameraFullscreenToggle"]
             XCTAssertTrue(state.waitForExistence(timeout: 15))
+            toggle.tap()
+            wait({ toggle.label == "全屏" }, "open controls")
             for fullscreen in [false, true] {
                 if fullscreen {
                     toggle.tap()
@@ -104,12 +113,15 @@ final class CameraLayoutUITests: XCTestCase {
             let state = app.staticTexts["cameraFieldState"]
             let action = app.buttons["primaryCameraAction"]
             XCTAssertTrue(state.waitForExistence(timeout: 15))
+            toggle.tap()
+            wait({ toggle.label == "全屏" }, "open controls")
             for fullscreen in [false, true] {
                 if fullscreen {
                     toggle.tap()
                     wait({ toggle.label.contains("退出全屏") }, "fullscreen exposes the shared controls")
                 }
                 XCTAssertEqual(state.label, expected)
+                XCTAssertEqual(app.descendants(matching: .any)["cameraOfflineWarning"].exists, fixture == "recording-offline")
                 XCTAssertTrue(action.label.contains(actionLabel))
                 XCTAssertEqual(action.isEnabled, enabled)
                 XCTAssertEqual(app.buttons["cameraPairEntry"].exists, fixture == "ready")
@@ -119,4 +131,29 @@ final class CameraLayoutUITests: XCTestCase {
         }
     }
 
+
+    func testSavedShowsReceiptAndNextWithoutShutter() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--layout-preview", "--camera-state=saved"]
+        app.launch()
+        for orientation in [UIDeviceOrientation.portrait, .landscapeRight] {
+            XCUIDevice.shared.orientation = orientation
+            wait({ app.buttons["cameraNext"].isHittable }, "next take reachable")
+            XCTAssertTrue(app.staticTexts["cameraReceipt"].label.contains("5/5"))
+            XCTAssertFalse(app.buttons["primaryCameraAction"].exists)
+            screenshot(orientation == .portrait ? "portrait-saved" : "landscape-saved")
+        }
+    }
+
+    func testColdStartWithoutFramesOffersRetryWithoutOpeningRecording() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--layout-preview", "--camera-state=preview-stalled"]
+        app.launch()
+        let retry = app.buttons["retryViewfinder"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["primaryCameraAction"].isEnabled)
+        retry.tap()
+        XCTAssertTrue(retry.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["primaryCameraAction"].isEnabled)
+    }
 }

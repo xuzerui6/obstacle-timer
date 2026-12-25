@@ -186,10 +186,38 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         }
         return result.sorted { $0.fps == $1.fps ? $0.dimensions.width * $0.dimensions.height > $1.dimensions.width * $1.dimensions.height : $0.fps > $1.fps }
     }
-    func start(folder: URL, mode: CaptureMode, orientation: AVCaptureVideoOrientation = .portrait,
+    // The viewfinder has no file or sample-buffer output. Serialize all transitions
+    // with recording so a delayed scene/rotation update cannot stop a take.
+    private var standby = false
+    func setViewfinder(_ device: AVCaptureDevice?, restart: Bool = false) {
+        queue.async {
+            guard !self.writing, !self.pendingStart else { return }
+            if self.standby {
+                if !restart, let input = self.session.inputs.first as? AVCaptureDeviceInput,
+                   input.device.uniqueID == device?.uniqueID, self.session.isRunning { return }
+                self.session.stopRunning()
+                self.standby = false
+            }
+            guard let device, !self.session.isRunning else { return }
+            self.session.beginConfiguration()
+            self.session.outputs.forEach { self.session.removeOutput($0) }
+            self.session.inputs.forEach { self.session.removeInput($0) }
+            guard let input = try? AVCaptureDeviceInput(device: device), self.session.canAddInput(input) else {
+                self.session.commitConfiguration()
+                return
+            }
+            self.session.addInput(input)
+            if self.session.canSetSessionPreset(.hd1920x1080) { self.session.sessionPreset = .hd1920x1080 }
+            self.session.commitConfiguration()
+            self.standby = true
+            self.session.startRunning()
+        }
+    }
+    func start(folder: URL, mode: CaptureMode, automaticExposure: Bool = false, orientation: AVCaptureVideoOrientation = .portrait,
                pcAppVersion: String? = nil, algorithmVersion: String? = nil,
                approveStart: (@MainActor () -> String?)? = nil) {
         guard !recording else { return }; recording = true
+        setViewfinder(nil)
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         let phone = Self.phoneModelID()
@@ -223,7 +251,11 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                 mode.device.activeFormat = mode.format
                 mode.device.activeVideoMinFrameDuration = CMTime(value: 1, timescale: CMTimeScale(mode.fps))
                 mode.device.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: CMTimeScale(mode.fps))
-                if mode.device.isExposureModeSupported(.custom) {
+                if automaticExposure && mode.device.isExposureModeSupported(.continuousAutoExposure) {
+                    // Keep the requested frame period. Let the sensor adapt
+                    // shutter duration and gain to the light in the scene.
+                    mode.device.exposureMode = .continuousAutoExposure
+                } else if mode.device.isExposureModeSupported(.custom) {
                     let target = CMTime(value: 1, timescale: 1_000)
                     let shortest = mode.device.activeFormat.minExposureDuration
                     let formatMaximum = mode.device.activeFormat.maxExposureDuration

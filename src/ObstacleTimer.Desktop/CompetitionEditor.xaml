@@ -71,7 +71,10 @@
    <CheckBox x:Name="MixedTeamField" Content="混合团体" Margin="0,0,16,8" />
   </WrapPanel>
   <WrapPanel Margin="0,4,0,0">
-   <ComboBox x:Name="QuotaField" Width="138" SelectedIndex="0"><ComboBoxItem Content="晋级 16 人"/><ComboBoxItem Content="晋级 32 人"/></ComboBox>
+   <StackPanel x:Name="SeedPanel" Orientation="Horizontal" Visibility="Collapsed" Margin="0,0,14,4">
+    <TextBlock VerticalAlignment="Center" Text="单板两轮取最佳 · 第二轮逆序前 "/><TextBox x:Name="SeedCount" Text="0" Width="52" ToolTip="各小项第一种子组人数，0 表示两轮同序，超出人数则全组逆序"/><TextBlock VerticalAlignment="Center" Text=" 人"/>
+   </StackPanel>
+   <ComboBox x:Name="QuotaField" Width="182" SelectedIndex="0" ToolTip="每个小项按有效成绩人数推荐，满 32 人时按此上限编排"><ComboBoxItem Content="最多晋级 16 人"/><ComboBoxItem Content="最多晋级 32 人"/></ComboBox>
    <CheckBox x:Name="SmallFinalField" Content="启用小决赛（第 5–8 名）" IsChecked="False"
              Margin="14,0,0,0" VerticalAlignment="Center" />
   </WrapPanel>

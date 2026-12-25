@@ -9,7 +9,7 @@ namespace ObstacleTimer.Core;
 public static class Wire
 {
     public const int Protocol = 4;
-    public const string AppVersion = "0.7.16";
+    public const string AppVersion = "0.7.17";
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
@@ -19,7 +19,7 @@ public static class Wire
     public static string Pack(string type, object data) => JsonSerializer.Serialize(new { type, data }, Json);
 }
 
-public record Athlete(string Id, string Bib, string Name, string Team, string Division = "");
+public record Athlete(string Id, string Bib, string Name, string Team, string Division = "", string FisCode = "", int? BirthYear = null);
 public enum RunState { Preparing, Ready, Armed, Running, Review, Confirmed, Dns, Dnf, Dsq, Pending, Cancelled }
 public record TimingImpulse(string EventId, string DeviceId, string ConnectionId, string Raw,
     string Channel, long DeviceTimeUs, long HostUs, bool Manual, string Source, string DeviceNumber = "", int FractionDigits = 0);

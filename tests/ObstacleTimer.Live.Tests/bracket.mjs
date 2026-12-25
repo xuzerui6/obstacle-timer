@@ -1,0 +1,65 @@
+import {chromium} from '../../web/phone/node_modules/playwright/index.mjs'
+import {resolve,join} from 'node:path'
+import {tmpdir} from 'node:os'
+import assert from 'node:assert/strict'
+
+const browser=await chromium.launch({channel:'chrome'})
+const page=await browser.newPage({viewport:{width:375,height:812}})
+const errors=[]
+page.on('pageerror',e=>errors.push(e.message))
+let snapshot
+await page.route('http://localhost/**',route=>{
+ const file=new URL(route.request().url()).pathname.slice(1)
+ if(file==='snapshot')return route.fulfill({json:snapshot})
+ return route.fulfill({path:resolve('web/live',file||'board.html')})
+})
+function fixture(size,small=true){
+ const matches=[]
+ let ids=Array.from({length:size},(_,i)=>String(i+1))
+ const add=(title,bibs,start=1)=>matches.push({title:title+' · 已确认',columns:['名次','号码','状态'],rows:bibs.map((id,i)=>[String(i+start),id,i<2&&title.includes('进')?'晋级':'已确认'])})
+ while(ids.length>4){
+   const winners=[],losers=[]
+   for(let i=0;i<ids.length;i+=4){
+     add(ids.length+'进'+ids.length/2+' 第'+(i/4+1)+'组',ids.slice(i,i+4))
+     winners.push(...ids.slice(i,i+2))
+     losers.push(...ids.slice(i+2,i+4))
+   }
+   if(ids.length===8&&small)add('小决赛',losers,5)
+   ids=winners
+ }
+ add(small?'大决赛':'最终决赛',ids)
+ return {sport:'单板障碍追逐',name:'雪道杯 · 模拟赛',flights:[{name:'甲组男子',done:size,total:size,stage:'比赛结束',active:false,matches,results:[],starts:[]}]}
+}
+const click=text=>page.getByRole('button',{name:text,exact:true}).click({timeout:2500})
+try{
+ for(const size of [8,16,32]){
+  snapshot=fixture(size,size!==8)
+  await page.goto('http://localhost/')
+  await click('晋级树')
+  await page.locator('.champion').waitFor({timeout:3500})
+  assert.equal(await page.locator('.consolation').count(),size===8?0:1)
+  if(size!==8)assert.deepEqual(await page.locator('.consolation .pkRunner span').allTextContents(),['第5名','第6名','第7名','第8名'])
+  await click('半决赛')
+  assert.equal(await page.locator('.pkPair .pkCard').count(),2)
+  if(size===16)await page.screenshot({path:join(tmpdir(),'ot-semis.png')})
+  await page.locator('.pkNext').first().click()
+  await page.locator('.gold').click()
+  await click('关注此号码')
+  await page.reload()
+  await page.locator('.favorite').click({timeout:3500})
+  assert.equal(await page.locator('.pkTrace div button').count(),Math.log2(size))
+  await click('取消关注')
+  await click('全图')
+  assert.equal(await page.locator('.pkColumn').count(),Math.log2(size)-1)
+  for(const width of [320,375,430,844]){
+    await page.setViewportSize({width,height:812})
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+  }
+  await page.setViewportSize({width:375,height:812})
+  await click('决赛')
+  await click('清除追踪')
+  if(size===16)await page.screenshot({path:join(tmpdir(),'ot-finals.png')})
+  console.log('PASS',size,'bracket, tracking, follow, round navigation, viewport')
+ }
+ assert.deepEqual(errors,[])
+}finally{await browser.close()}

@@ -95,7 +95,8 @@ public partial class MainWindow : Window
             if(!saved&&MessageBox.Show(this,"判读草稿尚未确认写入本机。原片与已保存判读仍保留。是否仍要关闭？","草稿保存未完成",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
             closingAfterDraft=true;Close();};
         fieldStatusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        fieldStatusTimer.Tick += (_, _) => RefreshFieldStatus();
+        fieldStatusTimer.Tick += (_, _) => { RefreshFieldStatus(); RefreshCloudStatus(); };
+        Loaded += RestoreCloud;
         hub.Changed += OnChanged;
         Closed += (_, _) => { fieldStatusTimer.Stop(); liveClockTimer.Stop(); hub.Changed -= OnChanged; PhoneMonitor.Dispose(); };
         InitializeCompetitionWorkspace(showCompetitionSettings);
@@ -247,6 +248,9 @@ public partial class MainWindow : Window
             Visibility videoDetail = qualification ? Visibility.Collapsed : Visibility.Visible;
             bool orderOnly = h?.OrderOnly == true;
             HeatRankColumn.Header = orderOnly ? "名次" : "用时排名";
+            bool two=qualification && Flight?.TwoRuns==true;
+            FieldOne.Visibility=FieldTwo.Visibility=two?Visibility.Visible:Visibility.Collapsed;
+            FieldElapsedColumn.Header=two?"最佳 / 秒":"用时 / 秒";
             FieldElapsedColumn.Visibility = orderOnly ? Visibility.Collapsed : Visibility.Visible;
             ArmButton.Visibility = orderOnly ? Visibility.Collapsed : Visibility.Visible;
             if (orderOnly && enlargedPanel == FinishPanel) SetFieldLayout(null);
@@ -297,7 +301,10 @@ public partial class MainWindow : Window
             int profiles=snapshot.GetProperty("validationProfiles").GetArrayLength();
             ValidationLabel.Text=$"本机 USB 配置标识：{snapshot.GetProperty("rigFingerprint").GetString()}\n已审核配置：{profiles}。完整配置≥100次、最大绝对误差≤10ms；每个事件仍需同步、帧对应、画面和证据核验。";
             string? selectedResult = (ResultsGrid.SelectedItem as ResultRow)?.Id;
-            var all = HistoryRows(ranking); if(UpdateRows(ResultsGrid,all))ResultsGrid.SelectedItem = all.FirstOrDefault(r => r.Id == selectedResult);
+            var all = HistoryRows(ranking);
+            bool replaced=UpdateRows(ResultsGrid,all);
+            UpdateQualificationSheet(all,replaced);
+            if(replaced) ResultsGrid.SelectedItem = all.FirstOrDefault(r => r.Id == selectedResult);
             RefreshWorkspaceOverview();
             UpdateActionButtons();VisionSelected(this,new SelectionChangedEventArgs(Selector.SelectionChangedEvent,Array.Empty<object>(),Array.Empty<object>()));
             if (hub.LastError.Length > 0) MessageLabel.Text = hub.LastError;
@@ -313,9 +320,32 @@ public partial class MainWindow : Window
         catch (Microsoft.Data.Sqlite.SqliteException ex) { MessageLabel.Text = "读取现场状态失败：" + ex.Message; }
     }
 
+    private bool phoneSeen;
+    private void ShowPhoneAlert(TimingHub.FieldStatus state)
+    {
+        phoneSeen |= state.PhoneOnline;
+        bool offline = !state.PhoneOnline && (phoneSeen || state.LostPhone);
+        var take=state.InterruptedCapture;
+        if (!offline && take==null)
+        {
+            PhoneAlert.Visibility=Visibility.Collapsed;
+            return;
+        }
+        var upload=take?.Upload;
+        bool failed=take?.State=="failed";
+        PhoneAlert.Background=offline || failed ? System.Windows.Media.Brushes.Firebrick : System.Windows.Media.Brushes.DarkGoldenrod;
+        PhoneAlertTitle.Text=offline ? "终点手机已断开" : failed ? "录像需要核查" : "手机已重连 · 录像待确认";
+        PhoneAlertDetail.Text=offline ? "请检查 USB 线，解锁手机并保持录像 App 在前台。正在录像时请勿退出 App。"
+            : failed ? "请在手机检查原片和补传状态，保留原片。"
+            : take?.State=="saved" && upload!=null ? $"电脑已确认 {upload.ConfirmedFiles.Count}/{upload.RequiredFiles} 个文件。请保持连接，勿删除手机原片。"
+            : "请在手机上核对录像状态，保留原片。断线期间的计时需复核。";
+        PhoneAlert.Visibility=Visibility.Visible;
+    }
+
     private void ApplyFieldStatus(TimingHub.FieldStatus state)
     {
         fieldStatus = state;
+        ShowPhoneAlert(state);
             if (state.ActiveCapture is {State:"saved", Upload.State:"confirmed", CaptureId:{} clip} &&
                 (Current?.Mixed!=null?Current.Id:Flight?.Next?.HeatId) is string match && match==state.ActiveHeatId && replayedHeat!=clip)
             {
@@ -410,7 +440,7 @@ public partial class MainWindow : Window
         HeatPhaseList.IsEnabled=PrepareButton.IsEnabled;
         bool pkSelected = (HeatPhaseList.SelectedItem as PhaseChoice)?.Phase == HeatPhase.Knockout;
         PrecisionList.IsEnabled = RoundingList.IsEnabled = ProfileConfirmed.IsEnabled = !pkSelected;
-        PrepareButton.Content = pkSelected ? "准备录像" : "准备出发";
+        PrepareButton.Content = pkSelected ? "准备本组" : "准备出发";
         CloseGroupButton.IsEnabled=CloseGroupButton2.IsEnabled=editable && Flight?.Next?.HeatId!=h?.Id;
         CancelGroupButton.IsEnabled=Flight==null&&editable&&h!.Start==null&&(!h.OrderOnly||!h.RecordingLive&&!h.RecordingStopped);
         BindVisionButton.IsEnabled=editable&&available&&visual is {Ignored:false,RunId:null}&&runner!.VisionEventId==null;
@@ -471,25 +501,55 @@ public partial class MainWindow : Window
     {
         int quota = int.Parse(((ComboBoxItem)QualificationQuota.SelectedItem).Content.ToString()!, CultureInfo.InvariantCulture);
         var division=Flight;
+        QuotaLabel.Visibility=QualificationQuota.Visibility=division==null?Visibility.Visible:Visibility.Collapsed;
         if (division!=null) quota=division.Quota;
-        var standings = QualificationPlace.Calculate(heats.Where(h=>division==null || division.Qualifiers.Contains(h.Id)), runs, quota);
+        var standings = QualificationPlace.Calculate(heats.Where(h=>division==null || division.Qualifiers.Contains(h.Id)), runs, quota, division);
+        bool interim=division!=null && !RoundsClosed(division);
+        bool pending=division!=null && !interim && standings.Length<3;
+        if(division!=null && !interim && !pending)
+        {
+            quota=division.Places(standings.Length);
+            if(quota!=division.Quota)
+                standings=QualificationPlace.Calculate(heats.Where(h=>division.Qualifiers.Contains(h.Id)),runs,quota,division);
+        }
         int qualified = standings.Count(p => p.Status == QualificationStatus.Qualified);
         int tied = standings.Count(p => p.Status == QualificationStatus.CutoffTie);
-        if (division?.Seeds.Length>0) { qualified=division.Quota; tied=0; }
-        QualificationSummary.Text = (division==null?"":division.Name+" · ")+$"有效成绩 {standings.Length} 人 · 当前晋级 {qualified} 人" +
+        if (division?.Seeds.Length>0) { qualified=division.Seeds.Length; tied=0; }
+        QualificationSummary.Text = (division==null?"":division.Name+" · ")+(pending?$"有效成绩 {standings.Length} 人 · 待赛事方裁定":interim?$"暂列 {standings.Length} 人":$"有效成绩 {standings.Length} 人 · {(division!=null && division.Seeds.Length==0?"预计晋级":"当前晋级")} {qualified} 人") +
+            (division!=null && !interim && !pending?" · "+Division.Describe(division.Format(standings.Length),standings.Length):"") +
             (tied > 0 ? $" · {tied} 人并列争夺 {quota - qualified} 个名额，待裁定" : "");
 
         var rows = Rows(standings.Select(p => p.Run), standings);
-        return rows.Select((row, i) => row with
+        var ranked=rows.Select((row, i) => row with
         {
 
-            Advancement = division?.Seeds.Length>0 ? (division.Seeds.Contains(standings[i].Run.Athlete.Id)?"晋级":"未晋级") : standings[i].Status switch
+            RoundOne=QualificationPlace.Display(standings[i].First),RoundTwo=QualificationPlace.Display(standings[i].Second),
+            Team=standings[i].Run.Athlete.Team,
+            FisCode=standings[i].Run.Athlete.FisCode,
+            Year=standings[i].Run.Athlete.BirthYear?.ToString()??"",
+            Gap=i==0?"—":"+"+new TimingProfile(Math.Min(standings[0].Run.Profile!.UnitUs,standings[i].Run.Profile!.UnitUs)).Format(row.SortUs-rows[0].SortUs),
+            Advancement = pending?"待裁定":interim?"暂列":division?.Seeds.Length>0 ? (division.Seeds.Contains(standings[i].Run.Athlete.Id)?"晋级":"未晋级") : standings[i].Status switch
             {
                 QualificationStatus.Qualified => "晋级",
                 QualificationStatus.CutoffTie => "并列待裁定",
                 _ => "未晋级"
             }
         }).ToArray();
+        if(division?.TwoRuns!=true || interim) return ranked;
+
+        var valid=standings.Select(p=>p.Run.Athlete.Id).ToHashSet();
+        var slots=division.Qualifiers.ToHashSet();
+        var unranked=runs.Where(r=>r.HeatId!=null && slots.Contains(r.HeatId) && !valid.Contains(r.Athlete.Id))
+            .GroupBy(r=>r.Athlete.Id).Where(g=>g.Count()==2 && g.All(r=>r.Start?.Source!="simulation"))
+            .Select(g=>
+            {
+                var legs=g.OrderBy(r=>division.Qualifiers.IndexOf(r.HeatId!)).ToArray();
+                var a=legs[0].Athlete;
+                return Rows([legs[0]])[0] with { Rank="—",Time="—",Team=a.Team,FisCode=a.FisCode,
+                    Year=a.BirthYear?.ToString()??"",Advancement="无有效成绩",
+                    RoundOne=QualificationPlace.Display(legs[0]),RoundTwo=QualificationPlace.Display(legs[1]) };
+            });
+        return ranked.Concat(unranked).ToArray();
     }
 
     private ResultRow[] Rows(IEnumerable<RaceRun> source, QualificationPlace[]? standings = null)
@@ -497,15 +557,16 @@ public partial class MainWindow : Window
         var data = source.ToArray();
         return data.Select((r, index) =>
         {
-            long? score = r.ElapsedUs.HasValue ? r.Profile?.Round(r.ElapsedUs.Value) ?? r.ElapsedUs.Value : null;
+            bool mixed=heats.Any(h=>h.Id==r.HeatId && h.Mixed!=null);
+            long? score = mixed ? r.ElapsedUs : r.ElapsedUs.HasValue ? r.Profile?.Round(r.ElapsedUs.Value) ?? r.ElapsedUs.Value : null;
             var nativeReview=hub.LatestNativeReview(r.Id);
             string rank = (standings?[index].Rank ?? RaceEngine.RankOf(r, data))?.ToString(CultureInfo.InvariantCulture) ?? "—";
             return new ResultRow(r.Id, r.HeatId == null ? "旧版估算" : heats.First(h => h.Id == r.HeatId).Name, rank, r.Athlete.Bib, r.Athlete.Name,
-                StateName(r.State), r.ElapsedUs.HasValue ? r.Profile?.Format(r.ElapsedUs.Value) ?? (r.ElapsedUs.Value / 1_000_000m).ToString("F2") : "—",
+                StateName(r.State), mixed && r.ElapsedUs is long raw ? MixedRace.Seconds(raw) : r.ElapsedUs.HasValue ? r.Profile?.Format(r.ElapsedUs.Value) ?? (r.ElapsedUs.Value / 1_000_000m).ToString("F2") : "—",
                 r.Revision, r.Quality, (r.Reviews.Count+hub.NativeReviewCount(r.Id)).ToString(), score ?? long.MaxValue,
                 VideoTime(r), r.BackupElapsedUs.HasValue?(r.BackupElapsedUs.Value/1_000_000m).ToString("F4"):"—", DeltaTime(r),
                 r.TimingMethod=="video-order"?"录像判名次":r.OfficialSource switch { "manual-video"=>"人工视频／精度未验收", "camera"=>"视频主成绩", "photocell-backup"=>"裁判确认备份", _=>r.TimingMethod=="timy-device"?"Timy3 电子计时":"待核验" },
-                (nativeReview?.ElapsedUs??r.Reviews.LastOrDefault()?.Timing?.ElapsedUs) is { } manual ? r.Profile?.Format(manual) ?? (manual/1_000_000m).ToString("F2") : "—");
+                (nativeReview?.ElapsedUs??r.Reviews.LastOrDefault()?.Timing?.ElapsedUs) is { } manual ? mixed ? MixedRace.Seconds(manual) : r.Profile?.Format(manual) ?? (manual/1_000_000m).ToString("F2") : "—");
         }).ToArray();
     }
     private VisionEvent? VisionOf(RaceRun r)=>heats.SelectMany(h=>h.VisionEvents).FirstOrDefault(v=>v.Id==r.VisionEventId);
@@ -601,6 +662,8 @@ public partial class MainWindow : Window
             summary = $"还有 {athletes} 人未判名次。结束本组后可继续回放判读，录像若仍在进行将请求停止。是否结束本组？";
         if (h.Phase == HeatPhase.Qualification)
             summary = $"本次有待处理选手 {athletes} 人、Timy3 终点 {optical} 条。结束后保留原始记录供复核。是否结束本次资格赛？";
+        if(h.Mixed!=null && optical>0 && athletes==0 && visual==0)
+            summary=$"本组已完成判读，另有 {optical} 条未匹配的光电备份。\n\n结束后保留备份供复核，不计入团体总用时。是否结束本组？";
         if(MessageBox.Show(this,summary,"结束本组并保留待复核",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;
         hub.CloseHeatForReview(h.Id,h.Version,string.IsNullOrWhiteSpace(StatusNote.Text)?"裁判确认结束，未处理记录保留待复核":StatusNote.Text);
     });
@@ -639,6 +702,152 @@ public partial class MainWindow : Window
     private void Export(object s, RoutedEventArgs e) { var dialog = new SaveFileDialog { FileName = "Timy3多人计时.csv", Filter = "CSV|*.csv" }; if (dialog.ShowDialog() == true) Act(() => hub.ExportCsv(dialog.FileName)); }
     private void ExportAudit(object s,RoutedEventArgs e){var dialog=new SaveFileDialog{FileName="计时判读完整历史.json",Filter="JSON|*.json"};if(dialog.ShowDialog()==true)Act(()=>hub.ExportAudit(dialog.FileName));}
     private void BackupWorkspace(object s,RoutedEventArgs e){try{string folder=hub.BackupWorkspace();MessageLabel.Text="比赛数据备份已保存："+folder+"；录像仍在原文件夹，请一起备份。";Process.Start(new ProcessStartInfo(folder){UseShellExecute=true});}catch(Exception ex){MessageLabel.Text=ex.Message;}}
+    public static byte[] LiveQr(ObstacleTimer.Live.CloudPublisher publisher)
+    {
+        using var generator=new QRCodeGenerator();
+        using var data=generator.CreateQrCode(publisher.Url,QRCodeGenerator.ECCLevel.M);
+        using var qr=new PngByteQRCode(data);
+        return qr.GetGraphic(8);
+    }
+
+    private string cloudIdle="未开启";
+    private static string CloudKey() =>
+        Environment.GetEnvironmentVariable("OBSTACLE_LIVE_KEY") ??
+        Environment.GetEnvironmentVariable("OBSTACLE_LIVE_KEY",EnvironmentVariableTarget.User) ?? "";
+
+    private async void RestoreCloud(object sender,RoutedEventArgs args)
+    {
+        Loaded -= RestoreCloud;
+        if(hub.Simulation) return;
+        CloudButton.IsEnabled=CloudStatusButton.IsEnabled=false;
+        try
+        {
+            if(hub.Publication.Enabled)
+            {
+                cloudIdle="恢复中";
+                RefreshCloudStatus();
+                await hub.StartCloud(CloudKey());
+            }
+            else if(hub.Publication.LastUpload!=null) cloudIdle="已暂停";
+        }
+        catch(Exception ex){cloudIdle="恢复失败";MessageLabel.Text=ex.Message;}
+        finally{CloudButton.IsEnabled=CloudStatusButton.IsEnabled=true;RefreshCloudStatus();}
+    }
+
+    private void RefreshCloudStatus()
+    {
+        var cloud=hub.Cloud;
+        var state=cloud?.Status ?? cloudIdle;
+        CloudSummary.Text="观赛 · "+state;
+        CloudSummary.Foreground=state=="已同步" ? System.Windows.Media.Brushes.SeaGreen :
+            state is "未开启" or "已暂停" or "同步中" or "正在连接" or "恢复中" ?
+            System.Windows.Media.Brushes.SlateGray : System.Windows.Media.Brushes.Firebrick;
+        CloudDetail.Text=cloud?.LastAck is {} time ? $"上次成功 {time.LocalDateTime:HH:mm:ss}" :
+            cloud!=null ? "等待首次上传" : "微信扫码观赛";
+        CloudButton.Content=cloud==null ? "微信扫码观赛" : "观赛二维码 · 同步管理";
+    }
+
+    private async void OpenCloud(object sender,RoutedEventArgs args)
+    {
+        bool showing=false;
+        if(!CloudButton.IsEnabled)return;
+        CloudButton.IsEnabled=CloudStatusButton.IsEnabled=false;
+        try
+        {
+            var currentHub=hub;
+            if(currentHub.Cloud==null)
+            {
+                if(currentHub.Simulation)throw new InvalidOperationException("模拟模式仅供本机预览");
+                if(currentHub.Publication.Enabled && MessageBox.Show(this,"上次自动恢复失败。是否立即重试？选择“否”将暂停同步。","恢复观赛",MessageBoxButton.YesNoCancel) is var choice && choice!=MessageBoxResult.Yes)
+                {
+                    if(choice==MessageBoxResult.No){await currentHub.StopCloud();cloudIdle="已暂停";}
+                    return;
+                }
+                var key=CloudKey();
+                if(string.IsNullOrEmpty(key))throw new InvalidOperationException("本机尚未配置云端发布凭据，本机成绩页仍可用。");
+                if(!currentHub.Publication.Enabled && MessageBox.Show(this,"公开本赛事名称、组别、出发号码、进度、已确认成绩和对阵。默认不显示姓名，可在二维码窗口开启。请先核对本机成绩页，确保标题中无个人信息。任何持链接者均可查看。本赛事使用固定二维码，重新打开赛事会自动续传。暂停同步后云端保留最后成绩。继续吗？","开启公网观赛",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+                await currentHub.StartCloud(key);
+            }
+            var cloud=currentHub.Cloud!;
+            RefreshCloudStatus();
+            using var stream=new MemoryStream(LiveQr(cloud));
+            var image=new BitmapImage();
+            image.BeginInit();image.CacheOption=BitmapCacheOption.OnLoad;image.StreamSource=stream;image.EndInit();
+            var panel=new StackPanel{Margin=new Thickness(20)};
+            var dialog=new Window{Owner=this,Title="微信扫一扫 · 现场成绩",Content=panel,SizeToContent=SizeToContent.WidthAndHeight,WindowStartupLocation=WindowStartupLocation.CenterOwner};
+            var status=new TextBlock{HorizontalAlignment=HorizontalAlignment.Center};
+            var code=new Image{Width=280,Height=280,Source=image};
+            var link=new TextBox{IsReadOnly=true,Text=cloud.Url};
+            var stop=new Button{Content="暂停同步（保留最后成绩）"};
+            var retry=new Button{Content="立即重试"};
+            retry.Click+=(_,_)=>cloud.Retry();
+            var save=new Button{Content="保存固定二维码"};
+            save.Click+=(_,_)=>{
+                var picker=new SaveFileDialog{Filter="PNG 图片|*.png",FileName="观赛二维码.png"};
+                if(picker.ShowDialog(dialog)==true)
+                    try{File.WriteAllBytes(picker.FileName,LiveQr(cloud));}
+                    catch(Exception ex){MessageBox.Show(dialog,ex.Message);}
+            };
+            var names=new CheckBox{Content="公开选手姓名（保留号码）",IsChecked=currentHub.Publication.ShowNames,Margin=new Thickness(0,8,0,8)};
+            names.Click+=(_,_)=>{
+                try
+                {
+                    var show=names.IsChecked==true;
+                    if(show && MessageBox.Show(dialog,"持有链接的人都能看到本赛事选手姓名，包括未成年选手。重新打开赛事会沿用此设置，暂停同步会保留云端最后一份成绩。请确认已获准公开姓名。","公开选手姓名",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+                    currentHub.ShowCloudNames(show);
+                }
+                catch(Exception ex){MessageBox.Show(dialog,ex.Message);}
+                finally{names.IsChecked=currentHub.Publication.ShowNames;}
+            };
+            panel.Children.Add(names);
+            panel.Children.Add(status);panel.Children.Add(code);panel.Children.Add(link);panel.Children.Add(save);panel.Children.Add(retry);panel.Children.Add(stop);
+            panel.Children.Add(new TextBlock{Text="关闭窗口继续同步 · 重开本赛事自动续传",HorizontalAlignment=HorizontalAlignment.Center});
+            var timer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};
+            void Refresh()
+            {
+                status.Text=cloud.Status;
+                var ack=cloud.LastAck;
+                if(ack!=null)status.Text+=$" · 上次成功 {ack.Value.LocalDateTime:MM-dd HH:mm:ss}";
+                else status.Text+=" · 首次上传后显示二维码";
+                retry.Visibility=cloud.Status=="已同步"?Visibility.Collapsed:Visibility.Visible;
+                code.Visibility=link.Visibility=save.Visibility=ack!=null?Visibility.Visible:Visibility.Collapsed;
+            }
+            code.Visibility=link.Visibility=Visibility.Hidden;
+            timer.Tick+=(_,_)=>Refresh();
+
+            Refresh();timer.Start();
+            // Keep the scoring window usable while the operator displays the QR.
+            bool stopping=false;
+            stop.Click+=(_,_)=>{stopping=true;dialog.Close();};
+            dialog.Closed+=async (_,_)=>{
+                timer.Stop();
+                try
+                {
+                    if(stopping){await currentHub.StopCloud();cloudIdle="已暂停";}
+                }
+                catch(Exception ex){MessageLabel.Text=ex.Message;}
+                finally{CloudButton.IsEnabled=CloudStatusButton.IsEnabled=true;RefreshCloudStatus();}
+            };
+            try{showing=true;dialog.Show();}
+            catch{showing=false;timer.Stop();throw;}
+        }
+        catch(Exception ex){MessageLabel.Text=ex.Message;}
+        finally{if(!showing)CloudButton.IsEnabled=CloudStatusButton.IsEnabled=true;RefreshCloudStatus();}
+    }
+
+    private async void OpenLiveResults(object sender, RoutedEventArgs args)
+    {
+        var button = (Button)sender;
+        button.IsEnabled = false;
+        try
+        {
+            var url = await hub.ResultsUrl();
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+            MessageLabel.Text = "实时成绩已打开 · 仅本机可见";
+        }
+        catch (Exception ex) { MessageLabel.Text = "打开实时成绩失败：" + ex.Message; }
+        finally { button.IsEnabled = true; }
+    }
     private void OpenData(object s, RoutedEventArgs e) => Process.Start(new ProcessStartInfo(hub.DataDirectory) { UseShellExecute = true });
     private void ResultSelected(object s, SelectionChangedEventArgs e)
     {
@@ -663,7 +872,7 @@ public partial class MainWindow : Window
     private sealed record RoundingChoice(string Name,RoundingMode Mode);
     private sealed record PhaseChoice(string Name, HeatPhase Phase);
     private sealed record PrecisionChoice(string Name, long Unit);
-    private sealed record ResultRow(string Id, string Heat, string Rank, string Bib, string Name, string Status, string Time, int Revision, string Quality, string Reviews, long SortUs, string Video, string Backup, string Delta, string Source, string Manual, string Advancement = "") { public string Label => Bib+" · "+Name; }
+    private sealed record ResultRow(string Id, string Heat, string Rank, string Bib, string Name, string Status, string Time, int Revision, string Quality, string Reviews, long SortUs, string Video, string Backup, string Delta, string Source, string Manual, string Advancement = "",string Team="",string FisCode="",string Year="",string Gap="",string RoundOne="",string RoundTwo="") { public string Label => Bib+" · "+Name; }
     private sealed record VisionRow(string Id,string Track,string Bib,string Time,string Status,int Revision);
     private sealed record FinishRow(string Id, int Number, string DeviceTime, string Status);
 }

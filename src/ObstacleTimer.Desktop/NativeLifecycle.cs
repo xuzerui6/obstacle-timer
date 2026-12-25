@@ -41,6 +41,7 @@ public sealed partial class TimingHub
                     heat.Version++;
                 }
                 return true;},tx=>store.SaveNativeState(state,state.CaptureId,state.Revision,tx));
+                if (interruptedTakes.ContainsKey(state.CaptureId)) interruptedTakes[state.CaptureId]=state;
             }
             Notify();return Results.Json(new{accepted=true,latestRevision=state.Revision},Wire.Json);
         });

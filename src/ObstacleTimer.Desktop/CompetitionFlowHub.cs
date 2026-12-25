@@ -28,7 +28,8 @@ public sealed partial class TimingHub
         if (Engine.Divisions.Count>0) BackupWorkspace();
         Engine.Divisions=starts.GroupBy(id=>all[id].Division).Select(g=>new Division
         {
-            Name=g.Key==""?"未分组":g.Key,Starts=g.ToArray(),OriginalStarts=g.ToArray(),Quota=info.Quota,SmallFinal=info.SmallFinal
+            Name=g.Key==""?"未分组":g.Key,TwoRuns=info.SnowboardCross,
+            Starts=info.SnowboardCross?g.Concat(g.Take(info.FirstSeedCount).Reverse()).Concat(g.Skip(info.FirstSeedCount)).ToArray():g.ToArray(),OriginalStarts=g.ToArray(),Quota=info.Quota,SmallFinal=info.SmallFinal
         }).ToList();
         return true;
     });
@@ -88,11 +89,8 @@ public sealed partial class TimingHub
         if (i<0 || d.Seeds.Length!=0 || old.State!=HeatState.Closed || run.Revision!=revision ||
             Engine.ActiveHeat!=null || !Engine.TimyOnline) throw new DomainException("请核对出发位和设备状态后重试");
         // Keep raw impulses and the previous heat. Only the replacement counts in this division.
-        var repeat=Engine.PrepareHeat([run.Athlete.Id],$"{name} 资格赛 {i+1} 重跑 {Engine.Heats.Count+1}",old.Profile,phase:HeatPhase.Qualification);
-        d.Qualifiers.RemoveAt(i);
-        d.Qualifiers.Add(repeat.Id);
-        var starts=d.Starts.ToList();
-        starts.RemoveAt(i); starts.Insert(d.Qualifiers.Count-1,run.Athlete.Id); d.Starts=starts.ToArray();
+        var repeat=Engine.PrepareHeat([run.Athlete.Id],$"{name} 资格赛 {d.StartLabel(i)} 重跑 {Engine.Heats.Count+1}",old.Profile,phase:HeatPhase.Qualification);
+        d.Qualifiers[i]=repeat.Id;
         d.Paused=false;
         Engine.ArmHeat(repeat.Id);
         return repeat.Id;
@@ -106,16 +104,16 @@ public sealed partial class TimingHub
         return d.Paused;
     });
 
-    public void SeedDivision(string name,string[] ids,string[] fingerprint) => Mutate("seedsConfirmed",()=>
+    public void SeedDivision(string name,string[] ids,string[] fingerprint,int? choice=null) => Mutate("seedsConfirmed",()=>
     {
         var d=Engine.DivisionFor(name);
         var heats=d.Qualifiers.Select(Engine.GetHeat).ToArray();
         if (heats.Length!=d.Starts.Length || heats.Any(h=>h.Deleted || h.State!=HeatState.Closed ||
             Engine.Members(h).Any(r=>!r.IsTerminal))) throw new DomainException("请先处理完本小项所有出发位并结束组次");
-        var table=QualificationPlace.Calculate(heats,Engine.Runs,d.Quota);
-        if (!fingerprint.SequenceEqual(table.Select(p=>p.Run.Id+":"+p.Run.Revision)))
+        var table=QualificationPlace.Calculate(heats,Engine.Runs,d.Quota,d);
+        if (!fingerprint.SequenceEqual(table.Select(p=>p.Fingerprint)))
             throw new DomainException("成绩有变化，请重新核对排名");
-        d.Seed(ids,table);
+        d.Seed(ids,table,choice);
         if (Engine.ActiveHeat==null && Engine.OnlinePhone!=null) Engine.BeginDivision(d,new());
         return true;
     });

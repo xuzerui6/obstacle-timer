@@ -104,6 +104,12 @@ class Parent:
             self.pending.pop(request_id, None)
 
 
+# A confirmed USB observation expires after 8 s on the desktop. Leave time
+# for a second observation after a stalled enumeration or documents request.
+async def poll_phone(operation, connected):
+    return await asyncio.wait_for(operation(), 2.5 if connected else 7)
+
+
 async def run():
     from pymobiledevice3.usbmux import list_devices
     from pymobiledevice3.lockdown import create_using_usbmux
@@ -113,10 +119,13 @@ async def run():
     bundle_cache = {}
     parent = Parent()
     reader = asyncio.create_task(parent.read())
+    connected = False
     while not parent.closed:
+        delay = 2
         try:
-            devices = [d for d in await asyncio.wait_for(list_devices(), 5) if d.connection_type == "USB"]
+            devices = [d for d in await asyncio.wait_for(list_devices(), 1 if connected else 5) if d.connection_type == "USB"]
             if len(devices) != 1:
+                connected = False
                 bundle_cache.clear()
                 emit({"type": "status", "code": "multiple-devices" if devices else "waiting-usb"})
             else:
@@ -137,15 +146,21 @@ async def run():
                                 return "waiting-app"
                             phone = identity(await read_small(afc, IDENTITY, 16384))
                             return await deliver(afc, phone, parent.exchange)
-                code = await asyncio.wait_for(visit(), 7)
+                code = await poll_phone(visit, connected)
+                connected = code == "connected"
                 emit({"type": "status", "code": code})
         except EOFError:
             return
         except Exception as error:
-            bundle_cache.clear()
+            if connected:
+                # Retry the known bundle once without an expensive app lookup.
+                delay = 0.2
+                connected = False
+            else:
+                bundle_cache.clear()
             name = type(error).__name__
             emit({"type": "status", "code": "trust-required" if any(x in name for x in ("Pair", "Lock", "Password", "Trust")) else "retrying"})
-        await asyncio.sleep(2)
+        await asyncio.sleep(delay)
 
 
 def main():

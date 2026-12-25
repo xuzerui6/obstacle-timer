@@ -25,6 +25,20 @@ class FakeAfc:
     async def rename(self,a,b):self.writes.extend([a,b]);self.files[b]=self.files.pop(a)
 
 class UsbAutoPairTests(unittest.IsolatedAsyncioTestCase):
+    async def test_poll_leaves_room_for_retry_inside_usb_lease(self):
+        from unittest.mock import patch
+        deadlines = []
+        async def capture(task, timeout):
+            deadlines.append(timeout)
+            return await task
+        async def visit():
+            return "connected"
+        with patch.object(module.asyncio, "wait_for", capture):
+            for connected in (False, True):
+                self.assertEqual(await module.poll_phone(visit, connected), "connected")
+        self.assertEqual(deadlines[0], 7)
+        self.assertLess(2 + 1 + deadlines[1] + 0.2, 8)
+
     async def test_deliver_is_atomic_scoped_and_does_not_touch_recordings(self):
         afc=FakeAfc();phone={"version":1,"deviceId":"phone-id"}
         reply={"status":"offer","connection":{"version":1,"deviceId":"phone-id","token":"test-only"}}

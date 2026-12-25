@@ -159,9 +159,11 @@ public sealed class EmbeddedMonitor : UserControl, IDisposable
             PresentationFullscreen=true;presentationWindow=window;presentationRoot=root;previousParent=parent;
             previousIndex=parent.Children.IndexOf(this);previousRow=Grid.GetRow(this);previousColumn=Grid.GetColumn(this);previousRowSpan=Grid.GetRowSpan(this);previousColumnSpan=Grid.GetColumnSpan(this);
             rootMargin=root.Margin;monitorMargin=Margin;previousWindowStyle=window.WindowStyle;previousResizeMode=window.ResizeMode;previousWindowState=window.WindowState;previousWindowBounds=window.RestoreBounds;
-            hiddenChrome=root.Children.Cast<UIElement>().Select(e=>(e,e.Visibility)).ToList();
+            // Keep the alert in its own row, outside the native WebView surface.
+            int firstRow=window is MainWindow ? 1 : 0;
+            hiddenChrome=root.Children.Cast<UIElement>().Where(e=>Grid.GetRow(e)>=firstRow).Select(e=>(e,e.Visibility)).ToList();
             parent.Children.Remove(this);foreach(var item in hiddenChrome)item.Element.Visibility=Visibility.Collapsed;
-            root.Margin=new Thickness(0);Margin=new Thickness(0);Grid.SetRow(this,0);Grid.SetColumn(this,0);Grid.SetRowSpan(this,Math.Max(1,root.RowDefinitions.Count));Grid.SetColumnSpan(this,Math.Max(1,root.ColumnDefinitions.Count));root.Children.Add(this);
+            root.Margin=new Thickness(0);Margin=new Thickness(0);Grid.SetRow(this,firstRow);Grid.SetColumn(this,0);Grid.SetRowSpan(this,Math.Max(1,root.RowDefinitions.Count-firstRow));Grid.SetColumnSpan(this,Math.Max(1,root.ColumnDefinitions.Count));root.Children.Add(this);
             window.WindowState=WindowState.Normal;window.WindowStyle=WindowStyle.None;window.ResizeMode=ResizeMode.NoResize;window.WindowState=WindowState.Maximized;window.PreviewKeyDown+=PresentationKeyDown;
         }else{
             var window=presentationWindow;presentationRoot?.Children.Remove(this);

@@ -11,6 +11,54 @@ precondition(restoredZero.version == 2 && restoredZero.requestId == "z")
 print("PASS readonly replay uses frozen zero and actual PTS; missing clocks, pre-zero frames and interruption never produce an elapsed time")
 func check(_ value: Bool, _ label: String) { precondition(value, label); print("PASS \(label)") }
 let session = "test-session"
+for state in [NativeRecordingReadiness.waitingForMap, .calibrating, .slowLink, .poorMap, .waitingForAnchor] {
+    check(state.captureBlock(orderOnly: false) == nil && state.quality != "ready", "capture and timing remain independent")
+}
+for state in [NativeRecordingReadiness.unpaired, .connecting, .unsupportedComputer] {
+    check(state.captureBlock(orderOnly: true) != nil && state.captureBlock(orderOnly: false) != nil, "require authenticated computer")
+}
+check(NativeRecordingReadiness.waitingForTimy.captureBlock(orderOnly: true) == nil &&
+      NativeRecordingReadiness.waitingForTimy.captureBlock(orderOnly: false) != nil, "only PK can omit Timy")
+let pk = try JSONDecoder().decode(NativeHeat.self, from: Data(#"{"id":"pk","name":"pk","sessionId":"test-session","state":"running","orderOnly":true}"#.utf8))
+check(pk.orderOnly == true, "read desktop order-only flag")
+do {
+    // Only one in three round trips qualifies. 4 Hz still supplies five
+    // observations in the last five seconds without relaxing the RTT budget.
+    let ticks: [NativeSyncSample] = (0...239).map { i in
+        let end = Int64(10_000_000 + i * 250_000)
+        let half: Int64 = i % 3 == 0 ? 500 : 1_200
+        return NativeSyncSample(id: "probe-\(i)", proof: "test", t1: end - 2 * half,
+                                t2: end - half, t3: end - half, t4: end)
+    }
+    func fitWindow(_ source: [NativeSyncSample]) -> NativeClockMap {
+        let tick = source.last!.t4
+        let input = NativeClockMap.fitInput(source, now: tick)
+        return NativeClockMap.make(session: session, samples: input, now: tick, epoch: "test")!
+    }
+    func state(_ m: NativeClockMap) -> NativeRecordingReadiness {
+        NativeRecordingReadiness.evaluate(paired: true, authenticated: true, session: session,
+            timyOnline: true, map: m, anchor: nil, now: m.sampledClientUs)
+    }
+    let partial = fitWindow(Array(ticks.prefix(32)))
+    check(state(partial) == .calibrating && !partial.usable, "warmup is waiting and cannot start")
+    let stable = fitWindow(ticks)
+    check(stable.usable && state(stable) == .waitingForAnchor, "intermittent RTT spikes preserve qualified support")
+    check(stable.sampleSpanUs! > 50_000_000 && stable.samples.count <= 120, "one minute retained within evidence budget")
+    let replay = NativeClockMap.make(session: session, samples: stable.samples, now: stable.sampledClientUs, epoch: "test")!
+    check(replay.offsetUs == stable.offsetUs && replay.driftPpm == stable.driftPpm, "compact proof replays identically")
+    let previous = fitWindow(Array(ticks.dropLast()))
+    check(previous.canBridge(stable, observation: ticks.last!), "previous proof still covers this instant")
+    let expired = fitWindow(Array(ticks.dropLast(8)))
+    check(!expired.canBridge(stable, observation: ticks.last!), "never extend expired support")
+    check(previous.overlaps(stable), "two qualified maps cover the same instant")
+    check(!expired.overlaps(stable), "cannot bridge a gap beyond local support")
+    let newEpoch = NativeClockMap.make(session: session, samples: stable.samples, now: stable.sampledClientUs, epoch: "new")!
+    check(!previous.overlaps(newEpoch), "cannot bridge a clock reset")
+    let shifted = fitWindow(ticks.map { NativeSyncSample(id: $0.id, proof: $0.proof, t1: $0.t1, t2: $0.t2 + 600, t3: $0.t3 + 600, t4: $0.t4) })
+    check(shifted.usable && !previous.overlaps(shifted), "reject independently good but inconsistent clocks")
+    let slow = fitWindow(ticks.filter { $0.rtt > 1_500 })
+    check(!slow.usable && state(slow) == .slowLink, "sustained latency still blocks recording")
+}
 let samples = (0..<10).map { i in
     let t1 = Int64(1_000_000 + i * 1000)
     return NativeSyncSample(id: "sample-\(i)", proof: "synthetic", t1: t1, t2: t1 + 102_000, t3: t1 + 102_100, t4: t1 + 4_100)
