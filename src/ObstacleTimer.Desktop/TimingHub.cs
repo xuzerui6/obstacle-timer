@@ -471,6 +471,11 @@ public sealed partial class TimingHub : IAsyncDisposable
                 {
                     sockets.TryRemove(device, out _);
                     CommitMutation("phoneDisconnected", () => { Engine.PhoneDisconnected(device); return true; });
+                    disconnectedPhone = device;
+                    foreach (var take in NativeCaptureStates().Where(t=>t.DeviceId==device && t.SessionId==Engine.SessionId &&
+                        t.State is "starting" or "recording" or "stopping" or "saved"))
+                        if (take.State!="saved" || store.NativeFileReceipts(take.CaptureId).Count<RequiredNativeFiles.Length)
+                            interruptedTakes[take.CaptureId]=take;
                 }
             }
             if (disconnected) Notify();
@@ -650,13 +655,62 @@ public sealed partial class TimingHub : IAsyncDisposable
         {
             rows = new List<string> { "组次,组内名次,场次,号码,姓名,队伍,状态,原始微秒,显示秒,精度微秒,舍入,版本,计时质量,终点事件,判读版本,备注,视频事件,视频候选微秒,备份微秒,视频减备份微秒,采用来源,视频核验状态,验证配置,候选来源,原片帧微秒,文件核验状态,人工估算原始微秒,人工估算显示秒,撞线设备时刻估算,人工复核状态,校正前撞线设备微秒,试验固定校正微秒,人工判读标识,原片标识,固定基准标识,固定基准版本,基准原片PTS微秒,基准电计微秒,采用判读标识,待确认新判读" };
             foreach (var r in Engine.Runs.Where(r => !r.HeatDeleted)) {
+                bool mixed=r.HeatId!=null && Engine.GetHeat(r.HeatId).Mixed!=null;
                 var native=LatestNativeReview(r.Id);var adopted=r.Revisions.LastOrDefault()?.ManualVideo;
                 rows.Add(string.Join(',', new[] { Cell(r.HeatId == null ? "旧版记录" : Engine.GetHeat(r.HeatId).Name), RaceEngine.RankOf(r, Engine.Runs.Where(member => member.HeatId == r.HeatId))?.ToString() ?? "", Cell(r.Id), Cell(r.Athlete.Bib), Cell(r.Athlete.Name), Cell(r.Athlete.Team), Cell(r.State.ToString()),
-                    r.ElapsedUs?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "", r.ElapsedUs.HasValue ? r.Profile?.Format(r.ElapsedUs.Value) ?? (r.ElapsedUs.Value / 1_000_000d).ToString("F2", System.Globalization.CultureInfo.InvariantCulture) : "",
-                    r.Profile?.UnitUs.ToString() ?? "", r.Profile?.Rounding.ToString() ?? "", r.Revision.ToString(), Cell(r.Quality), Cell(r.FinishEventId), (r.Reviews.Count+NativeReviewCount(r.Id)).ToString(), Cell(r.Revisions.LastOrDefault()?.Note), Cell(r.VisionEventId), Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.EstimatedElapsedUs?.ToString()??"", r.BackupElapsedUs?.ToString()??"", (Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.EstimatedElapsedUs-r.BackupElapsedUs)?.ToString()??"",Cell(r.OfficialSource),Cell(r.VisionStatus),Cell(Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.ValidationId),Cell(Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.Submission.Origin),Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.Submission.OriginalFramePtsUs?.ToString()??"",Cell(Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.FileVerificationState), native?.ElapsedUs?.ToString()??r.Reviews.LastOrDefault()?.Timing?.ElapsedUs?.ToString()??"", (native?.ElapsedUs??r.Reviews.LastOrDefault()?.Timing?.ElapsedUs) is {} manual ? r.Profile?.Format(manual)??(manual/1_000_000m).ToString("F2",System.Globalization.CultureInfo.InvariantCulture):"", (native?.DeviceUs??r.Reviews.LastOrDefault()?.Timing?.FinishDeviceTimeUs) is {} finish ? LiveRaceClock.FormatDeviceTime(finish):"", Cell(native?.Reason??r.Reviews.LastOrDefault()?.Timing?.Quality), r.Reviews.LastOrDefault()?.Timing?.UncorrectedFinishDeviceTimeUs?.ToString()??"", r.Reviews.LastOrDefault()?.Timing?.DelayCorrectionUs.ToString()??"",Cell(native?.RequestId),Cell(native?.RecordingId),Cell(native?.ZeroId),native?.ZeroVersion?.ToString()??"",native?.ZeroPtsUs?.ToString()??"",native?.ZeroDeviceUs?.ToString()??"",Cell(adopted?.ReviewId),Cell(adopted!=null&&native?.RequestId!=adopted.ReviewId?"有新判读待确认":"") }));
+                    r.ElapsedUs?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "", mixed && r.ElapsedUs is long raw ? MixedRace.Seconds(raw) : r.ElapsedUs.HasValue ? r.Profile?.Format(r.ElapsedUs.Value) ?? (r.ElapsedUs.Value / 1_000_000d).ToString("F2", System.Globalization.CultureInfo.InvariantCulture) : "",
+                    r.Profile?.UnitUs.ToString() ?? "", r.Profile?.Rounding.ToString() ?? "", r.Revision.ToString(), Cell(r.Quality), Cell(r.FinishEventId), (r.Reviews.Count+NativeReviewCount(r.Id)).ToString(), Cell(r.Revisions.LastOrDefault()?.Note), Cell(r.VisionEventId), Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.EstimatedElapsedUs?.ToString()??"", r.BackupElapsedUs?.ToString()??"", (Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.EstimatedElapsedUs-r.BackupElapsedUs)?.ToString()??"",Cell(r.OfficialSource),Cell(r.VisionStatus),Cell(Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.ValidationId),Cell(Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.Submission.Origin),Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.Submission.OriginalFramePtsUs?.ToString()??"",Cell(Engine.VisionEvents.FirstOrDefault(v=>v.Id==r.VisionEventId)?.FileVerificationState), native?.ElapsedUs?.ToString()??r.Reviews.LastOrDefault()?.Timing?.ElapsedUs?.ToString()??"", (native?.ElapsedUs??r.Reviews.LastOrDefault()?.Timing?.ElapsedUs) is {} manual ? mixed ? MixedRace.Seconds(manual) : r.Profile?.Format(manual)??(manual/1_000_000m).ToString("F2",System.Globalization.CultureInfo.InvariantCulture):"", (native?.DeviceUs??r.Reviews.LastOrDefault()?.Timing?.FinishDeviceTimeUs) is {} finish ? LiveRaceClock.FormatDeviceTime(finish):"", Cell(native?.Reason??r.Reviews.LastOrDefault()?.Timing?.Quality), r.Reviews.LastOrDefault()?.Timing?.UncorrectedFinishDeviceTimeUs?.ToString()??"", r.Reviews.LastOrDefault()?.Timing?.DelayCorrectionUs.ToString()??"",Cell(native?.RequestId),Cell(native?.RecordingId),Cell(native?.ZeroId),native?.ZeroVersion?.ToString()??"",native?.ZeroPtsUs?.ToString()??"",native?.ZeroDeviceUs?.ToString()??"",Cell(adopted?.ReviewId),Cell(adopted!=null&&native?.RequestId!=adopted.ReviewId?"有新判读待确认":"") }));
             }
         }
         File.WriteAllLines(path, rows, new UTF8Encoding(true));
+    }
+    private Task<ObstacleTimer.Live.LiveHost>? board;
+    public ObstacleTimer.Live.CloudPublisher? Cloud {get;private set;}
+    private ObstacleTimer.Live.Publication? publication;
+    public ObstacleTimer.Live.Publication Publication => publication ??= new(DataDirectory);
+    public async Task StartCloud(string key)
+    {
+        var local=await ResultsUrl();
+        lock(gate)
+        {
+            if(stopping)throw new InvalidOperationException("赛事正在关闭");
+            Cloud??=new(local,key,publication:Publication);
+            board!.Result.ShowNames=Publication.ShowNames;
+        }
+    }
+    public void ShowCloudNames(bool value)
+    {
+        lock(gate)
+        {
+            if(stopping || Cloud==null)throw new InvalidOperationException("同步未开启");
+            Publication.SetShowNames(value);
+            board!.Result.ShowNames=value;
+            Cloud.Retry();
+        }
+    }
+    public Task StopCloud()
+    {
+        Publication.SetEnabled(false);
+        if(board?.IsCompletedSuccessfully==true)board.Result.ShowNames=false;
+        return DisconnectCloud();
+    }
+    private async Task DisconnectCloud()
+    {
+        ObstacleTimer.Live.CloudPublisher? old;
+        lock(gate){old=Cloud;Cloud=null;}
+        if(old!=null)await old.DisposeAsync();
+    }
+    public async Task<string> ResultsUrl()
+    {
+        Task<ObstacleTimer.Live.LiveHost> opening;
+        lock(gate)
+        {
+            if (stopping) throw new InvalidOperationException("赛事正在关闭");
+            if (board == null || board.IsFaulted || board.IsCanceled)
+                board = Task.Run(() => ObstacleTimer.Live.LiveHost.Start(DataDirectory));
+            opening = board;
+        }
+        return (await opening).Url;
     }
     public async ValueTask DisposeAsync()
     {
@@ -668,6 +722,12 @@ public sealed partial class TimingHub : IAsyncDisposable
         if (bridgeTask != null) await bridgeTask;
         try{usbHelper?.StandardInput.Close();if(usbHelper is {HasExited:false})usbHelper.Kill(true);}catch(InvalidOperationException){}
         if(usbHelperTask!=null){try{await usbHelperTask;}catch(OperationCanceledException){}}
+        await DisconnectCloud();
+        if (board != null)
+        {
+            try { await (await board).DisposeAsync(); }
+            catch (Exception ex) { Debug.WriteLine(ex); }
+        }
         purgeTimer?.Dispose();
         store.Dispose(); certificates?.Dispose(); lifetime.Dispose();
     }

@@ -17,8 +17,17 @@
   </ResourceDictionary>
  </Window.Resources>
  <Grid>
+  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
   <Grid.ColumnDefinitions><ColumnDefinition Width="184" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-  <Border Background="White" BorderBrush="#DCE3EB" BorderThickness="0,0,1,0" Padding="12,16">
+  <Border x:Name="PhoneAlert" Grid.ColumnSpan="2" Visibility="Collapsed" Padding="20,12" Background="#B42318"
+          TextElement.Foreground="White" AutomationProperties.LiveSetting="Assertive">
+   <DockPanel>
+    <TextBlock Text="!" FontWeight="Bold" FontSize="26" Margin="0,0,16,0" VerticalAlignment="Center"/>
+    <TextBlock x:Name="PhoneAlertTitle" FontSize="21" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,22,0"/>
+    <TextBlock x:Name="PhoneAlertDetail" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
+   </DockPanel>
+  </Border>
+  <Border Grid.Row="1" Background="White" BorderBrush="#DCE3EB" BorderThickness="0,0,1,0" Padding="12,16">
    <DockPanel>
     <StackPanel DockPanel.Dock="Top" Margin="0,0,0,16">
      <StackPanel Orientation="Horizontal" Margin="0,0,0,16">
@@ -40,6 +49,12 @@
      </Border>
     </StackPanel>
     <StackPanel DockPanel.Dock="Bottom" Margin="4,0,0,0">
+     <Button x:Name="CloudStatusButton" Click="OpenCloud" Style="{StaticResource WorkspaceSecondaryButton}" Padding="4,6" Margin="0,0,0,8" HorizontalContentAlignment="Left">
+      <StackPanel>
+       <TextBlock x:Name="CloudSummary" Text="观赛 · 未开启" FontSize="12" FontWeight="SemiBold"/>
+       <TextBlock x:Name="CloudDetail" Text="微信扫码观赛" FontSize="11" Foreground="{StaticResource WorkspaceMuted}"/>
+      </StackPanel>
+     </Button>
      <TextBlock Text="Windows 计时台" FontWeight="Medium" />
      <TextBlock Text="Timy3 / 终点录像" Foreground="{StaticResource WorkspaceMuted}" FontSize="12" />
     </StackPanel>
@@ -71,7 +86,7 @@
     </ListBox>
    </DockPanel>
   </Border>
-  <Grid Grid.Column="1" Margin="16,12"><Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+  <Grid Grid.Row="1" Grid.Column="1" Margin="16,12"><Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
   <DockPanel Margin="0,0,0,8" LastChildFill="True">
    <Button DockPanel.Dock="Right" Content="手机实时画面" Click="OpenLivePreview" Style="{StaticResource WorkspaceSecondaryButton}" Margin="8,0,0,0" />
    <Button DockPanel.Dock="Right" Content="设备与连接" Tag="DevicesTab" Click="OpenWorkspace" Style="{StaticResource WorkspaceSecondaryButton}" Margin="8,0,0,0" />
@@ -366,7 +381,7 @@
      <Border Style="{StaticResource WorkspaceCard}" Margin="0,0,0,12">
       <StackPanel>
        <TextBlock Text="编排预览" FontSize="18" FontWeight="SemiBold" />
-       <TextBlock x:Name="DrawHelp" Text="资格赛随机抽签，由 Timy3 逐人计时。PK 签位依据资格赛排名。" Foreground="{StaticResource WorkspaceMuted}" Margin="0,4,0,8" />
+       <TextBlock x:Name="DrawHelp" TextWrapping="Wrap" Text="资格赛随机抽签，由 Timy3 逐人计时。PK 签位依据资格赛排名。" Foreground="{StaticResource WorkspaceMuted}" Margin="0,4,0,8" />
        <WrapPanel>
         <TextBlock Text="比赛项目" VerticalAlignment="Center" Margin="0,0,8,0" />
         <ComboBox x:Name="PlanningProject" SelectedIndex="0" Width="210" SelectionChanged="PlanningProjectChanged">
@@ -439,14 +454,16 @@
         </WrapPanel>
         <WrapPanel>
          <ComboBox x:Name="TeamAge" Width="95" SelectionChanged="MixedAgeChanged"/>
-         <WrapPanel x:Name="TeamDraw"><TextBlock Text="每组队数" VerticalAlignment="Center"/>
+         <WrapPanel x:Name="TeamDraw"><TextBlock Text="每组最多队数" VerticalAlignment="Center"/>
          <TextBox x:Name="TeamSize" Width="62" Text="4"/>
-         <Button Tag="draw" Content="按年龄组抽签" Click="TeamAction"/>
+         <Button Tag="draw" Content="按年龄组抽签均分" Click="TeamAction"/>
          </WrapPanel>
          <Button x:Name="TeamStart" Tag="start" Content="准备下一场" Click="TeamAction"/>
          <Button x:Name="TeamAdvance" Tag="advance" Content="确认前四队晋级" Click="TeamAction"/>
          <Button Tag="export" Content="导出本年龄组成绩" Click="TeamAction" Style="{StaticResource WorkspaceSecondaryButton}"/>
         </WrapPanel>
+        <CheckBox x:Name="SingleTeamConfirmed" Visibility="Collapsed" Margin="0,6,0,0"
+                  Checked="SingleTeamDecisionChanged" Unchecked="SingleTeamDecisionChanged"/>
         <TextBlock x:Name="TeamStatus" Margin="0,8" Foreground="#164FC3" TextWrapping="Wrap"/>
        </StackPanel>
        <DataGrid x:Name="TeamEntries" CanUserSortColumns="False" MinColumnWidth="64"><DataGrid.Columns>
@@ -490,6 +507,8 @@
         <local:CompetitionEditor x:Name="CompetitionDetails" />
         <WrapPanel Margin="0,12,0,0">
          <Button x:Name="SaveCompetitionButton" Content="保存赛事信息" Click="SaveCompetitionDetails" />
+         <Button Content="打开实时成绩网页" Click="OpenLiveResults" ToolTip="仅本机可见 · 确认成绩后自动更新" Style="{StaticResource WorkspaceSecondaryButton}" />
+         <Button x:Name="CloudButton" Content="微信扫码观赛" Click="OpenCloud" Style="{StaticResource WorkspaceSecondaryButton}" />
          <Button Content="打开数据目录" Click="OpenData" Style="{StaticResource WorkspaceSecondaryButton}" />
          <Button Content="设备与连接" Tag="DevicesTab" Click="OpenWorkspace" Style="{StaticResource WorkspaceSecondaryButton}" />
         </WrapPanel>

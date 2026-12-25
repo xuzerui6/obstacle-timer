@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Obstacle Timer Live · 本地演示</title>
+<link rel="stylesheet" href="live.css">
+</head>
+<body>
+<header>
+ <div class="brand"><svg width="37" height="24" viewBox="0 0 37 24" aria-hidden="true"><path fill="#89baff" d="M0 22 15 2l4 6-5 7-2-3-7 10Z"/><path fill="white" d="M9 22 24 1l13 21H21l4-6h2l-3-5-8 11Z"/></svg>Obstacle Timer <i>LIVE</i><small>模拟赛事</small></div>
+ <h1>吉林省青少年单板障碍追逐赛</h1>
+ <div class="meta">SBX　/　吉林 · 演示场地 <span id="stamp"></span></div>
+</header>
+<div class="switch"><select id="division" aria-label="选择小项"><option>男子乙组</option><option>女子乙组</option><option>混合团体</option></select><strong id="stage"></strong></div>
+<main id="page"></main>
+<footer>
+<div class="demo"><select id="jump" aria-label="跳转演示阶段"></select><button id="play">自动演示</button><button id="next"></button></div>
+<nav aria-label="主要页面"></nav>
+</footer>
+<script src="demo.js"></script>
+<script src="live.js"></script>
+</body></html>

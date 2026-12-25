@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App"/>
+    <ProjectReference Include="../ObstacleTimer.Core/ObstacleTimer.Core.csproj"/>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.0"/>
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.5"/>
+    <EmbeddedResource Include="../../web/live/board.html;../../web/live/board.js;../../web/live/live.css;../../web/live/mountains.svg" LogicalName="board.%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

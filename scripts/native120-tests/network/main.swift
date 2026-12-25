@@ -65,6 +65,14 @@ final class FixtureTrust: NSObject, URLSessionDelegate {
         let server = "https://127.0.0.1:\(port)"
         await link.pair(server + "/setup#secret=fixture-secret")
         try await wait("native app pairs and receives v4 state over TLS", { link.connected && link.timyOnline && link.currentHeat?.start != nil }, detail: { "status=\(link.status) connected=\(link.connected)" })
+        let early = folder.appendingPathComponent("early-capture")
+        try FileManager.default.createDirectory(at: early, withIntermediateDirectories: true)
+        try link.beginRecording(folder: early)
+        require(link.recordingStartBlock() == nil && link.awaitingTiming, "early capture should not require a drift fit")
+        guard let earlyFile = try link.finishRecording() else { preconditionFailure("missing early archive") }
+        let untimed = try JSONDecoder().decode(NativeAlignmentArchive.self, from: Data(contentsOf: earlyFile))
+        require(untimed.maps.isEmpty && untimed.anchors.isEmpty, "early capture cannot fabricate timing evidence")
+        print("PASS immediate capture without timing evidence")
         try await wait("native text WebSocket sync produces five-sample clock maps", { link.latestMap != nil && link.latestClock != nil }, detail: { "status=\(link.status) map=\(String(describing: link.latestMap))" })
         try await wait("recording waits for qualified tracking support", { link.recordingReadiness() == .ready }, timeoutUs: 120_000_000, detail: { "fresh=\(link.recordingReadiness()) stored=\(link.readiness) map=\(String(describing: link.latestMap))" })
         var live: NativeAlignedTime?
@@ -120,6 +128,15 @@ final class FixtureTrust: NSObject, URLSessionDelegate {
         let json = try JSONSerialization.data(withJSONObject: ["v": 1, "clientUs": monoUs()-5000])
         var length = UInt32(json.count).bigEndian
         var packet = withUnsafeBytes(of: &length) { Data($0) }; packet.append(json); packet.append(Data([0,0,0,2,65,1]))
+        // Upload retries can outlast qualified support. Verify both contracts.
+        let unclocked = try NativeStreamTiming.stamp(packet, queuedUs: monoUs()-1000, sentUs: monoUs(), map: nil, session: link.sessionID)
+        let rawLength = [UInt8](unclocked.prefix(4)).reduce(0) { ($0 << 8) | Int($1) }
+        let rawHeader = try JSONSerialization.jsonObject(with: unclocked.subdata(in: 4..<(4+rawLength))) as? [String: Any]
+        require(rawHeader?["sentClientUs"] != nil && rawHeader?["clockSessionId"] == nil && unclocked.suffix(6) == packet.suffix(6), "preview without a clock must remain untimed")
+        try await wait("qualified clock returns after upload", {
+            guard let map = link.latestMap else { return false }
+            return map.isFresh(session: link.sessionID, now: monoUs()) && map.usable
+        })
         let stamped = try NativeStreamTiming.stamp(packet, queuedUs: monoUs()-1000, sentUs: monoUs(), map: link.latestMap, session: link.sessionID)
         require(stamped.suffix(6) == Data([0,0,0,2,65,1]), "stream stamp altered encoded bytes")
         let head = [UInt8](stamped.prefix(4)).reduce(0) { ($0 << 8) | Int($1) }

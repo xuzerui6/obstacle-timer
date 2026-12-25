@@ -4,6 +4,79 @@ using System.IO.Compression;
 
 internal static class FlowTests
 {
+    // Possible pairings for simulation only. Preserve unit membership, never names or birth dates.
+    private static void RunTeamList(string dir,Athlete[] imported,Action<bool,string> check)
+    {
+        var units=imported.Select(a=>a.Team).Distinct().ToList();
+        var roster=imported.Select((a,i)=>new Athlete("p"+i,a.Bib,"Runner "+i,
+            "unit"+units.IndexOf(a.Team),a.Division)).ToArray();
+        var path=Path.Combine(dir,"team-list");
+        var hub=new TimingHub(path,38184,true);
+        try
+        {
+            hub.SaveCompetitionInformation(CompetitionInformation.Empty with
+                {Name="Team simulation",SnowboardCross=true,SnowboardMixedTeam=true});
+            hub.ImportRoster(roster);
+            var e=hub.Engine;
+            int approvals=0;
+            foreach(var g in roster.GroupBy(a=>(a.Team,Age:a.Division[..2])))
+            foreach(var (m,w) in g.Where(a=>a.Division.EndsWith("男子")).Zip(g.Where(a=>a.Division.EndsWith("女子"))).Take(2))
+            {
+                bool extra=e.Teams.Count(t=>t.Unit==m.Team)>=2;
+                if(extra) approvals++;
+                hub.ChangeTeam(m.Id,w.Id,approvedExtra:extra);
+            }
+            check(approvals==4 && e.Teams.Count==12,"12 potential pairs including 4 approved exceptions");
+            hub.ChangeTeam(null,null,4);
+            e.OnlinePhone="test";
+            foreach(string age in new[]{"甲组","乙组","丙组"})
+            {
+                var teams=e.Teams.Where(t=>t.Age==age).ToArray();
+                check(teams.Length==(age=="丙组"?6:3),"team roster "+age+" "+teams.Length);
+                MixedResult[] Board()=>MixedRace.Results(teams,e.Heats,e.Runs);
+                void FinishAll()
+                {
+                    while(e.ActiveHeat is {} h)
+                    {
+                        h.Start=TimyParser.Parse("0001 C0 12:00:00.0000 00","device","wire",1000)!;
+                        h.RecordingStopped=true;
+                        foreach(var run in e.Members(h))
+                        {
+                            int n=Array.FindIndex(teams,t=>t.Man==run.Athlete.Id || t.Woman==run.Athlete.Id);
+                            if(n<0) throw new Exception("wrong team age");
+                            if(h.Mixed!.Final && teams.Length==6 && n==3){run.State=RunState.Dns;continue;}
+                            run.Start=h.Start;
+                            run.State=RunState.Confirmed;
+                            long us=h.Mixed.Women?31_239_000L+n*1000L:30_129_000L;
+                            run.Revisions.Add(new ResultRevision(1,Wire.Id(),"confirmed",us,null,null,null,"test",DateTimeOffset.UtcNow));
+                        }
+                        hub.CloseHeat(h.Id,h.Version);
+                    }
+                }
+                hub.BeginTeam(age,1,new TimingProfile(10000,RoundingMode.Cut,true));
+                FinishAll();
+                var rows=Board();
+                check(rows[0].Qualifying.Total=="61.368000" && rows[1].Qualifying.Total=="61.369000" &&
+                    rows.Select(r=>r.Entry.Man).SequenceEqual(teams.Select(t=>t.Man)) &&
+                    rows.All(r=>!r.Tie),"millisecond separation "+age);
+                hub.ConfirmTeamFinal(age,teams.Take(4).Select(t=>t.Man).ToArray());
+                teams=e.Teams.Where(t=>t.Age==age).ToArray();
+                FinishAll();
+                check(Board().Select(r=>r.Overall).SequenceEqual(Enumerable.Range(1,teams.Length).Cast<int?>()),"team standings "+age);
+            }
+        }
+        finally{hub.DisposeAsync().AsTask().GetAwaiter().GetResult();}
+        var restored=new TimingHub(path,38184,true);
+        try
+        {
+            var e=restored.Engine;
+            var rows=MixedRace.Results(e.Teams.Where(t=>t.Age=="丙组").ToArray(),e.Heats,e.Runs);
+            check(rows[3].Final is {Total:"DNS",TotalUs:null} && rows[3].Overall==4 && rows[4].Overall==5 &&
+                rows[4].Final==null && e.Teams.Count==12,"six-team DNS and approved pairs survive restart");
+        }
+        finally{restored.DisposeAsync().AsTask().GetAwaiter().GetResult();}
+    }
+
     // Optional local fixture: never persist names or birth dates from the entry lists.
     private static void RunEntryList(string dir,Athlete[] imported,bool snowboard,Action<bool,string> check)
     {
@@ -46,6 +119,13 @@ internal static class FlowTests
                     engine.OnImpulse(TimyParser.Parse($"{starts+1:0000} C0 {clock}:00.0000 00","device","wire",starts*60000000L+1)!);
                     engine.OnImpulse(TimyParser.Parse($"{starts+1:0000} C1 {clock}:{seconds:00}.0000 00","device","wire",starts*60000000L+seconds*1000000L+1)!);
                     engine.AutoFinish();
+                    if(starts==0)
+                    {
+                        var next=engine.ActiveHeat;
+                        engine.OnImpulse(TimyParser.Parse($"0001 C1 {clock}:{seconds:00}.0000 00","device","wire",seconds*1000000L+1)!);
+                        engine.AutoFinish();
+                        check(next!=null && engine.ActiveHeat==next && next.Start==null,"duplicate STOP cannot advance next starter");
+                    }
                     starts++;
                 }
                 var table=QualificationPlace.Calculate(engine.Heats.Where(h=>d.Qualifiers.Contains(h.Id)),engine.Runs,d.Quota,d);
@@ -110,8 +190,15 @@ internal static class FlowTests
         {
             var warnings=new List<int>();
             var file=Directory.GetFiles(folder,publicSbx?"*单板滑雪障碍追逐*公示表(1).xlsx":"*自由式滑雪障碍追逐*公示表(1).xlsx").Single();
-            var imported=RosterImport.Read(file,[],2026,warnings);
+            var reviews=new List<RosterImport.DivisionReview>();
+            var imported=RosterImport.Read(file,[],2026,warnings,reviews);
+            check(reviews.Select(r=>r.Row).SequenceEqual(warnings) &&
+                reviews.All(r=>imported.Any(a=>a.Name==r.Name && a.Division==r.Listed)),
+                "review lists actual names and keeps the published division");
+            check(RosterImport.EmptyDivisions(imported).SequenceEqual(publicSbx?Array.Empty<string>():["乙组女子"]),
+                "empty divisions stay out of the draw");
             RunEntryList(dir,imported,publicSbx,check);
+            if(publicSbx) RunTeamList(dir,imported,check);
             var counts=new[]{"甲组男子","甲组女子","乙组男子","乙组女子","丙组男子","丙组女子"}
                 .Select(key=>imported.Count(a=>a.Division==key)).ToArray();
             check(counts.SequenceEqual(publicSbx?new[]{8,6,3,3,7,12}:new[]{11,5,3,0,20,14}) &&
@@ -132,10 +219,17 @@ internal static class FlowTests
             reject(()=>hub.ChangeTeam(athletes[1].Id,athletes[5].Id),"age mismatch rejected");
             hub.ChangeTeam(athletes[1].Id,athletes[4].Id);
             reject(()=>hub.ChangeTeam(athletes[2].Id,athletes[5].Id),"mixed unit limited to two teams");
+            reject(()=>hub.ChangeTeam(athletes[1].Id,athletes[5].Id,approvedExtra:true),"extra approval cannot bypass eligibility");
+            hub.ChangeTeam(athletes[2].Id,athletes[5].Id,approvedExtra:true);
+            check(hub.Engine.Teams.Count==3,"approved third team across age groups");
             hub.ChangeTeam(null,null,4);
             check(hub.Engine.Teams.All(t=>t.Group==1),"mixed draws are per class");
             hub.Engine.OnlinePhone="phone";
-            string id=hub.BeginTeam("甲组",1,new TimingProfile(10000,RoundingMode.Cut,true));
+            var timing=new TimingProfile(10000,RoundingMode.Cut,true);
+            reject(()=>hub.BeginTeam("甲组",1,timing),"single team requires organizer approval");
+            reject(()=>hub.BeginTeam("甲组",1,timing,hub.Engine.Teams.Single(t=>t.Age=="乙组")),"another age cannot authorize a single team");
+            check(hub.Engine.ActiveHeat==null,"no heat while approval is pending");
+            string id=hub.BeginTeam("甲组",1,timing,hub.Engine.Teams.Single(t=>t.Age=="甲组"));
             check(hub.Engine.GetHeat(id).RunIds.Count==1 && hub.Engine.Members(hub.Engine.GetHeat(id)).Single().Athlete.Id==athletes[0].Id,"mixed starts with men only");
         }
         finally { hub.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
@@ -164,6 +258,7 @@ internal static class FlowTests
                     int n=int.Parse(r.Athlete.Id[1..]);
                     check(r.Athlete.Id==(women?"w":"m")+n && (final || mixed.Engine.Teams.Single(t=>t.Man=="m"+n).Group==group),"same draw for both legs");
                     r.Start=h.Start;
+                    if(final && n==0 && women){r.State=RunState.Dns;continue;}
                     if(n==7 && women){r.State=RunState.Dnf;continue;}
                     r.State=RunState.Confirmed;
                     long us=30_009_000L+(women?0:final?8-n:n==4?3:n)*1_000_000L;
@@ -176,8 +271,8 @@ internal static class FlowTests
             Finish(false,true,1);
             check(Board().All(r=>r.Rank==null),"wait for all heats before ranking");
             Finish(false,true,2);
-            check(mixed.Engine.ActiveHeat==null && Board()[0].Qualifying.Total=="60.00" && Board().Count(r=>r.Rank==4 && r.Tie)==2 &&
-                Board().Single(r=>r.Entry.Man=="m7").Qualifying.TotalUs==null,"published times summed, tie and DNF retained");
+            check(mixed.Engine.ActiveHeat==null && Board()[0].Qualifying.Total=="60.018000" && Board().Count(r=>r.Rank==4 && r.Tie)==2 &&
+                Board().Single(r=>r.Entry.Man=="m7").Qualifying.TotalUs==null,"raw times summed, tie and DNF retained");
             reject(()=>mixed.ConfirmTeamFinal("甲组",["m0","m1","m2","m5"]),"cannot bypass faster team");
             mixed.ConfirmTeamFinal("甲组",["m0","m1","m2","m4"]);
             var qualifier=mixed.Engine.Heats.First();
@@ -186,7 +281,7 @@ internal static class FlowTests
             check(Board().All(r=>r.Overall==null),"no overall before women final");
             Finish(true,true,1);
             check(Board().Take(7).Select(r=>r.Entry.Man).SequenceEqual(new[]{"m4","m2","m1","m0","m3","m5","m6"}) &&
-                Board()[0].Final?.Total=="64.00" && Board()[4].Overall==5 && Board()[7].Overall==null,"final resets time and non-finalists keep qualifying order");
+                Board()[0].Final?.Total=="64.018000" && Board()[3].Overall==4 && Board()[3].Final is {Total:"DNS", TotalUs:null} && Board()[4].Overall==5 && Board()[7].Overall==null,"final resets time and non-finalists keep qualifying order");
         }
         finally{mixed.DisposeAsync().AsTask().GetAwaiter().GetResult();}
         var loaded=new TimingHub(teamDir,38028,true);

@@ -181,7 +181,10 @@ public sealed class BracketWindow : Window
 
     private void Label(string value,double x,double y,double width,string color = Navy,bool bold = false,double size = 13)
     {
-        Put(new TextBlock { Text=value,Width=width,FontSize=size,Foreground=Brush(color),
+        // The tree uses fixed-height rows. Override the application-wide Wrap
+        // style for screen and print, retaining the whole value on hover.
+        Put(new TextBlock { Text=value.ReplaceLineEndings(" "),Width=width,FontSize=size,Foreground=Brush(color),
+            TextWrapping=TextWrapping.NoWrap,MaxHeight=size*1.45,
             FontWeight=bold ? FontWeights.SemiBold : FontWeights.Normal, ToolTip=value,
             TextTrimming=TextTrimming.CharacterEllipsis },x,y);
     }

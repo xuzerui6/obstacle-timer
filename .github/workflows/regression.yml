@@ -41,6 +41,15 @@ jobs:
         run: dotnet run --project tests/ObstacleTimer.Desktop.Tests -c Release
       - name: Embedded in-app live monitor
         run: dotnet run --project tests/ObstacleTimer.Monitor.Tests -c Release
+      - name: Public scoreboard, reconnect and bracket regression
+        run: |
+          dotnet run --project tests/ObstacleTimer.Live.Tests -c Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node deploy/live/test.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node tests/ObstacleTimer.Live.Tests/browser.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node tests/ObstacleTimer.Live.Tests/bracket.mjs
       - name: Download pinned public model test photo
         run: python scripts/fetch-e2e-fixture.py
       - name: MP4 field flow

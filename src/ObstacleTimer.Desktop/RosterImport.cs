@@ -16,13 +16,26 @@ public static class RosterImport
         template.CopyTo(file);
     }
 
-    static IEnumerable<string[]> ReadSheet(string path)
+    public sealed record DivisionReview(int Row,string Name,string Listed,string Estimated);
+
+    public static string[] EmptyDivisions(IEnumerable<Athlete> athletes)
+    {
+        var present=athletes.Select(a=>a.Division).ToHashSet();
+        return (from age in new[]{"甲组","乙组","丙组"} from sex in new[]{"男子","女子"}
+                where !present.Contains(age+sex) select age+sex).ToArray();
+    }
+
+    static IEnumerable<(int Line,string[] Cells)> ReadSheet(string path)
     {
         if (path.EndsWith(".csv",StringComparison.OrdinalIgnoreCase))
         {
             using var csv = new TextFieldParser(path);
             csv.SetDelimiters(",");
-            while (!csv.EndOfData) yield return csv.ReadFields()!;
+            while (!csv.EndOfData)
+            {
+                int rowNumber=(int)csv.LineNumber;
+                yield return (rowNumber,csv.ReadFields()!);
+            }
             yield break;
         }
         using var zip = ZipFile.OpenRead(path);
@@ -39,6 +52,7 @@ public static class RosterImport
         var sheet = Load("xl/workbook.xml").Descendants(ns+"sheet").First();
         var id = sheet.Attributes().First(a=>a.Name.LocalName=="id").Value;
         var target = Load("xl/_rels/workbook.xml.rels").Root!.Elements().Single(x=>(string?)x.Attribute("Id")==id).Attribute("Target")!.Value;
+        int sheetRow=0;
         foreach (var row in Load(target.StartsWith('/')?target[1..]:"xl/"+target).Descendants(ns+"row"))
         {
             var fields = new string[256];
@@ -53,11 +67,12 @@ public static class RosterImport
                     "s" => strings[int.Parse(value)], "inlineStr" => Text(c), _ => value
                 };
             }
-            yield return fields;
+            sheetRow=(int?)row.Attribute("r")??sheetRow+1;
+            yield return (sheetRow,fields);
         }
     }
 
-    public static Athlete[] Read(string path, IEnumerable<Athlete> existing, int year, List<int>? ageWarnings=null)
+    public static Athlete[] Read(string path, IEnumerable<Athlete> existing, int year, List<int>? ageWarnings=null, List<DivisionReview>? reviews=null)
     {
         var identities = existing.Select(a=>(a.Name,a.Team,a.Division)).ToHashSet();
         var bibs = existing.Select(a=>a.Bib).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -65,10 +80,8 @@ public static class RosterImport
         var errors = new List<string>();
         string[]? header=null;
         string unit="";
-        int line=0;
-        foreach (var row in ReadSheet(path))
+        foreach (var (line,row) in ReadSheet(path))
         {
-            line++;
             var cells=row.Select(x=>x?.Trim()??"").ToArray();
             if (header==null)
             {
@@ -102,7 +115,11 @@ public static class RosterImport
                         birth < new DateOnly(year-16,7,1)?"甲":birth < new DateOnly(year-14,7,1)?"乙":"丙";
                     if (group=="") group=expected;
                     if (birth.Year>year+1) Error("出生日期超出赛季");
-                    else if (expected!=group) ageWarnings?.Add(line);
+                    else if (expected!=group)
+                    {
+                        ageWarnings?.Add(line);
+                        reviews?.Add(new(line,name,group+"组"+sex+"子",expected==""?"超出推算范围":expected+"组"));
+                    }
                 }
                 else Error("出生日期无效");
             }

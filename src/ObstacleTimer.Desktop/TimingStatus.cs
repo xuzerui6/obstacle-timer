@@ -24,6 +24,8 @@ public sealed partial class TimingHub
         string? ViewedHeatId, string? ViewedHeatName, CaptureStatus? ViewedCapture, string? ArmBlock,
         string? SelectedArmBlock, IReadOnlyList<ReviewTodo> ReviewList)
     {
+        public bool LostPhone { get; init; }
+        public CaptureStatus? InterruptedCapture { get; init; }
         public int PendingReview => ReviewList.Count(row => row.State == "待判");
         public int PendingAdoption => ReviewList.Count(row => row.State == "待采用");
     }
@@ -73,6 +75,23 @@ public sealed partial class TimingHub
         return new(state, Array.AsReadOnly(confirmed), RequiredNativeFiles.Length, queue);
     }
 
+    // The replay selection can refer to an unrelated recording. Follow the interrupted
+    // capture by ID, even if it was recorded without a competition heat.
+    private string? disconnectedPhone;
+    private readonly Dictionary<string,NativeCaptureState> interruptedTakes = new();
+
+    private CaptureStatus? InterruptedStatus(long now)
+    {
+        if (disconnectedPhone == null) return null;
+        foreach (var take in interruptedTakes.Values.ToArray())
+        {
+            var upload=NativeUploadView(take.CaptureId,take.DeviceId,take.SessionId,take.State=="saved",now);
+            if (upload.State!="confirmed") return new(take.CaptureId,take.State,upload);
+            interruptedTakes.Remove(take.CaptureId);
+        }
+        return null;
+    }
+
     public (JsonElement Snapshot, FieldStatus Status) DesktopRefresh(string? viewedHeatId, string? viewedRecordingId = null)
     {
         lock (gate) return (Snapshot(), ReadFieldStatus(viewedHeatId, viewedRecordingId));
@@ -99,7 +118,11 @@ public sealed partial class TimingHub
             return new(Engine.TimyOnline, !tokens.IsEmpty, Engine.OnlinePhone != null, Engine.SessionId, syncLabel, queue?.Length,
                 active?.Id, active?.Name, active?.State, capturing, viewed?.Id, viewed?.Name, replay,
                 active == null ? "尚无当前组" : Engine.ArmHeatBlock(active),
-                selected == null ? "请选择组次" : Engine.ArmHeatBlock(selected), ReviewListFor(viewed));
+                selected == null ? "请选择组次" : Engine.ArmHeatBlock(selected), ReviewListFor(viewed))
+            {
+                LostPhone = disconnectedPhone!=null && Engine.OnlinePhone==null,
+                InterruptedCapture = InterruptedStatus(now)
+            };
         }
     }
 

@@ -268,6 +268,16 @@ private final class BatchFixtureTrust: NSObject, URLSessionDelegate {
         try JSONEncoder().encode(persisted).write(to: initialOnly.appendingPathComponent("alignment-initial.json"))
         for folder in [take, initialOnly, unknown] { try Data([1, 2, 3]).write(to: folder.appendingPathComponent("recording.mp4")) }
         let uploader = NativeOriginalUploader(link: link, root: root, connected: { false })
+        // Simulate a reconnect while the same recording is visible via an alias.
+        uploader.activeRecordingFolder = root.appendingPathComponent("alias").appendingPathComponent(take.lastPathComponent)
+        uploader.paused = true
+        await uploader.recover()
+        await uploader.enqueue(take)
+        for file in ["transfer-job.json", "recovered-alignment.json"] {
+            precondition(!fileManager.fileExists(atPath: take.appendingPathComponent(file).path))
+        }
+        uploader.activeRecordingFolder = nil
+        uploader.paused = false
         await uploader.recover()
         for (folder, expected) in [(take, "checkpoint-prefix"), (initialOnly, "initial-only"), (unknown, "missing")] {
             let recovered = try NativeOriginalUploader.recoverAlignment(in: folder)!

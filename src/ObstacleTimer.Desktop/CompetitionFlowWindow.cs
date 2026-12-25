@@ -52,6 +52,45 @@ public partial class MainWindow
         catch (Exception error) { MessageBox.Show(this, error.Message, "模板保存失败"); }
     }
 
+    private bool ConfirmRoster(Athlete[] data,List<RosterImport.DivisionReview> reviews)
+    {
+        var empty=RosterImport.EmptyDivisions(picks.Select(p=>p.Athlete).Concat(data));
+        var summary=string.Join("　",data.GroupBy(a=>a.Division).Select(g=>$"{g.Key} {g.Count()} 人"));
+        if(empty.Length>0) summary+="\n"+string.Join("、",empty)+"无人报名，不生成场次。";
+        var panel=new StackPanel{Margin=new Thickness(20)};
+        panel.Children.Add(new TextBlock{Text=summary,TextWrapping=TextWrapping.Wrap});
+        if(reviews.Count>0)
+        {
+            panel.Children.Add(new TextBlock{Margin=new Thickness(0,14,0,6),TextWrapping=TextWrapping.Wrap,
+                Text=$"{reviews.Count} 人年龄推算与公示表不一致。按公示表组别导入，如需更正请取消并修改原表。"});
+            panel.Children.Add(new DataGrid{ItemsSource=reviews,IsReadOnly=true,AutoGenerateColumns=false,
+                ColumnWidth=new DataGridLength(1,DataGridLengthUnitType.Star),MinColumnWidth=110,
+                CanUserAddRows=false,MaxHeight=Math.Min(280,SystemParameters.WorkArea.Height*.36),
+                Columns={
+                    new DataGridTextColumn{Header="原表行号",Binding=new System.Windows.Data.Binding("Row")},
+                    new DataGridTextColumn{Header="姓名",Binding=new System.Windows.Data.Binding("Name")},
+                    new DataGridTextColumn{Header="公示组别（采用）",Binding=new System.Windows.Data.Binding("Listed")},
+                    new DataGridTextColumn{Header="年龄推算",Binding=new System.Windows.Data.Binding("Estimated")}
+                }});
+        }
+        panel.Children.Add(new TextBlock{Margin=new Thickness(0,12,0,8),Text="空号码将自动分配。取消后不写入选手。"});
+        var buttons=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};
+        var accept=new Button{Content=$"确认导入 {data.Length} 人",IsDefault=reviews.Count==0};
+        buttons.Children.Add(new Button{Content="取消",IsCancel=true,Style=(Style)FindResource("WorkspaceSecondaryButton")});
+        buttons.Children.Add(accept);
+        panel.Children.Add(buttons);
+        var dialog=new Window{Owner=this,ShowInTaskbar=false,Background=System.Windows.Media.Brushes.White,
+            Foreground=Foreground,FontFamily=FontFamily,FontSize=FontSize,Title="核对选手名单",Width=Math.Min(660,SystemParameters.WorkArea.Width*.92),
+            SizeToContent=SizeToContent.Height,WindowStartupLocation=WindowStartupLocation.CenterOwner,
+            MaxHeight=SystemParameters.WorkArea.Height*.92,Content=new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto}};
+        dialog.Resources.MergedDictionaries.Add(new ResourceDictionary
+        {
+            Source=new Uri("/ObstacleTimer;component/RaceWorkspaceStyles.xaml",UriKind.Relative)
+        });
+        accept.Click+=(_,_)=>dialog.DialogResult=true;
+        return dialog.ShowDialog()==true;
+    }
+
     private void ImportSheet(object sender,RoutedEventArgs args)
     {
         if (flights.Length>0)
@@ -65,11 +104,9 @@ public partial class MainWindow
         {
             var info=hub.ReadCompetitionInformation();
             var date=info.Date??DateOnly.FromDateTime(DateTime.Today);
-            var warnings=new List<int>();
-            var data=RosterImport.Read(file.FileName,picks.Select(p=>p.Athlete),date.Year-(date.Month<7?1:0),warnings);
-            var summary=string.Join("\n",data.GroupBy(a=>a.Division).Select(g=>$"{g.Key}　{g.Count()} 人"));
-            if(warnings.Count>0) summary+=$"\n\n{warnings.Count} 人出生日期与组别不符，保留表中组别。请核对第 {string.Join("、",warnings.Take(20))} 行"+(warnings.Count>20?"等。":"。");
-            if (MessageBox.Show(this,summary+"\n请核对号码，空号将自动分配。确认导入？","导入运动员",MessageBoxButton.OKCancel)!=MessageBoxResult.OK) return;
+            var reviews=new List<RosterImport.DivisionReview>();
+            var data=RosterImport.Read(file.FileName,picks.Select(p=>p.Athlete),date.Year-(date.Month<7?1:0),reviews:reviews);
+            if(!ConfirmRoster(data,reviews)) return;
             hub.ImportRoster(data);
             Refresh();
             WorkspaceTabs.SelectedItem=PlanningTab;
@@ -105,7 +142,7 @@ public partial class MainWindow
     private void RefreshFlight(JsonElement snapshot)
     {
         EmptyRosterActions.Visibility=picks.Count==0?Visibility.Visible:Visibility.Collapsed;
-        if (picks.Any(p=>p.Athlete.Division!="")) ShowTeams(snapshot.GetProperty("teams").Deserialize<MixedEntry[]>(Wire.Json)!);
+        if (reportInfo.SnowboardMixedTeam || picks.Any(p=>p.Athlete.Division!="")) ShowTeams(snapshot.GetProperty("teams").Deserialize<MixedEntry[]>(Wire.Json)!);
         var first=flights.Length==0;
         flights=snapshot.GetProperty("divisions").Deserialize<Division[]>(Wire.Json)!;
         if (flights.Length==0)

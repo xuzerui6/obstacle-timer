@@ -10,6 +10,12 @@ public sealed record MixedResult(MixedEntry Entry,TeamTime Qualifying,TeamTime? 
 
 public static class MixedRace
 {
+    // RaceRun retains microseconds. Never apply the individual qualification profile to a team.
+    public static string Seconds(long us) =>
+        (us / 1_000_000m).ToString("F6", System.Globalization.CultureInfo.InvariantCulture);
+
+    public static int FinalCount(IEnumerable<MixedResult> rows) => Math.Min(4,rows.Count(r=>r.Rank.HasValue));
+
     public static MixedSlot? Next(MixedEntry[] entries,IEnumerable<Heat> heats)
     {
         if(entries.Length==0 || entries.Any(t=>t.Group<1)) return null;
@@ -49,16 +55,20 @@ public static class MixedRace
                     pending=true;
                     return r.Start?.Source=="simulation"?"模拟":"待核对";
                 }
-                value=h.Profile.Round(us);
-                return h.Profile.Format(us);
+                value=us;
+                return Seconds(us);
             }
             string man=Leg(men,t.Man,out var a),woman=Leg(women,t.Woman,out var b);
             long? sum=a+b;
-            return new(man,woman,sum,sum.HasValue?men!.Profile.Format(sum.Value):pending?"—":"待裁定",pending);
+            bool dns=(man=="DNS" && (woman=="DNS" || b.HasValue)) || (woman=="DNS" && a.HasValue);
+            return new(man,woman,sum,sum.HasValue?Seconds(sum.Value):pending?"—":dns?"DNS":"待裁定",pending);
         }
         var rows=entries.Select(t=>new MixedResult(t,Time(t,false),t.FinalSeed>0?Time(t,true):null,null,null,false,false)).ToArray();
         bool ready=rows.All(r=>!r.Qualifying.Pending);
-        bool finished=rows.Count(r=>r.Final is {Pending:false})==4;
+        int finalists=rows.Count(r=>r.Final!=null);
+        bool finished=finalists>0 && rows.All(r=>r.Final?.Pending!=true);
+        // Only the agreed case is automatic. Other missing or disputed results require review.
+        bool singleDns=finished && finalists==4 && rows.Count(r=>r.Final?.TotalUs!=null)==3;
         return rows.Select(r=>
         {
             var q=r.Qualifying.TotalUs;
@@ -72,9 +82,10 @@ public static class MixedRace
                 overall=1+rows.Count(x=>x.Final?.TotalUs<f);
                 finalTie=rows.Count(x=>x.Final?.TotalUs==f)>1;
             }
+            if(singleDns && r.Final?.Total=="DNS") overall=4;
             if(finished && r.Final==null && rank.HasValue)
             {
-                overall=5+rows.Count(x=>x.Final==null && x.Qualifying.TotalUs<q);
+                overall=finalists+1+rows.Count(x=>x.Final==null && x.Qualifying.TotalUs<q);
                 finalTie=rows.Count(x=>x.Final==null && x.Qualifying.TotalUs==q)>1;
             }
             return r with {Rank=rank,Tie=tie,Overall=overall,FinalTie=finalTie};
@@ -91,7 +102,7 @@ public sealed partial class RaceEngine
         var existing=Heats.FirstOrDefault(h=>!h.Deleted && h.Mixed?.Age==age);
         var group=slot.Final?entries.Where(t=>t.FinalSeed>0).OrderBy(t=>t.FinalSeed).ToArray()
             :entries.Where(t=>t.Group==slot.Group).ToArray();
-        if(slot.Final && group.Length!=4) throw new DomainException("请核对四支决赛队");
+        if(slot.Final && (group.Length is <1 or >4)) throw new DomainException("请核对决赛队伍");
         var heat=PrepareHeat(group.Select(t=>slot.Women?t.Woman:t.Man),slot.Label,existing?.Profile??profile,phase:HeatPhase.MixedTeam);
         heat.Mixed=slot;
         return heat;
@@ -101,9 +112,10 @@ public sealed partial class RaceEngine
     {
         var entries=Teams.Where(t=>t.Age==age).ToArray();
         var rows=MixedRace.Results(entries,Heats,Runs);
-        if(ActiveHeat!=null || entries.Any(t=>t.FinalSeed>0) || rows.Any(r=>r.Qualifying.Pending) ||
-           men.Distinct().Count()!=4 || men.Length!=4 || rows.Count(r=>r.Rank!=null && men.Contains(r.Entry.Man))!=4)
-            throw new DomainException("请完成全部预赛并确认四支有效队伍");
+        int count=MixedRace.FinalCount(rows);
+        if(count==0 || ActiveHeat!=null || entries.Any(t=>t.FinalSeed>0) || rows.Any(r=>r.Qualifying.Pending) ||
+           men.Distinct().Count()!=count || men.Length!=count || rows.Count(r=>r.Rank!=null && men.Contains(r.Entry.Man))!=count)
+            throw new DomainException("请完成全部预赛，按有效成绩确认晋级名单（最多四队）");
         var cutoff=rows.Where(r=>men.Contains(r.Entry.Man)).Max(r=>r.Qualifying.TotalUs);
         if(rows.Any(r=>!men.Contains(r.Entry.Man) && r.Qualifying.TotalUs<cutoff))
             throw new DomainException("仅可在晋级线并列的队伍之间调整名单");
