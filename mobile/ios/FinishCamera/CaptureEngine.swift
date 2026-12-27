@@ -303,6 +303,13 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         if let blocked { startFailed(blocked); return }
         do {
             writer = try AVAssetWriter(url: folder.appendingPathComponent("recording.mp4"), fileType: .mp4)
+            // VT setup can exceed the 8.33 ms frame budget. Prepare before
+            // capture starts, then verify the real buffer dimensions on delivery.
+            let size = mode.dimensions
+            let portrait = captureOrientation == .portrait || captureOrientation == .portraitUpsideDown
+            videoWidth = Int(portrait ? size.height : size.width)
+            videoHeight = Int(portrait ? size.width : size.height)
+            encoder = try? NativeVideoEncoder(width: videoWidth, height: videoHeight, fps: mode.fps)
             writing = true; session.startRunning()
             guard session.isRunning else { throw failure("相机会话未能运行") }
             let active = mode.device.activeFormat
@@ -318,7 +325,7 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         }
     }
     private func startFailed(_ reason: String) {
-        writing = false; pendingStart = false; writer = nil
+        writing = false; pendingStart = false; writer = nil; encoder = nil
         DispatchQueue.main.async { self.recording = false; self.onError?(reason) }
     }
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
@@ -337,6 +344,12 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                 if abs(clientUs - monoUs()) > 5_000_000 { verified = false }
             } else { verified = false }
         } else { verified = false }
+        if encoder != nil && (videoWidth != CVPixelBufferGetWidth(image) || videoHeight != CVPixelBufferGetHeight(image)) {
+            guard pendingEncodes == 0 && firstPTS == nil else {
+                reportFailure("录像尺寸发生变化"); return
+            }
+            encoder = nil
+        }
         if encoder == nil {
             videoWidth = CVPixelBufferGetWidth(image); videoHeight = CVPixelBufferGetHeight(image)
             do { encoder = try NativeVideoEncoder(width: videoWidth, height: videoHeight, fps: mode.fps) }

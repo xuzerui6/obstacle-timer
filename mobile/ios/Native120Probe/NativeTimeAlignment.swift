@@ -126,6 +126,17 @@ struct NativeDeviceClock: Codable {
     let id: String, sessionId: String, deviceId: String, connectionId: String, source: String, raw: String
     let deviceTimeUs: Int64, hostUs: Int64
 }
+// Probe earlier during timed takes without relaxing any precision gates.
+enum NativeProbeSchedule {
+    static func delayNs(timed: Bool, recovering: Bool, ageUs: Double?) -> UInt64 {
+        guard timed else { return recovering ? 100_000_000 : 125_000_000 }
+        if recovering || (ageUs ?? Double.infinity) >= NativeClockPrecision.supportAge / 5 {
+            return 57_000_000
+        }
+        return 105_000_000
+    }
+}
+
 enum NativeSyncLimits {
     // Provisional windows and quality limits. Revisit with bench and device data.
     static let mapAgeUs: Int64 = 5_000_000

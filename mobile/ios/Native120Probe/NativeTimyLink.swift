@@ -160,8 +160,9 @@ struct NativeQueueEntry: Codable, Equatable {
         maintenance = Task { [weak self] in
             while !Task.isCancelled {
                 let recovering = self?.readiness == .slowLink || self?.readiness == .poorMap || self?.awaitingTiming == true
-                let needsSupport = self?.needsFreshSupport(now: monoUs()) == true
-                try? await Task.sleep(nanoseconds: needsSupport ? 62_500_000 : (recovering ? 100_000_000 : 125_000_000))
+                let timed = self?.archive != nil && self?.archive?.invalidFromClientUs == nil && self?.recordingOrderOnly == false
+                let age = self?.lastQualifiedSample.map { Double(monoUs()) - NativeClockPrecision.mid($0) }
+                try? await Task.sleep(nanoseconds: NativeProbeSchedule.delayNs(timed: timed, recovering: recovering, ageUs: age))
                 guard let self, !Task.isCancelled else { return }
                 if self.connected {
                     await self.sync()
@@ -235,7 +236,7 @@ struct NativeQueueEntry: Codable, Equatable {
         guard persistent, let folder = usbDocuments else { return }
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            var value: [String: Any] = ["version": 1, "deviceId": deviceID, "appVersion": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.5.14",
+            var value: [String: Any] = ["version": 1, "deviceId": deviceID, "appVersion": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.5.15",
                                         "connected": connected && credentials?.usb != nil]
             if let usb = credentials?.usb {
                 value["bootstrapId"] = usb.bootstrapId; value["computerId"] = usb.computerId; value["sessionId"] = usb.sessionId
@@ -385,7 +386,7 @@ struct NativeQueueEntry: Codable, Equatable {
                 lastQualifiedSample = sample
             }
             samples.append(sample)
-            samples = Array(samples.filter { received - $0.t4 <= NativeSyncLimits.historyUs }.suffix(640))
+            samples = Array(samples.filter { received - $0.t4 <= NativeSyncLimits.historyUs }.suffix(1200))
             if let map = NativeClockMap.make(session: sessionID, samples: NativeClockMap.fitInput(samples, now: received), now: received, epoch: clockEpoch) {
                 // A sliding bucket boundary can temporarily lose a fit point.
                 // Never refresh the previous proof's timestamp or archive it twice.
@@ -443,11 +444,6 @@ struct NativeQueueEntry: Codable, Equatable {
             now >= lastReceivedUs && now - lastReceivedUs <= NativeSyncLimits.connectionAgeUs,
             session: sessionID, timyOnline: timyOnline, map: latestMap, anchor: latestClock, now: now,
             allowSimulation: !persistent)
-    }
-    private func needsFreshSupport(now: Int64) -> Bool {
-        guard let archive, archive.invalidFromClientUs == nil, !recordingOrderOnly,
-              let sample = lastQualifiedSample else { return false }
-        return Double(now) - NativeClockPrecision.mid(sample) >= NativeClockPrecision.supportAge / 2
     }
     private func logSync(_ event: String, now: Int64) {
         guard archive != nil, !recordingOrderOnly else { return }
@@ -582,13 +578,16 @@ struct NativeQueueEntry: Codable, Equatable {
         }
     }
     private func sync() async {
-        guard socket != nil, !sessionID.isEmpty else { return }
-        let id = UUID().uuidString, sent = monoUs(); pending[id] = sent
-        pending = pending.filter { sent - $0.value <= NativeSyncLimits.mapAgeUs }
+        guard let socket, !sessionID.isEmpty else { return }
+        let now = monoUs()
+        pending = pending.filter { now - $0.value <= NativeSyncLimits.mapAgeUs }
+        // Both strings are locally generated UUIDs. Prepare before measuring RTT.
+        let id = UUID().uuidString
+        let prefix = #"{"type":"sync","data":{"id":"\#(id)","clockEpoch":"\#(clockEpoch)","t1":"#
+        let sent = monoUs()
+        pending[id] = sent
         do {
-            let data = try JSONSerialization.data(withJSONObject: ["type": "sync", "data": ["id": id, "t1": sent, "clockEpoch": clockEpoch]])
-            // The v4 server accepts JSON text WebSocket messages, not binary.
-            try await socket?.send(.string(String(decoding: data, as: UTF8.self)))
+            try await socket.send(.string(prefix + String(sent) + "}}"))
         } catch { status = "同步发送失败，等待重连；原片继续保存" }
     }
     func reportLifecycleIssue(_ text: String) { status = text }
