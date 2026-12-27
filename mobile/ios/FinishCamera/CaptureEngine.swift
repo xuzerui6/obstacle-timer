@@ -121,6 +121,12 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     private var firstPTS: CMTime?
     private var verified = true
     private var dropped = 0
+    private var cameraDrops = 0
+    private var dropReasons: [String: Int] = [:]
+    private var firstSourceUs: [Int64] = []
+    private var firstArrivalUs: [Int64] = []
+    private var firstWriterSetupUs: Int64?
+    private var formatIndex: Int?
     private var captureStart: Int64 = 0
     private var captureEnd: Int64 = 0
     private var configuration: CaptureConfiguration?
@@ -148,7 +154,7 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         } else { allExposureReadbacksLocked = false }
         guard fingerprint["formatId"] == nil else { return }
         let dimensions = CMVideoFormatDescriptionGetDimensions(active.formatDescription)
-        let formatIndex = device.formats.firstIndex { $0 == active }
+        let formatIndex = active == mode.format ? self.formatIndex : device.formats.firstIndex { $0 == active }
         if let formatIndex {
             let subtype = CMFormatDescriptionGetMediaSubType(active.formatDescription)
             fingerprint["formatId"] = "\(device.deviceType.rawValue):\(formatIndex):\(subtype):\(dimensions.width)x\(dimensions.height)"
@@ -239,6 +245,9 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                 self.allExposureReadbacksLocked = true
                 self.configuration = nil; self.acquisition = CaptureCadence(); self.written = CaptureCadence()
                 self.lastCadenceReportUs = 0
+                self.cameraDrops = 0; self.dropReasons = [:]
+                self.firstSourceUs = []; self.firstArrivalUs = []; self.firstWriterSetupUs = nil
+                self.formatIndex = mode.device.formats.firstIndex { $0 == mode.format }
                 self.firstPTS = nil; self.input = nil; self.sourcePTS = []; self.captureTimes = []; self.dropped = 0; self.verified = true; self.muxFailed = false
                 self.session.beginConfiguration()
                 configuring = true
@@ -271,7 +280,13 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                     }
                 }
                 mode.device.unlockForConfiguration()
-                let output = AVCaptureVideoDataOutput(); output.alwaysDiscardsLateVideoFrames = true
+                let output = AVCaptureVideoDataOutput()
+                // This output records originals. The first MP4 writer setup may
+                // occupy more than one 120 Hz period on this serial queue.
+                // Let AVFoundation buffer late frames in its finite pool instead
+                // of replacing them with the latest preview frame. Keep the
+                // encoder backlog limit and surface any real pool exhaustion.
+                output.alwaysDiscardsLateVideoFrames = false
                 output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange]
                 output.setSampleBufferDelegate(self, queue: self.queue)
                 guard self.session.canAddOutput(output) else { throw failure("该模式无法输出视频帧") }
@@ -330,10 +345,13 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     }
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard writing, let mode = mode, let writer = writer, CMSampleBufferDataIsReady(sampleBuffer), let image = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        let arrivalUs = monoUs()
         observeCamera(mode, connection: connection)
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         guard let ptsUs = MediaFrameIndex.microseconds(pts) else { reportFailure("相机帧时间戳无效，已保留原片"); return }
-        let arrivalUs = monoUs()
+        if firstSourceUs.count < 12 {
+            firstSourceUs.append(ptsUs); firstArrivalUs.append(arrivalUs)
+        }
         acquisition.observe(ptsUs: ptsUs, arrivalUs: arrivalUs)
         publishCadence(now: arrivalUs)
         var clientUs = arrivalUs
@@ -379,12 +397,14 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         let pts = CMSampleBufferGetPresentationTimeStamp(sample)
         guard let format = CMSampleBufferGetFormatDescription(sample), CMSampleBufferDataIsReady(sample) else { dropped += 1; return }
         if firstPTS == nil {
+            let setupUs = monoUs()
             let input = AVAssetWriterInput(mediaType: .video, outputSettings: nil, sourceFormatHint: format)
             input.expectsMediaDataInRealTime = true; input.mediaTimeScale = 1_000_000
             guard writer.canAdd(input) else { reportFailure("无法保存压缩原片"); return }
             writer.add(input); self.input = input
             guard writer.startWriting() else { reportFailure(writer.error?.localizedDescription ?? "原片封装启动失败"); return }
             writer.startSession(atSourceTime: pts); firstPTS = pts
+            firstWriterSetupUs = monoUs() - setupUs
         }
         guard let input, input.isReadyForMoreMediaData else { dropped += 1; reportFailure("原片封装过载，已停止以保留完整帧链；请检查原片"); return }
         guard input.append(sample) else { reportFailure(writer.error?.localizedDescription ?? "原片保存失败"); return }
@@ -411,7 +431,12 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         let acquisition = self.acquisition, written = self.written
         DispatchQueue.main.async { onCadence(acquisition, written) }
     }
-    func captureOutput(_ output: AVCaptureOutput, didDrop sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) { dropped += 1 }
+    func captureOutput(_ output: AVCaptureOutput, didDrop sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        dropped += 1; cameraDrops += 1
+        let reason = CMGetAttachment(sampleBuffer, key: kCMSampleBufferAttachmentKey_DroppedFrameReason,
+                                     attachmentModeOut: nil) as? String ?? "unknown"
+        dropReasons[reason, default: 0] += 1
+    }
     private func reportFailure(_ text: String) {
         guard !muxFailed else { return }; muxFailed = true; verified = false
         DispatchQueue.main.async {
@@ -455,6 +480,12 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                             "cameraMappingVerified": self.verified,
                             "startClientUs": self.captureStart, "endClientUs": self.captureEnd,
                             "acquisitionCadence": self.acquisition.metadata, "writtenCadence": self.written.metadata]
+                        evidence["startupCapture"] = [
+                            "sourcePtsUs": self.firstSourceUs, "arrivalUs": self.firstArrivalUs,
+                            "writerSetupUs": self.firstWriterSetupUs ?? -1,
+                            "cameraDrops": self.cameraDrops, "cameraDropReasons": self.dropReasons,
+                            "downstreamDrops": self.dropped - self.cameraDrops
+                        ] as [String: Any]
                         if let configuration = self.configuration { evidence["cameraConfigurationReadback"] = configuration.metadata }
                         self.fingerprint["exposureMode"] = self.allExposureReadbacksLocked && self.minExposureUs != nil ? "locked" : "measured-unlocked"
                         self.fingerprint["minimumExposureUs"] = self.minExposureUs

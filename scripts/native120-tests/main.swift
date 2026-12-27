@@ -15,4 +15,14 @@ check(FrameRateReport(pts: [], dropped: 0).averageFPS == nil, "empty input has n
 check(!FrameRateReport(pts: [100, 0], dropped: 0).meets120CaptureCheck, "reversed clock timestamps cannot pass")
 check(!FrameRateReport(pts: pts, dropped: nil).meets120CaptureCheck, "recovered recordings with unknown capture drops cannot pass")
 check(!FrameRateReport(pts: [Int64.min, Int64.max], dropped: 0).orderedPTS, "overflowing timestamp spans are rejected without trapping")
-print("11 native capture statistics checks passed; synthetic data only")
+// A short stall at startup must not be hidden by a long regular tail.
+let longTake = (0..<6135).map { Int64($0) * 8337 }
+let intact = FrameRateReport(pts: longTake, dropped: 0)
+check(intact.meets120CaptureCheck && intact.frames == 6135, "retain all original frames after delayed delivery")
+var missingSecond = longTake
+missingSecond.remove(at: 1)
+let startupGap = FrameRateReport(pts: missingSecond, dropped: 0)
+check(startupGap.maximumGapUs == 16674 && !startupGap.meets120CaptureCheck, "reject missing second frame even without a drop callback")
+missingSecond.remove(at: 1)
+check(!FrameRateReport(pts: missingSecond, dropped: 2).meets120CaptureCheck, "reject two missing startup frames")
+print("14 native capture statistics checks passed; synthetic data only")
