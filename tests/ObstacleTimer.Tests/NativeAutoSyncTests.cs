@@ -83,6 +83,22 @@ internal static class NativeAutoSyncTests
         var poisonedFit = NativeAutoSync.Estimate(poisoned, tightNow)!;
         check(NativeClockPrecision.Check(poisonedFit, tightNow, tightNow, "fixture-epoch") != null,
             "one over-budget bucket is excluded from qualified points instead of poisoning the map");
+        // At the observed 933.22 ms support age, the old fit expires before
+        // the midpoint of a 200 ms pause. Test the desktop evidence gates on
+        // both sides of the overlap, including a stale-only recovery attempt.
+        long edge=tightNow+932_720;
+        var oldFit=NativeAutoSync.Estimate(tight,edge)!;
+        var last=tight[^1];
+        long delta=edge+200_000-tightNow;
+        var resumed=last with {Id="resumed", T1=last.T1+delta, T2=last.T2+delta+91,
+            T3=last.T3+delta+91, T4=last.T4+delta};
+        var newFit=NativeAutoSync.Estimate([..tight[1..],resumed],resumed.T4)!;
+        check(NativeClockPrecision.Check(oldFit,edge,edge,"test")!=null &&
+              NativeClockPrecision.Check(oldFit,edge,edge+100_000,"test")==null &&
+              NativeClockPrecision.Check(newFit,resumed.T4,edge,"test")!=null &&
+              NativeClockPrecision.Check(newFit,resumed.T4,edge+100_000,"test")!=null &&
+              NativeClockPrecision.Check(oldFit,edge,resumed.T4,"test")==null,
+              "933ms recovery needs fresh measured support, not an extended old clock");
         var minus = NativeAutoSync.Estimate(Enumerable.Range(0, 120).Select(i => Sample(i, -125)), now)!;
         check(minus.DriftState == "tracking" && Math.Abs(minus.DriftPpm + 125) < .1,
             "negative drift and fractional sample offsets remain numerically stable");

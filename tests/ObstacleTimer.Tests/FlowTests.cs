@@ -277,6 +277,36 @@ internal static class FlowTests
             mixed.ConfirmTeamFinal("甲组",["m0","m1","m2","m4"]);
             var qualifier=mixed.Engine.Heats.First();
             reject(()=>mixed.ReopenHeat(qualifier.Id,qualifier.Version,"test"),"locked preliminary after advancement");
+            reject(()=>mixed.RepeatMixed(qualifier.Id,qualifier.Version),"locked preliminary cannot be rerun");
+            var oldHeat=mixed.Engine.ActiveHeat!;
+            reject(()=>mixed.RepeatMixed(oldHeat.Id,oldHeat.Version),"must start before rerun");
+            oldHeat=mixed.Engine.ActiveHeat!;
+            oldHeat.Start=TimyParser.Parse("0001 C0 12:00:00.0000 00","device","wire",1000)!;
+            oldHeat.State=HeatState.Running;
+            oldHeat.RecordingLive=true;
+            oldHeat.RecordingId="original-clip";
+            oldHeat.Finishes.Add(new FinishEvent{Impulse=TimyParser.Parse("0001 C1M 12:00:03.2100 00","device","wire",3211000)!});
+            var retained=mixed.Engine.Members(oldHeat).First();
+            retained.Start=oldHeat.Start;
+            retained.State=RunState.Confirmed;
+            retained.Revisions.Add(new ResultRevision(1,Wire.Id(),"confirmed",3210000L,null,null,"original-clip","test",DateTimeOffset.UtcNow));
+            reject(()=>mixed.RepeatMixed(oldHeat.Id,oldHeat.Version),"keep recording safe during rerun");
+            oldHeat=mixed.Engine.ActiveHeat!;
+            oldHeat.RecordingLive=false;
+            oldHeat.RecordingStopped=true;
+            var before=oldHeat.Version;
+            reject(()=>mixed.RepeatMixed(oldHeat.Id,before+1),"reject stale rerun");
+            var replacement=mixed.RepeatMixed(oldHeat.Id,before);
+            var fresh=mixed.Engine.GetHeat(replacement);
+            check(fresh.ReplacesHeatId==oldHeat.Id && fresh.Start==null && fresh.Finishes.Count==0 &&
+                fresh.Profile==oldHeat.Profile && fresh.RecordingId=="" &&
+                mixed.Engine.Members(fresh).Select(r=>r.Athlete.Id).SequenceEqual(mixed.Engine.Members(oldHeat).Select(r=>r.Athlete.Id)) &&
+                mixed.Engine.Members(fresh).All(r=>r.ElapsedUs==null && !oldHeat.RunIds.Contains(r.Id)),
+                "fresh mixed rerun keeps order and profile only");
+            reject(()=>mixed.RepeatMixed(oldHeat.Id,before),"reject duplicate rerun");
+            var liveRepeat=ObstacleTimer.Live.Scoreboard.Project("test","test",mixed.Engine.Athletes,mixed.Engine.Heats,mixed.Engine.Runs,[],mixed.Engine.Teams.ToArray()).Flights.Single();
+            check(liveRepeat.Stage.Contains("重跑") && liveRepeat.Done==4 && liveRepeat.Total==6 &&
+                liveRepeat.Results.First().Rows.All(row=>row[2]=="待确认"),"live ignores superseded time and counts slot once");
             Finish(true,false,1);
             check(Board().All(r=>r.Overall==null),"no overall before women final");
             Finish(true,true,1);
@@ -288,7 +318,12 @@ internal static class FlowTests
         try
         {
             var engine=loaded.Engine;
-            check(engine.Heats.Count(h=>h.Mixed!=null)==6 && MixedRace.Results(engine.Teams.ToArray(),engine.Heats,engine.Runs)[0].Entry.Man=="m4","mixed ranking survives restart");
+            var archive=engine.Heats.Single(h=>h.ReplacedByHeatId!=null);
+            check(archive.RecordingId=="original-clip" && archive.Finishes.Count==1 &&
+                engine.GetHeat(archive.ReplacedByHeatId!).ReplacesHeatId==archive.Id &&
+                engine.Members(archive).First().ElapsedUs==3210000L,"original score, STOP and recording survive restart");
+            reject(()=>loaded.ReopenHeat(archive.Id,archive.Version,"test"),"archived group stays read-only");
+            check(engine.Heats.Count(h=>h.Mixed!=null)==7 && MixedRace.Results(engine.Teams.ToArray(),engine.Heats,engine.Runs)[0].Entry.Man=="m4","mixed ranking survives restart");
         }
         finally{loaded.DisposeAsync().AsTask().GetAwaiter().GetResult();}
         var sbx=new TimingHub(Path.Combine(dir,"two-runs"),38029,true);

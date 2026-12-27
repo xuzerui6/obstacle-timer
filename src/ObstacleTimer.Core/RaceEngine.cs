@@ -10,7 +10,8 @@ public sealed partial class RaceEngine(string sessionId, Func<long>? now = null)
     public string? OnlinePhone { get; set; }
     public List<Athlete> Athletes { get; } = [];
     public List<RaceRun> Runs { get; } = [];
-    public RaceRun? Active => Runs.LastOrDefault(r => !r.HeatDeleted && !r.IsTerminal);
+    private bool Superseded(RaceRun r) => r.HeatId != null && Heats.Any(h => h.Id == r.HeatId && h.ReplacedByHeatId != null);
+    public RaceRun? Active => Runs.LastOrDefault(r => !r.HeatDeleted && !r.IsTerminal && !Superseded(r));
 
     public RaceRun Prepare(string athleteId)
     {
@@ -150,7 +151,7 @@ public sealed partial class RaceEngine(string sessionId, Func<long>? now = null)
     }
 
     public IEnumerable<RaceRun> Ranking() => Runs.Where(r => !r.HeatDeleted && (r.TimingMethod is "timy-device" or "camera-primary") && r.State == RunState.Confirmed &&
-        r.ElapsedUs.HasValue && r.Start?.Source != "simulation").OrderBy(r => r.Profile!.Round(r.ElapsedUs!.Value));
+        r.ElapsedUs.HasValue && r.Start?.Source != "simulation" && !Superseded(r)).OrderBy(r => r.Profile!.Round(r.ElapsedUs!.Value));
     public RaceRun Get(string id) => Runs.SingleOrDefault(r => r.Id == id) ?? throw new DomainException("场次不存在");
     private static void RequirePhone(RaceRun run, string deviceId)
     {

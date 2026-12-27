@@ -71,6 +71,7 @@ public sealed partial class TimingHub
                     clock.AlignmentReceipt != store.EvidenceHash("native-" + id, "alignment", id))
                     return ZeroError(412, "evidence-precondition", "原片时间记录已更新，请重试原请求");
                 var recording = ReadNative(id);
+                if (recording.HeatId is {} prior && Engine.GetHeat(prior).ReplacedByHeatId!=null) return ZeroError(409,"heat-replaced","已重跑，原组时间基准只读");
                 if (recording.HeatId is {} deletedId && Engine.GetHeat(deletedId).Deleted) return ZeroError(410,"heat-deleted","本组已删除，请先恢复");
                 var latest = store.NativeRows<NativeVideoZero>("nativeVideoZero", id).MaxBy(row => row.Version);
                 int version = latest?.Version ?? 0;

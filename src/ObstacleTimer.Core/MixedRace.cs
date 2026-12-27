@@ -21,7 +21,7 @@ public static class MixedRace
         if(entries.Length==0 || entries.Any(t=>t.Group<1)) return null;
         string age=entries[0].Age;
         bool final=entries.Any(t=>t.FinalSeed>0);
-        var existing=heats.Where(h=>!h.Deleted && h.Mixed?.Age==age).Select(h=>h.Mixed).ToHashSet();
+        var existing=heats.Where(h=>!h.Deleted && h.ReplacedByHeatId==null && h.Mixed?.Age==age).Select(h=>h.Mixed).ToHashSet();
         int[] groups=final?[1]:entries.Select(t=>t.Group).Distinct().Order().ToArray();
         return (from women in new[]{false,true} from number in groups
                 select new MixedSlot(age,number,women,final)).FirstOrDefault(s=>!existing.Contains(s));
@@ -30,7 +30,7 @@ public static class MixedRace
     public static MixedResult[] Results(MixedEntry[] entries,IEnumerable<Heat> heats,IEnumerable<RaceRun> runs)
     {
         if(entries.Length==0) return [];
-        var stages=heats.Where(h=>!h.Deleted && h.Mixed?.Age==entries[0].Age).ToDictionary(h=>h.Mixed!);
+        var stages=heats.Where(h=>!h.Deleted && h.ReplacedByHeatId==null && h.Mixed?.Age==entries[0].Age).ToDictionary(h=>h.Mixed!);
         var stageIds=stages.Values.Select(h=>h.Id).ToHashSet();
         var scores=runs.Where(r=>!r.HeatDeleted && r.HeatId!=null && stageIds.Contains(r.HeatId))
             .ToLookup(r=>(r.HeatId,r.Athlete.Id));
@@ -99,13 +99,46 @@ public sealed partial class RaceEngine
     {
         var entries=Teams.Where(t=>t.Age==age).ToArray();
         var slot=MixedRace.Next(entries,Heats)??throw new DomainException("请核对抽签、晋级名单或最终成绩");
-        var existing=Heats.FirstOrDefault(h=>!h.Deleted && h.Mixed?.Age==age);
+        var existing=Heats.FirstOrDefault(h=>!h.Deleted && h.ReplacedByHeatId==null && h.Mixed?.Age==age);
         var group=slot.Final?entries.Where(t=>t.FinalSeed>0).OrderBy(t=>t.FinalSeed).ToArray()
             :entries.Where(t=>t.Group==slot.Group).ToArray();
         if(slot.Final && (group.Length is <1 or >4)) throw new DomainException("请核对决赛队伍");
         var heat=PrepareHeat(group.Select(t=>slot.Women?t.Woman:t.Man),slot.Label,existing?.Profile??profile,phase:HeatPhase.MixedTeam);
         heat.Mixed=slot;
         return heat;
+    }
+
+    public Heat RepeatMixed(string id, int version)
+    {
+        var old = EditableHeat(id, version);
+        if (old.Phase != HeatPhase.MixedTeam || old.Mixed is not {} slot || old.Start == null)
+            throw new DomainException("仅已起跑的混合团体组次可以重跑");
+        if (ActiveHeat is {} active && active != old)
+            throw new DomainException("请先处理当前采集组，再安排其他组重跑");
+        if (old.RecordingLive || !old.RecordingStopped)
+            throw new DomainException("请先停止录像，等待手机保存原片");
+        var members = Members(old).ToArray();
+        int attempt = Heats.Count(h => h.Mixed == slot);
+        var originalState = old.State;
+        // PrepareHeat requires an empty capture slot. Restore it on validation
+        // failure even when used without the desktop transaction.
+        old.State = HeatState.Closed;
+        Heat repeat;
+        try
+        {
+            repeat = PrepareHeat(members.Select(r => r.Athlete.Id), $"{slot.Label} · 重跑 {attempt}",
+                old.Profile, old.RequireRecordingBeforeStart, phase: HeatPhase.MixedTeam);
+        }
+        catch { old.State = originalState; throw; }
+        repeat.Mixed = slot;
+        repeat.ReplacesHeatId = old.Id;
+        old.ReplacedByHeatId = repeat.Id;
+        old.AcceptingFinishes = false;
+        old.Version++;
+        foreach (var run in members.Where(r => !r.IsTerminal)) run.State = RunState.Pending;
+        Audit(old, "mixedSuperseded", $"保留原片和原成绩，仅统计重跑组 {repeat.Id}");
+        Audit(repeat, "mixedRepeat", $"重新计时，原组 {old.Id}");
+        return repeat;
     }
 
     public void ConfirmMixed(string age,string[] men)

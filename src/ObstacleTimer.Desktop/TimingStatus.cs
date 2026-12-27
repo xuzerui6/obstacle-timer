@@ -130,7 +130,7 @@ public sealed partial class TimingHub
     private IReadOnlyList<ReviewTodo> ReviewListFor(Heat? heat)
     {
         var todo = new List<ReviewTodo>();
-        if (heat == null || heat.Deleted || heat.Phase == HeatPhase.Qualification) return todo.AsReadOnly();
+        if (heat == null || heat.Deleted || heat.ReplacedByHeatId!=null || heat.Phase == HeatPhase.Qualification) return todo.AsReadOnly();
         foreach (var runner in Engine.Members(heat))
         {
             if (runner.State is RunState.Dns or RunState.Dnf or RunState.Dsq or RunState.Cancelled) continue;

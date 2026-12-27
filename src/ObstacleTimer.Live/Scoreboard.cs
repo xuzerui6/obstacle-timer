@@ -144,7 +144,7 @@ public static class Scoreboard
         foreach(var age in teams.Where(t=>t.Group>0).GroupBy(t=>t.Age))
         {
             var entries=age.ToArray();
-            var rounds=heats.Values.Where(h=>h.Mixed?.Age==age.Key).ToArray();
+            var rounds=heats.Values.Where(h=>h.ReplacedByHeatId==null && h.Mixed?.Age==age.Key).ToArray();
             var current=rounds.FirstOrDefault(h=>h.State!=HeatState.Closed);
             var next=MixedRace.Next(entries,rounds);
             var rows=MixedRace.Results(entries,rounds,runs);
@@ -172,7 +172,7 @@ public static class Scoreboard
                 results.Insert(0,new("团体总排名",["排名","男 / 女号","成绩依据","总用时"],rows.Select(r=>new[]{
                     r.FinalTie?"待裁定":r.Overall?.ToString()??"—",Bib(r.Entry.Man)+" / "+Bib(r.Entry.Woman),
                     r.Final==null?"预赛":"决赛",(r.Final??r.Qualifying).Total}).ToList()));
-            var stage=current?.Mixed?.Label ?? next?.Label ?? (!seeded?"等待确认入围":rows.Any(r=>r.Final?.Pending==true)?"等待确认":"比赛结束");
+            var stage=current?.ReplacesHeatId!=null ? current.Mixed!.Label+" · 重跑" : current?.Mixed?.Label ?? next?.Label ?? (!seeded?"等待确认入围":rows.Any(r=>r.Final?.Pending==true)?"等待确认":"比赛结束");
             flights.Add(new(age.Key+" · 混合团体",stage,rounds.Count(h=>h.State==HeatState.Closed),
                 entries.Select(t=>t.Group).Distinct().Count()*2+(seeded?2:0),current!=null,starts,results,[]));
         }
