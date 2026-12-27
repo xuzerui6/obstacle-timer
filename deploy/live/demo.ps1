@@ -8,7 +8,7 @@ $r=Invoke-WebRequest ($root+'snapshot') -MaximumRedirection 0 -TimeoutSec 12 -Me
 if($r.StatusCode -ne 204){throw 'publish failed'}
 (Invoke-RestMethod ($root+'snapshot')).name
 (Invoke-WebRequest $root).StatusCode
-Add-Type -Path "$PSScriptRoot/../../artifacts/windows-0.7.17/QRCoder.dll"
+Add-Type -Path "$PSScriptRoot/../../artifacts/windows-0.7.18/QRCoder.dll"
 $qr=[QRCoder.QRCodeGenerator]::new()
 $data=$qr.CreateQrCode($root,[QRCoder.QRCodeGenerator+ECCLevel]::M)
 [IO.File]::WriteAllBytes("$PSScriptRoot/../../artifacts/live-demo.png",[QRCoder.PngByteQRCode]::new($data).GetGraphic(8))

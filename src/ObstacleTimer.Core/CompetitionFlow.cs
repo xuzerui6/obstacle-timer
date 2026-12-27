@@ -171,6 +171,8 @@ public sealed partial class RaceEngine
     public List<Division> Divisions { get; set; } = [];
     private void EnsureScheduleEditable(string id)
     {
+        if (GetHeat(id).ReplacedByHeatId != null)
+            throw new DomainException("本组已安排重跑，原记录只读，请选择重跑组");
         if (GetHeat(id).Mixed is {Final:false} slot && Teams.Any(t=>t.Age==slot.Age && t.FinalSeed>0))
             throw new DomainException("预赛已用于团体晋级，不能直接改写");
         if (Divisions.Any(d=>d.Seeds.Length>0 && (d.Qualifiers.Contains(id) ||

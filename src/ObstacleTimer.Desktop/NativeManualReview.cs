@@ -55,7 +55,7 @@ public sealed partial class TimingHub
                 if(heat?.Deleted==true)return Results.Json(new{error="本组已删除；原片保留，请先在管理组次中恢复"},Wire.Json,statusCode:410);
                 return Results.Json(new{recordingId=id,members=heat==null?[]:Engine.Members(heat).Select(r=>new{runId=r.Id,bib=r.Athlete.Bib,name=r.Athlete.Name,status=r.State.ToString()}).ToArray(),
                     reviews=store.NativeRows<NativeManualReview>("nativeManualReview",id).ToArray(),heatId=heat?.Id,heatVersion=heat?.Version,reviewList=ReviewListFor(heat),
-                    scheduled=heat!=null && Engine.Divisions.Any(d=>d.Next?.HeatId==heat.Id),heatName=heat?.Name,phase=heat?.Phase,orderOnly=heat?.OrderOnly==true,
+                    scheduled=heat!=null && Engine.Divisions.Any(d=>d.Next?.HeatId==heat.Id),heatName=heat?.ReplacedByHeatId==null ? heat?.Name : heat.Name+"（重跑前 · 只读）",phase=heat?.Phase,orderOnly=heat?.OrderOnly==true,
                     startEventId=heat?.Start?.EventId,zeroId=store.NativeRows<NativeVideoZero>("nativeVideoZero",id).LastOrDefault()?.RequestId,
                     results=heat==null?[]:Engine.Members(heat).Select(r=>ManualRunView(r,heat,item)).ToArray()},Wire.Json);}
         });
@@ -99,6 +99,7 @@ public sealed partial class TimingHub
                             throw new DomainException("编排赛请按过线顺序点选并确认名次");
                         orderOnly = heat.OrderOnly;
                         if (orderOnly && request.ZeroId != null) throw new DomainException("PK 赛只记录名次，无需计时基准");
+                        if (heat.ReplacedByHeatId!=null) throw new DomainException("原组已重跑，只能回看");
                         if (heat.Deleted) throw new DomainException("本组已删除，请先恢复后保存新判读");
                         if (!Engine.Members(heat).Any(r => r.Id == request.RunId))
                             throw new DomainException("选手不属于该录像组次");
@@ -151,6 +152,7 @@ public sealed partial class TimingHub
                 await WriteReviewImageAsync(path, image, c.RequestAborted);
                 lock (gate)
                 {
+                    if (Engine.GetHeat(item.HeatId!).ReplacedByHeatId!=null) throw new DomainException("原组已重跑，只能回看");
                     if (Engine.GetHeat(item.HeatId!).Deleted) throw new DomainException("本组已删除，请先恢复后保存新判读");
                     // A different original can race for the global request ID.
                     if (store.NativeRows<NativeManualReview>("nativeManualReview", id: request.RequestId).Count != 0)

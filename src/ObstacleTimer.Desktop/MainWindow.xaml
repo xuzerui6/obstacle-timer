@@ -206,6 +206,7 @@
      <WrapPanel Grid.Column="2" VerticalAlignment="Center">
       <Button x:Name="ShowQualificationList" Content="资格赛排名与晋级" Click="OpenQualificationList" Visibility="Collapsed" />
       <Button x:Name="ArmButton" Content="进入待发令" Click="ArmGroup"  Padding="8,4" Margin="0,2,4,2" />
+      <Button x:Name="RepeatMixedButton" Content="本组重跑" Visibility="Collapsed" Click="RepeatMixedGroup" Style="{StaticResource WorkspaceSecondaryButton}" Padding="8,4" Margin="0,2,4,2" />
       <Button x:Name="CloseGroupButton" Content="结束本组" Click="CloseGroup" Style="{StaticResource WorkspaceSecondaryButton}"  Padding="8,4" Margin="0,2,4,2" />
       <Button x:Name="CancelGroupButton" Content="取消未发令组" Click="CancelGroup" Style="{StaticResource WorkspaceQuietButton}" />
      </WrapPanel>

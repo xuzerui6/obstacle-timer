@@ -428,7 +428,7 @@ public partial class MainWindow : Window
     private void ActionSelectionChanged(object sender,SelectionChangedEventArgs e){if(!refreshing)UpdateActionButtons();}
     private void UpdateActionButtons(){
         if(UseCameraButton==null)return;
-        var h=Current;bool reviewable=h is {Deleted:false};bool editable=reviewable&&h!.State!=HeatState.Closed;
+        var h=Current;bool reviewable=h is {Deleted:false, ReplacedByHeatId:null};bool editable=reviewable&&h!.State!=HeatState.Closed;
         var member=runs.FirstOrDefault(r=>r.Id==(MemberGrid.SelectedItem as ResultRow)?.Id);
         var runner=runs.FirstOrDefault(r=>r.Id==(VisionRunner.SelectedItem as ResultRow)?.Id);
         var finish=h?.Finishes.FirstOrDefault(f=>f.Id==(FinishGrid.SelectedItem as FinishRow)?.Id);
@@ -441,6 +441,10 @@ public partial class MainWindow : Window
         bool pkSelected = (HeatPhaseList.SelectedItem as PhaseChoice)?.Phase == HeatPhase.Knockout;
         PrecisionList.IsEnabled = RoundingList.IsEnabled = ProfileConfirmed.IsEnabled = !pkSelected;
         PrepareButton.Content = pkSelected ? "准备本组" : "准备出发";
+        RepeatMixedButton.Visibility=h?.Mixed!=null && h.Start!=null ? Visibility.Visible : Visibility.Collapsed;
+        RepeatMixedButton.Content=h?.ReplacedByHeatId!=null ? "原组只读" : "本组重跑";
+        RepeatMixedButton.IsEnabled=reviewable && h is {Mixed:not null, Start:not null, RecordingLive:false, RecordingStopped:true}
+            && (fieldStatus?.ActiveHeatId==null || fieldStatus.ActiveHeatId==h.Id);
         CloseGroupButton.IsEnabled=CloseGroupButton2.IsEnabled=editable && Flight?.Next?.HeatId!=h?.Id;
         CancelGroupButton.IsEnabled=Flight==null&&editable&&h!.Start==null&&(!h.OrderOnly||!h.RecordingLive&&!h.RecordingStopped);
         BindVisionButton.IsEnabled=editable&&available&&visual is {Ignored:false,RunId:null}&&runner!.VisionEventId==null;
@@ -455,7 +459,7 @@ public partial class MainWindow : Window
         DnsButton.IsEnabled=DnfButton.IsEnabled=DsqButton.IsEnabled=reviewable&&(qualification||member!=null);
         RestoreButton.IsEnabled=reviewable&&member!=null&&member.State is RunState.Dns or RunState.Dnf or RunState.Dsq or RunState.Cancelled;
         SwapButton.IsEnabled=reviewable&&MemberGrid.SelectedItems.Count==2;
-        ReopenButton.IsEnabled=h?.State==HeatState.Closed&&fieldStatus?.ActiveHeatId == null;
+        ReopenButton.IsEnabled=reviewable&&h?.State==HeatState.Closed&&fieldStatus?.ActiveHeatId == null;
         RecordingLostButton.IsEnabled=editable&&!qualification;
         UpdateTimingGuide(h, finishMember, finish);
     }
@@ -555,13 +559,16 @@ public partial class MainWindow : Window
     private ResultRow[] Rows(IEnumerable<RaceRun> source, QualificationPlace[]? standings = null)
     {
         var data = source.ToArray();
+        var archived = heats.Where(h=>h.ReplacedByHeatId!=null).Select(h=>h.Id).ToHashSet();
+        var scoring = archived.Count==0 ? data : data.Where(r=>r.HeatId==null || !archived.Contains(r.HeatId)).ToArray();
         return data.Select((r, index) =>
         {
-            bool mixed=heats.Any(h=>h.Id==r.HeatId && h.Mixed!=null);
+            var heat=heats.FirstOrDefault(h=>h.Id==r.HeatId);
+            bool mixed=heat?.Mixed!=null;
             long? score = mixed ? r.ElapsedUs : r.ElapsedUs.HasValue ? r.Profile?.Round(r.ElapsedUs.Value) ?? r.ElapsedUs.Value : null;
             var nativeReview=hub.LatestNativeReview(r.Id);
-            string rank = (standings?[index].Rank ?? RaceEngine.RankOf(r, data))?.ToString(CultureInfo.InvariantCulture) ?? "—";
-            return new ResultRow(r.Id, r.HeatId == null ? "旧版估算" : heats.First(h => h.Id == r.HeatId).Name, rank, r.Athlete.Bib, r.Athlete.Name,
+            string rank = (standings?[index].Rank ?? RaceEngine.RankOf(r, scoring))?.ToString(CultureInfo.InvariantCulture) ?? "—";
+            return new ResultRow(r.Id, heat == null ? "旧版估算" : heat.Name + (heat.ReplacedByHeatId!=null ? "（重跑前）" : ""), heat?.ReplacedByHeatId!=null ? "—" : rank, r.Athlete.Bib, r.Athlete.Name,
                 StateName(r.State), mixed && r.ElapsedUs is long raw ? MixedRace.Seconds(raw) : r.ElapsedUs.HasValue ? r.Profile?.Format(r.ElapsedUs.Value) ?? (r.ElapsedUs.Value / 1_000_000m).ToString("F2") : "—",
                 r.Revision, r.Quality, (r.Reviews.Count+hub.NativeReviewCount(r.Id)).ToString(), score ?? long.MaxValue,
                 VideoTime(r), r.BackupElapsedUs.HasValue?(r.BackupElapsedUs.Value/1_000_000m).ToString("F4"):"—", DeltaTime(r),
@@ -635,6 +642,15 @@ public partial class MainWindow : Window
     private void HeatSelected(object s, SelectionChangedEventArgs e) { if (!refreshing && HeatList.SelectedItem is Heat h) { selectedHeat = h.Id; Refresh(); } }
     private void VisionHeatSelected(object s,SelectionChangedEventArgs e){if(!refreshing&&VisionHeatList.SelectedItem is Heat h){selectedHeat=h.Id;Refresh();}}
     private void ArmGroup(object s, RoutedEventArgs e) => Act(() => hub.ArmHeat(RequireHeat().Id));
+    private void RepeatMixedGroup(object sender, RoutedEventArgs args) => Act(() =>
+    {
+        var h = RequireHeat();
+        var names = string.Join("、", runs.Where(r=>r.HeatId==h.Id).Select(r=>$"{r.Athlete.Bib} {r.Athlete.Name}"));
+        var text = $"{h.Name}\n{names}\n\n保留本组原录像、计时记录和已有成绩，原组转为只读。仅本场重新计时，团体排名和直播改用新组，其他场次保持不变。\n\n确认准备重跑？";
+        if (MessageBox.Show(this, text, "混合团体 · 本组重跑", MessageBoxButton.YesNo,
+            MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        selectedHeat = hub.RepeatMixed(h.Id, h.Version);
+    });
     private void CloseGroup(object s, RoutedEventArgs e) => Act(() => {
         var h=RequireHeat();if(h.State==HeatState.Closed){MessageLabel.Text="本组已经结束";return;}
         int athletes=runs.Count(r=>r.HeatId==h.Id&&!r.IsTerminal),optical=h.Finishes.Count(f=>!f.Ignored&&f.RunId==null),visual=h.VisionEvents.Count(v=>!v.Ignored&&v.RunId==null);

@@ -24,6 +24,8 @@ public sealed class Heat
     public string FinishAuthority { get; set; } = "timy-device";
     public bool OrderOnly => Phase == HeatPhase.Knockout && FinishAuthority == "video-order";
     public MixedSlot? Mixed { get; set; }
+    public string? ReplacesHeatId { get; set; }
+    public string? ReplacedByHeatId { get; set; }
     public HeatPhase Phase { get; set; }
     public bool ClosedWithPending { get; set; }
     public string ClosureNote { get; set; } = "";
@@ -465,6 +467,7 @@ public sealed partial class RaceEngine
     public VideoReview SubmitReview(ReviewSubmission s, ManualTimingResult? timing = null)
     {
         var h = GetHeat(s.HeatId); var r = Get(s.RunId);
+        if (h.ReplacedByHeatId!=null) throw new DomainException("原组已重跑，只能回看");
         if (h.Deleted) throw new DomainException("本组已删除，请先恢复后保存判读");
         if (h.DeviceId != s.DeviceId || r.HeatId != h.Id || s.RecordingId != h.RecordingId || h.RecordingId.Length == 0)
             throw new DomainException("录像或选手归属不符");
