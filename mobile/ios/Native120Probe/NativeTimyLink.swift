@@ -160,7 +160,8 @@ struct NativeQueueEntry: Codable, Equatable {
         maintenance = Task { [weak self] in
             while !Task.isCancelled {
                 let recovering = self?.readiness == .slowLink || self?.readiness == .poorMap || self?.awaitingTiming == true
-                try? await Task.sleep(nanoseconds: recovering ? 100_000_000 : 125_000_000)
+                let needsSupport = self?.needsFreshSupport(now: monoUs()) == true
+                try? await Task.sleep(nanoseconds: needsSupport ? 62_500_000 : (recovering ? 100_000_000 : 125_000_000))
                 guard let self, !Task.isCancelled else { return }
                 if self.connected {
                     await self.sync()
@@ -234,7 +235,7 @@ struct NativeQueueEntry: Codable, Equatable {
         guard persistent, let folder = usbDocuments else { return }
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            var value: [String: Any] = ["version": 1, "deviceId": deviceID, "appVersion": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.5.13",
+            var value: [String: Any] = ["version": 1, "deviceId": deviceID, "appVersion": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.5.14",
                                         "connected": connected && credentials?.usb != nil]
             if let usb = credentials?.usb {
                 value["bootstrapId"] = usb.bootstrapId; value["computerId"] = usb.computerId; value["sessionId"] = usb.sessionId
@@ -373,6 +374,7 @@ struct NativeQueueEntry: Codable, Equatable {
                 if let before = lastQualifiedSample, NativeClockPrecision.isStep(before, sample) {
                     if !recordingOrderOnly, archive?.clockEpoch == clockEpoch {
                         awaitingTiming = false
+                        logSync("clock-step", now: received)
                         archive?.invalidate(at: before.t4, reason: "检测到手机与电脑时钟跳变")
                         evidenceWarning = "同步证据已中断：时钟跳变；原片继续保存"
                         checkpointIfDue(now: received, force: true)
@@ -442,6 +444,20 @@ struct NativeQueueEntry: Codable, Equatable {
             session: sessionID, timyOnline: timyOnline, map: latestMap, anchor: latestClock, now: now,
             allowSimulation: !persistent)
     }
+    private func needsFreshSupport(now: Int64) -> Bool {
+        guard let archive, archive.invalidFromClientUs == nil, !recordingOrderOnly,
+              let sample = lastQualifiedSample else { return false }
+        return Double(now) - NativeClockPrecision.mid(sample) >= NativeClockPrecision.supportAge / 2
+    }
+    private func logSync(_ event: String, now: Int64) {
+        guard archive != nil, !recordingOrderOnly else { return }
+        let entry = NativeSyncDiagnostic(atClientUs: now, event: event, state: String(describing: readiness),
+            previousMapUs: archive?.maps.last?.sampledClientUs, currentMapUs: latestMap?.sampledClientUs,
+            lastQualifiedUs: lastQualifiedSample?.t4, rttUs: latestMap?.rttUs, residualUs: latestMap?.fitResidualUs)
+        var log = archive?.syncDiagnostics ?? []
+        log.append(entry)
+        archive?.syncDiagnostics = Array(log.suffix(64))
+    }
     private func updateReadiness(now: Int64) {
         let state = recordingReadiness(now: now)
         if readiness != state { readiness = state }
@@ -460,12 +476,12 @@ struct NativeQueueEntry: Codable, Equatable {
                 if !confirmed {
                     archive?.maps.removeAll()
                     archive?.anchors.removeAll()
-                    if !awaitingTiming { awaitingTiming = true }
+                    if !awaitingTiming { logSync("waiting", now: now); awaitingTiming = true }
                     return
                 }
                 if let last = archive?.maps.last, now >= last.sampledClientUs,
                    Double(now - last.sampledClientUs) <= NativeClockPrecision.supportAge {
-                    if !awaitingTiming { awaitingTiming = true }
+                    if !awaitingTiming { logSync("waiting", now: now); awaitingTiming = true }
                     return
                 }
             default: break
@@ -479,6 +495,7 @@ struct NativeQueueEntry: Codable, Equatable {
                 return
             }
         }
+        if awaitingTiming { logSync("recovered", now: now) }
         if archive?.maps.last?.id != map.id { archive?.maps.append(map) }
         if archive?.anchors.last?.id != anchor.id { archive?.anchors.append(anchor) }
         if awaitingTiming { awaitingTiming = false }
@@ -495,6 +512,7 @@ struct NativeQueueEntry: Codable, Equatable {
     private func interruptEvidence(_ reason: String) {
         guard archive != nil, archive?.invalidFromClientUs == nil else { return }
         awaitingTiming = false
+        logSync(reason, now: monoUs())
         archive?.interrupt(reason: reason)
         evidenceWarning = "同步证据已中断：\(reason)；原片继续保存"
         checkpointIfDue(now: monoUs(), force: true)
@@ -603,6 +621,8 @@ struct NativeQueueEntry: Codable, Equatable {
         updateReadiness(now: monoUs())
         guard var archive, let folder = archiveFolder else { return nil }
         if awaitingTiming && !recordingOrderOnly && archive.invalidFromClientUs == nil {
+            logSync("stopped-while-waiting", now: monoUs())
+            archive.syncDiagnostics = self.archive?.syncDiagnostics
             archive.interrupt(reason: "停录时对时尚未恢复")
         }
         if archive.evidenceCompleteness == nil { archive.evidenceCompleteness = "finalized" }

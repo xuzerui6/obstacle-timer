@@ -56,6 +56,21 @@ do {
     check(!previous.overlaps(newEpoch), "cannot bridge a clock reset")
     let shifted = fitWindow(ticks.map { NativeSyncSample(id: $0.id, proof: $0.proof, t1: $0.t1, t2: $0.t2 + 600, t3: $0.t3 + 600, t4: $0.t4) })
     check(shifted.usable && !previous.overlaps(shifted), "reject independently good but inconsistent clocks")
+    // Reproduce 933 ms of aging support followed by a 200 ms recovery.
+    // Both fits cover the handoff, but old support expires before midpoint.
+    let edge = ticks.last!.t4 + 432_720
+    func probe(_ time: Int64, _ half: Int64, shift: Int64 = 0) -> NativeSyncSample {
+        NativeSyncSample(id: "edge-\(time)", proof: "test", t1: time - 2 * half,
+            t2: time - half + shift, t3: time - half + shift, t4: time)
+    }
+    let tail = ticks + [probe(edge, 1_200)]
+    let stale = fitWindow(tail)
+    let recovered = fitWindow(tail + [probe(edge + 200_000, 500)])
+    check(stale.usable && !stale.usable(at: edge + 100_000), "old support expires before midpoint")
+    check(stale.overlaps(recovered), "recover with independently covered handoff")
+    check(!stale.overlaps(fitWindow(tail + [probe(edge + 200_000, 1_200)])), "no fresh support")
+    check(!stale.overlaps(fitWindow(tail + [probe(edge + 200_000, 500, shift: 4_000)])), "no clock step")
+    check(!stale.overlaps(fitWindow(tail + [probe(edge + 1_100_000, 500)])), "no long gap")
     let slow = fitWindow(ticks.filter { $0.rtt > 1_500 })
     check(!slow.usable && state(slow) == .slowLink, "sustained latency still blocks recording")
 }

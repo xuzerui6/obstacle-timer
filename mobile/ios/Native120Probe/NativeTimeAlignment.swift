@@ -234,8 +234,15 @@ extension NativeClockMap {
               next.sampledClientUs >= sampledClientUs,
               Double(next.sampledClientUs - sampledClientUs) <= NativeClockPrecision.supportAge else { return false }
         let instant = sampledClientUs + (next.sampledClientUs - sampledClientUs) / 2
-        return usable && next.usable && usable(at: instant) && next.usable(at: instant) &&
-            abs(offset(at: instant) - next.offset(at: instant)) <= NativeClockPrecision.fitBudget
+        guard usable, next.usable, next.usable(at: instant),
+              abs(offset(at: instant) - next.offset(at: instant)) <= NativeClockPrecision.fitBudget else { return false }
+        if usable(at: instant) { return true }
+        // Old support expired before the midpoint. Require the new fit to
+        // cover the previous proven instant too, without extending either fit.
+        guard !hasRecentSupport(at: instant), next.usable(at: sampledClientUs) else { return false }
+        return [sampledClientUs, next.sampledClientUs].allSatisfy {
+            abs(offset(at: $0) - next.offset(at: $0)) <= NativeClockPrecision.fitBudget
+        }
     }
 
     func canBridge(_ next: NativeClockMap, observation: NativeSyncSample) -> Bool {
@@ -316,7 +323,19 @@ struct NativeAlignedTime: Codable {
     let timingAccuracyVerified = false
 }
 
+struct NativeSyncDiagnostic: Codable {
+    let atClientUs: Int64
+    let event: String
+    let state: String
+    let previousMapUs: Int64?
+    let currentMapUs: Int64?
+    let lastQualifiedUs: Int64?
+    let rttUs: Double?
+    let residualUs: Double?
+}
+
 struct NativeAlignmentArchive: Codable {
+    var syncDiagnostics: [NativeSyncDiagnostic]?
     let version: Int
     let clockImplementation: String
     let sessionId: String
