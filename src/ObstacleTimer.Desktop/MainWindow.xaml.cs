@@ -32,7 +32,7 @@ public partial class MainWindow : Window
     private Heat? Current => heats.FirstOrDefault(h => h.Id == selectedHeat);
     private async void OpenCameraOptions(object sender,RoutedEventArgs e)
     {
-        MonitorTab.IsSelected=true;
+        await OpenMonitorAsync("review", null, true);
         if(hub.DesktopPreview)return;
         try { await PhoneMonitor.ShowCameraOptionsAsync(); }
         catch(Exception error){ MessageLabel.Text="打开画面设置失败，"+error.Message; }
@@ -44,12 +44,16 @@ public partial class MainWindow : Window
     private async void OpenRecordingReview(object sender, RoutedEventArgs e)
     {
         var heat = Current;
-        await OpenMonitorAsync("review", heat?.Phase == HeatPhase.Qualification ? null : heat?.Id);
+        await OpenMonitorAsync("review", archiveViewer || heat?.Phase == HeatPhase.Qualification ? null : heat?.Id, archiveViewer);
     }
 
-    private async Task OpenMonitorAsync(string mode, string? heatId)
+    private async Task OpenMonitorAsync(string mode, string? heatId, bool archive = false)
     {
-        MonitorTab.IsSelected = true;
+        FieldTab.IsSelected = true;
+        archiveViewer = archive;
+        manualViewer = archive || !VideoRace(Current);
+        finishDetails = false;
+        Refresh();
         if (hub.DesktopPreview) return;
         await PhoneMonitor.ShowModeAsync(mode, heatId);
     }
@@ -58,7 +62,13 @@ public partial class MainWindow : Window
         if (!hub.DesktopPreview) await PhoneMonitor.ReloadAsync();
     }
     private void MainTabChanged(object sender,SelectionChangedEventArgs e){if(!ReferenceEquals(e.OriginalSource,sender))return;
-        bool replay=MonitorTab?.IsSelected==true;PhoneMonitor?.SetActive(replay && !hub.DesktopPreview);
+        if (archiveViewer && FieldTab?.IsSelected != true)
+        {
+            manualViewer = archiveViewer = false;
+            finishHeat = null;
+            Refresh();
+        }
+        ActivateViewer();
         if(TimingSummary!=null&&fieldStatus!=null)RefreshFieldStatus();
         SyncWorkspaceNavigation();
         if (PrintTab?.IsSelected==true) LoadSheet();
@@ -205,6 +215,7 @@ public partial class MainWindow : Window
         bool pk = Current?.OrderOnly == true;
         LiveClockText.Text = pk ? "—" : value.Text;
         LiveClockStatus.Text = pk ? "只判名次" : value.Status;
+        RefreshRunnerClock();
         var currentDevice = hub.GetDeviceClock();
         var smooth=deviceDisplay.Read(state.SessionId,now,currentDevice,state.TimyOnline);
         string deviceText=smooth.DeviceUs.HasValue?LiveRaceClock.FormatDeviceTime(smooth.DeviceUs.Value):"—";
@@ -237,9 +248,19 @@ public partial class MainWindow : Window
             }
             RefreshFlight(snapshot);
             if (!heats.Any(h=>h.Id==selectedHeat)) selectedHeat=heats.LastOrDefault()?.Id; UpdateHeatList(HeatList);UpdateHeatList(VisionHeatList);
-            bool online = state.TimyOnline;
-            UsbStatus.Text = online ? "Timy3 USB · 已连接" : "Timy3 USB · 等待连接"; RawLine.Text = hub.LastDeviceLine;
-            PhoneUsbAutoStatus.Text=hub.UsbAutoStatus;
+            static void DeviceState(TextBlock label, string value, bool connected)
+            {
+                SetWorkspaceText(label, value);
+                label.Foreground = connected && value != "模拟" ? System.Windows.Media.Brushes.SeaGreen :
+                    value is "未连接" or "未知" or "模拟" ? System.Windows.Media.Brushes.SlateGray : System.Windows.Media.Brushes.SaddleBrown;
+            }
+            DeviceState(UsbStatus, hub.Simulation || hub.DesktopPreview ? "模拟" : state.TimyOnline ? "已连接" : "未连接", state.TimyOnline);
+            DeviceState(PhoneUsbAutoStatus, state.PhoneOnline ? "已连接" : state.LostPhone && hub.UsbConnectionHint == "未连接" ? "已断开" : hub.UsbConnectionHint, state.PhoneOnline);
+            string syncState = state.PhoneOnline ? state.Sync.Split('·')[0].Trim() : "未连接";
+            DeviceState(DeviceSync, syncState, syncState == "可用");
+            SetWorkspaceText(UsbDetail, hub.UsbAutoStatus);
+            SetWorkspaceText(SyncDetail, "时间同步 · " + state.Sync);
+            RawLine.Text = hub.LastDeviceLine;
             var h = Current;
             UpdateLiveClock();
             if(h?.Mixed!=null)
@@ -277,6 +298,7 @@ public partial class MainWindow : Window
                 QualifiedOnly.IsChecked = false;
             }
             var ranking = QualificationRows();
+            RefreshDesk(h,ranking,athletes);
             ResultsHeading.Text = qualification ? $"资格赛总排名 · {ranking.Count(row => row.Advancement == "晋级")} 人晋级" : orderOnly ? "PK 过线名次" : "当前采用成绩";
             GroupResults.CanUserSortColumns = !qualification && !orderOnly;
             if (orderOnly) videoDetail = Visibility.Collapsed;
@@ -285,16 +307,18 @@ public partial class MainWindow : Window
             AssignFinishButton.Content = qualification ? "确认 Timy3 成绩" : "匹配所选号码";
             ArmButton.Content = qualification ? "进入待发令" : h?.RequireRecordingBeforeStart == true ? "录像就绪后待发令" : "进入待发令";
             QualityLabel.Text = hub.DesktopPreview ? "离线预览 · 仅模拟计时" : hub.Simulation ? "模拟模式 · 模拟数据不进入排名" :
-                qualification ? "资格赛 · Timy3 电子计时，无需录像" :
-                orderOnly ? "按过线帧判名次 · 不计时" : groupReview ? "Timy3 起跑 · 录像判读终点" : "视频计时精度待检验 · 光电门可作备份";
+                qualification ? "资格赛 · 电子计时" :
+                orderOnly ? "录像判名次" : groupReview ? "Timy3 起跑 · 录像判读终点" : "视频精度待核验";
             var members = h == null ? [] : runs.Where(r => r.HeatId == h.Id).ToArray();
             var selectedMembers = MemberGrid.SelectedItems.Cast<ResultRow>().Select(r => r.Id).ToHashSet();
             var memberRows = Rows(members); var memberChanged=UpdateRows(MemberGrid,memberRows);
+            UpdateFinishDesk(h,members,memberRows);
             if(memberChanged)foreach (var row in memberRows.Where(r => selectedMembers.Contains(r.Id))) MemberGrid.SelectedItems.Add(row);
             string? selectedEvent = (FinishGrid.SelectedItem as FinishRow)?.Id;
             var finishes = h?.Finishes.Select((f, i) => new FinishRow(f.Id, i + 1, TimeOfDay(f.Impulse.DeviceTimeUs),
                 f.Ignored ? "误按（已保留）" : f.RunId != null ? "→ " + runs.First(r => r.Id == f.RunId).Athlete.Bib :
-                f.ReviewNote.Length > 0 ? "已核验 · 待匹配" : f.Issue.Length > 0 ? f.Issue : h.Start != null && f.Impulse.DeviceTimeUs < h.Start.DeviceTimeUs ? "待核验跨午夜/回拨" : "待匹配")).ToArray() ?? [];
+                f.ReviewNote.Length > 0 ? "已核验 · 待匹配" : f.Issue.Length > 0 ? f.Issue : h.Start != null && f.Impulse.DeviceTimeUs < h.Start.DeviceTimeUs ? "待核验跨午夜/回拨" :
+                h.Phase == HeatPhase.MixedTeam && f.Impulse.Raw.TrimStart().StartsWith('?') ? "? 核对后匹配" : "待匹配")).ToArray() ?? [];
             if(UpdateRows(FinishGrid,finishes))FinishGrid.SelectedItem = finishes.FirstOrDefault(f => f.Id == selectedEvent) ?? finishes.FirstOrDefault(f => h!.Finishes.First(x => x.Id == f.Id).RunId == null && !h.Finishes.First(x => x.Id == f.Id).Ignored);
             UpdateRows(GroupResults, qualification ? ranking : orderOnly ? memberRows.OrderBy(r => int.TryParse(r.Rank,out int place) ? place : int.MaxValue).ToArray() : memberRows.OrderBy(r=>r.SortUs).ToArray());
             string? chosenRun=(VisionRunner.SelectedItem as ResultRow)?.Id;if(UpdateRows(VisionRunner,memberRows))VisionRunner.SelectedItem=memberRows.FirstOrDefault(r=>r.Id==chosenRun)??memberRows.FirstOrDefault();
@@ -322,7 +346,7 @@ public partial class MainWindow : Window
         }
         finally { refreshing = false; }
     }
-    private string? ViewedRecordingId => MonitorTab?.IsSelected == true ? PhoneMonitor.ViewedRecordingId : null;
+    private string? ViewedRecordingId => FinishVisible ? PhoneMonitor.ViewedRecordingId : null;
 
     private void RefreshFieldStatus()
     {
@@ -357,18 +381,20 @@ public partial class MainWindow : Window
     {
         fieldStatus = state;
         ShowPhoneAlert(state);
-            if (state.ActiveCapture is {State:"saved", Upload.State:"confirmed", CaptureId:{} clip} &&
-                (Current?.Mixed!=null?Current.Id:Flight?.Next?.HeatId) is string match && match==state.ActiveHeatId && replayedHeat!=clip)
+            if (!archiveViewer && !finishDetails && state.ActiveCapture is {State:"saved", Upload.State:"confirmed", CaptureId:{} clip} &&
+                VideoRace(Current) && Current?.Id is string match && match==state.ActiveHeatId && replayedHeat!=clip)
             {
                 replayedHeat=clip;
                 Dispatcher.InvokeAsync(async () =>
                 {
-                    if (Flight?.Next?.HeatId==match || Current?.Mixed!=null && Current.Id==match) await OpenMonitorAsync("review",match);
+                    if (Current?.Id==match && !archiveViewer && !finishDetails)
+                        await PhoneMonitor.ShowModeAsync("review",match);
+                    else if (replayedHeat==clip) replayedHeat=null;
                 });
             }
 
         RefreshWorkspaceDevices(state);
-        string connections = hub.DesktopPreview ? "Timy3 模拟 · 手机未连接" :
+        string connections = hub.DesktopPreview ? "Timy3 模拟 · 手机未连接" : hub.Simulation ? $"Timy3 模拟 · 手机 {(state.PhoneOnline ? "在线" : "离线")}" :
             $"Timy3 {(state.TimyOnline ? "在线" : "离线")} · 手机 {(state.PhoneOnline ? "在线" : "离线")}";
         string active = state.ActiveHeatId == null ? "采集组 无" : $"采集组 {state.ActiveHeatName}";
         bool showViewed = state.ViewedCapture != null && (state.ViewedHeatId != state.ActiveHeatId || ViewedRecordingId != null);
@@ -378,7 +404,19 @@ public partial class MainWindow : Window
             : state.ArmBlock == null ? "可进入待发令" : "发令受限";
         string capture = state.ActiveCapture != null ? $" · {CaptureText(state.ActiveCapture, detailed: false)}"
             : showViewed ? $" · {viewed} · {CaptureText(state.ViewedCapture, detailed: false)}" : "";
-        string text = $"{connections} · {arm} · {active}{capture}".ReplaceLineEndings(" ");
+        string group = state.ActiveHeatId == null ? "" : $" · {active}";
+        string text = $"{connections} · {arm}{group}{capture}".ReplaceLineEndings(" ");
+
+        if (state.ActiveHeatId != null && heats.Any(h=>h.Id==state.ActiveHeatId && h.Phase==HeatPhase.MixedTeam))
+        {
+            var sync = state.Sync.Split('·')[0].Trim();
+            if (state.ActiveCapture?.State is null or "unknown" or "starting" or "failed")
+            {
+                if (armed) arm = "等待开录后发令";
+                if (state.ActiveHeatState == HeatState.Running) arm = "已起跑 · 未确认开录";
+            }
+            text = $"{connections} · {arm} · 对时{sync}{capture}".ReplaceLineEndings(" ");
+        }
 
         string queue = state.QueuedCaptures is int count ? $"{count} 段" : "未知";
         string tooltip = $"{connections} · 配对凭据 {(state.Paired ? "已签发" : "未签发")}\n同步 {state.Sync} · 队列 {queue}\n{active}";
@@ -395,6 +433,7 @@ public partial class MainWindow : Window
         ReviewTodoButton.IsEnabled = state.ReviewList.Count > 0;
         ArmButton.IsEnabled = state.SelectedArmBlock == null;
         ArmButton.ToolTip = state.SelectedArmBlock;
+        UpdateTimingTools();
         PhoneMonitor.SetFieldSummary(text, tooltip, todo, ReviewTodoButton.IsEnabled);
     }
 
@@ -644,7 +683,7 @@ public partial class MainWindow : Window
         try
         {
             var athlete=hub.AddAthlete(BibInput.Text,NameInput.Text,TeamInput.Text);
-            AthleteEntryStatus.Text=$"{athlete.Bib}号 · {athlete.Name} 已添加。可全员抽签或开启自动轮转。";
+            AthleteEntryStatus.Text=$"{athlete.Bib}号 · {athlete.Name} 已添加";
             AthleteEntryStatus.Foreground=System.Windows.Media.Brushes.DarkGreen;
             NameInput.Clear();int next=1;var used=hub.Snapshot().GetProperty("athletes").Deserialize<List<Athlete>>(Wire.Json)!.Select(a=>a.Bib).ToHashSet();
             while(used.Contains(next.ToString()))next++;BibInput.Text=next.ToString();NameInput.Focus();
@@ -653,7 +692,7 @@ public partial class MainWindow : Window
     });
     private void PrepareGroup(object s, RoutedEventArgs e) => Act(() => { selectedHeat = hub.PrepareHeat(picks.Where(p => p.Selected).Select(p => p.Athlete.Id).ToArray(), HeatName.Text,
         new TimingProfile(((PrecisionChoice)PrecisionList.SelectedItem).Unit, ((RoundingChoice)RoundingList.SelectedItem).Mode, ProfileConfirmed.IsChecked == true),
-        phase: ((PhaseChoice)HeatPhaseList.SelectedItem).Phase).Id; });
+        phase: ((PhaseChoice)HeatPhaseList.SelectedItem).Phase).Id; detailedTiming=false; });
     private void HeatSelected(object s, SelectionChangedEventArgs e) { if (!refreshing && HeatList.SelectedItem is Heat h) { selectedHeat = h.Id; Refresh(); } }
     private void VisionHeatSelected(object s,SelectionChangedEventArgs e){if(!refreshing&&VisionHeatList.SelectedItem is Heat h){selectedHeat=h.Id;Refresh();}}
     private void ArmGroup(object s, RoutedEventArgs e) => Act(() => hub.ArmHeat(RequireHeat().Id));
