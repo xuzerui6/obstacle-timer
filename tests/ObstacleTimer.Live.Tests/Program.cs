@@ -68,9 +68,20 @@ using(var store=new Store(dir)){
         Check((await Read()).Results[0].Rows.Count==0,"withdrawal");
         await Until(()=>live.Status.Contains("待补传"));
         Check(live.LastAck!=null,"offline QR remains available");
+        await Until(()=>network.Failures>=2);
+        Check(live.Status.Contains("待补传"),"remains pending through repeated outage");
+        network.Offline=false;
+        var recovery=System.Diagnostics.Stopwatch.StartNew();
+        live.Retry();
+        await Until(()=>live.Status=="已同步");
+        Check(recovery.ElapsedMilliseconds<2500,"network wake interrupts retry delay");
+        Check(network.Body==await client.GetStringAsync(url),"network recovery reflects withdrawal");
+        network.Offline=true;
+        live.Retry();
+        await Until(()=>live.Status.Contains("待补传"));
         network.Offline=false;
         await Until(()=>live.Status=="已同步");
-        Check(network.Body==await client.GetStringAsync(url),"automatic recovery reflects withdrawal");
+        Check(network.Body==await client.GetStringAsync(url),"automatic retry without an address change");
         network.Offline=true;
         live.Retry();
         await Until(()=>live.Status.Contains("待补传"));
@@ -147,10 +158,11 @@ Check(!File.ReadAllText(Directory.GetFiles(config,"*.json").Single()).Contains(k
 sealed class SwitchUpload:HttpMessageHandler
 {
     public volatile bool Offline;
+    public int Failures;
     public volatile string? Body;
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req,CancellationToken token)
     {
-        if(Offline)throw new HttpRequestException();
+        if(Offline){Interlocked.Increment(ref Failures);throw new HttpRequestException();}
         Body=await req.Content!.ReadAsStringAsync(token);
         return new HttpResponseMessage(HttpStatusCode.NoContent);
     }
