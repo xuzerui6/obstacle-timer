@@ -6,6 +6,8 @@
 
 在一台 Windows 电脑上管理赛事、计时和判读。资格赛直接使用 Timy3，PK 赛和混合团体赛通过 iPhone 原片逐帧核对终点。比赛数据保存在本机。
 
+> **主线开发版** 已加入顶部导航、打印中心、分项轮转和微信实时 PK 观赛。下方下载仍为 v0.7.18 发布版。最新源码与测试步骤见[开发交接](docs/开发交接.md)。
+
 [下载 Windows x64 安装包](https://github.com/xuzerui6/obstacle-timer/releases/download/v0.7.18/ObstacleTimer-Setup-0.7.18-win-x64.exe) · [下载 iPhone 0.5.14 未签名 IPA](https://github.com/xuzerui6/obstacle-timer/releases/download/v0.7.18/Native120Probe-0.5.14-build24-unsigned.ipa) · [单人比赛流程](docs/单人比赛测试.md) · [现场操作](docs/操作指南.md) · [安装与构建](docs/安装与构建.md) · [开发交接](docs/开发交接.md) · [文档目录](docs/README.md) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/xuzerui6/obstacle-timer/issues/new/choose)
 
 混合团体可在「现场计时」停止录像后选择「本组重跑」。保留原录像和成绩，排名只计新组。iPhone 升级请沿用原签名身份覆盖安装，先备份，勿卸载。

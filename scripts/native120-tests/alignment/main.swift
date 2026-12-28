@@ -1,4 +1,24 @@
 import Foundation
+// Timed takes should retry before the old half-second trigger. Neither
+// a retry nor a stale sample may extend the one-second support window.
+do {
+    let delay = NativeProbeSchedule.delayNs
+    precondition(delay(false, false, nil) == 125_000_000)
+    precondition(delay(false, true, nil) == 100_000_000)
+    precondition(delay(true, false, 199_999) == 105_000_000)
+    precondition(delay(true, false, 200_000) == 57_000_000)
+    precondition(delay(true, true, 0) == 57_000_000)
+    precondition(delay(true, false, nil) == 57_000_000)
+    precondition(NativeClockPrecision.maxRtt == 1500 && NativeClockPrecision.supportAge == 1_000_000)
+    var elapsed = 0
+    var attempts = 0
+    while elapsed < 1_000_000 {
+        elapsed += Int(delay(true, false, Double(elapsed)) / 1000)
+        if elapsed < 1_000_000 { attempts += 1 }
+    }
+    precondition(attempts >= 15)
+}
+
 // The desktop owns adoption; phone replay only applies a frozen zero to actual PTS.
 let zero = NativeReplayZero(requestId: "z", framePtsUs: 8_333, version: 2, deviceUs: 43_200_008_333, startDeviceUs: 43_199_000_000, reason: "fixture")
 precondition(zero.frame(pts: 50_000, clientUs: 1_050_000, verified: true, invalidFrom: nil).deviceTimeUs == 43_200_050_000)

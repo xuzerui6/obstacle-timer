@@ -72,7 +72,7 @@
   </WrapPanel>
   <WrapPanel Margin="0,4,0,0">
    <StackPanel x:Name="SeedPanel" Orientation="Horizontal" Visibility="Collapsed" Margin="0,0,14,4">
-    <TextBlock VerticalAlignment="Center" Text="单板两轮取最佳 · 第二轮逆序前 "/><TextBox x:Name="SeedCount" Text="0" Width="52" ToolTip="各小项第一种子组人数，0 表示两轮同序，超出人数则全组逆序"/><TextBlock VerticalAlignment="Center" Text=" 人"/>
+    <CheckBox x:Name="ReverseField" Content="第二轮逆序出发" ToolTip="单板两轮取最佳。开启后，各小项第二轮按第一轮出发顺序全组逆序。"/>
    </StackPanel>
    <ComboBox x:Name="QuotaField" Width="182" SelectedIndex="0" ToolTip="每个小项按有效成绩人数推荐，满 32 人时按此上限编排"><ComboBoxItem Content="最多晋级 16 人"/><ComboBoxItem Content="最多晋级 32 人"/></ComboBox>
    <CheckBox x:Name="SmallFinalField" Content="启用小决赛（第 5–8 名）" IsChecked="False"
@@ -81,6 +81,14 @@
   <WrapPanel>
    <TextBlock Margin="0,6,0,0" Foreground="#52647A" TextWrapping="Wrap"
               Text="开启后，半决赛各组后两名先比小决赛，前两名再比大决赛。混合团体不受影响。" />
+  </WrapPanel>
+  <TextBlock Text="赛道基本信息" FontSize="16" FontWeight="SemiBold" Margin="0,16,0,6"/>
+  <WrapPanel>
+   <StackPanel Width="200" Margin="0,0,8,4"><TextBlock Text="赛道名称"/><TextBox x:Name="CourseField" MaxLength="100"/></StackPanel>
+   <StackPanel Width="140" Margin="0,0,8,4"><TextBlock Text="长度（米）"/><TextBox x:Name="LengthField" MaxLength="100"/></StackPanel>
+   <StackPanel Width="140" Margin="0,0,8,4"><TextBlock Text="起点海拔（米）"/><TextBox x:Name="UpperField" MaxLength="100"/></StackPanel>
+   <StackPanel Width="140" Margin="0,0,8,4"><TextBlock Text="终点海拔（米）"/><TextBox x:Name="LowerField" MaxLength="100"/></StackPanel>
+   <StackPanel Width="140" Margin="0,0,8,4"><TextBlock Text="旗门数"/><TextBox x:Name="GatesField" MaxLength="100"/></StackPanel>
   </WrapPanel>
  </StackPanel>
 </UserControl>

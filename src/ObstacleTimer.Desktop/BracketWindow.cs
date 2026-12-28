@@ -17,6 +17,14 @@ public partial class MainWindow
         if (bracket == null)
         {
             bracket = new BracketWindow { Owner = this };
+            bracket.PrintReport=kind=>
+            {
+                var selected=flights.FirstOrDefault(d=>d.Name==bracket.DivisionPicker.SelectedItem as string)??Flight;
+                if(selected==null || selected.Matches.Count==0)return false;
+                ShowCompetitionReport(kind,[selected],bracket);
+                return true;
+            };
+            bracket.DivisionPicker.SelectionChanged+=(_,_)=>UpdateBracket();
             bracket.Closed += (_, _) => bracket = null;
             UpdateBracket();
             bracket.Show();
@@ -32,8 +40,17 @@ public partial class MainWindow
     private void UpdateBracket()
     {
         if (bracket == null) return;
-        bracket.Display(CurrentCompetitionLabel.Text, Flight ?? new Division { Name = "签表预览", Quota = quota, SmallFinal = smallFinal },
-            picks.Select(p => p.Athlete), runs, Flight is {} d && d.Next == null && d.Seeds.Length>0 ? Table(d) : [], Flight is {} flight ? FieldCount(flight) : quota);
+        var picker=bracket.DivisionPicker;
+        var choices=new[]{"跟随当前小项"}.Concat(flights.Select(d=>d.Name)).ToArray();
+        if(!picker.Items.Cast<string>().SequenceEqual(choices))
+        {
+            var old=picker.SelectedItem as string;
+            picker.ItemsSource=choices;
+            picker.SelectedIndex=Math.Max(0,Array.IndexOf(choices,old));
+        }
+        var selected=flights.FirstOrDefault(d=>d.Name==picker.SelectedItem as string)??Flight;
+        bracket.Display(CurrentCompetitionLabel.Text, selected ?? new Division { Name = "签表预览", Quota = quota, SmallFinal = smallFinal },
+            picks.Select(p => p.Athlete), runs, selected is {} d && d.Seeds.Length>0 ? Table(d) : [], selected is {} flight ? FieldCount(flight) : quota);
     }
 }
 
@@ -56,6 +73,7 @@ public sealed class BracketWindow : Window
     private readonly TextBlock percent = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8,0,8,0) };
     private readonly TextBlock status = new() { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly ScaleTransform scale = new();
+    internal ComboBox DivisionPicker { get; } = new(){Width=160,Margin=new Thickness(0,2,10,2),ToolTip="按组别、性别查看对阵，不切换计时组"};
     private readonly Button fullResults;
     private readonly DataGrid standingsGrid = new()
     {
@@ -93,6 +111,7 @@ public sealed class BracketWindow : Window
             button.Click += (_,_) => action();
             tools.Children.Add(button);
         }
+        tools.Children.Add(DivisionPicker);
         Tool("适应宽度", () => Fit(false));
         Tool("查看全图", () => Fit(true));
         Tool("－", () => Zoom(scale.ScaleX / 1.15));
@@ -115,6 +134,7 @@ public sealed class BracketWindow : Window
         fullResults=(Button)tools.Children[tools.Children.Count-1];
         fullResults.IsEnabled=false;
         Tool("打印 / PDF", Print);
+        Tool("打印最终成绩",()=>PrintReport?.Invoke(4));
         Tool("关闭", Close);
         status.Margin = new Thickness(10,0,0,0);
         tools.Children.Add(status);
@@ -149,8 +169,10 @@ public sealed class BracketWindow : Window
         percent.Text = scale.ScaleX.ToString("P0");
     }
 
+    internal Func<int,bool>? PrintReport {get;set;}
     private void Print()
     {
+        if(PrintReport?.Invoke(3)==true)return;
         var dialog = new PrintDialog();
         if (dialog.ShowDialog() != true) return;
         try
@@ -190,7 +212,7 @@ public sealed class BracketWindow : Window
     }
 
     private void DrawQhr(string competition, Division d, int count, Dictionary<string,Athlete> people,
-        FinalPlace[] standings, ILookup<(string?,string),RaceRun> results)
+        FinalPlace[] standings, ILookup<(string?,string),RaceRun> results, Func<string,string> rankText)
     {
         var qhr=d.Matches.FirstOrDefault();
         var final=d.Matches.ElementAtOrDefault(1);
@@ -200,7 +222,7 @@ public sealed class BracketWindow : Window
         chart.Width=Pad*2+3*Card+2*Gap;
         chart.Height=410;
         Label(competition+"　"+Title,Pad,12,chart.Width-2*Pad,Navy,true,19);
-        Label($"本赛制采用计时资格赛 + QHR。前两名直通决赛，其余 {count-2} 人争夺两个席位。决赛排前四，QHR 其余完赛选手按过线顺序排名。",Pad,46,chart.Width-2*Pad,Muted);
+        Label($"姓名前为资格赛名次。前两名直通决赛，其余 {count-2} 人争夺两个席位。决赛排前四，QHR 其余完赛选手按过线顺序排名。",Pad,46,chart.Width-2*Pad,Muted);
         double x1=Pad,x2=Pad+Card+Gap,x3=x2+Card+Gap;
         void Link(double x,double y,double end,bool done)
         {
@@ -223,7 +245,7 @@ public sealed class BracketWindow : Window
             if(vest>=0)Box(x+8,y+7,8,14,Colors[vest],null,2);
             if(id==null){Label(hint,x+23,y+4,240,Muted);return;}
             var a=people[id];
-            Label(a.Bib+"　"+a.Name,x+22,y+4,132,advance?Green:Navy,true);
+            Label(rankText(a.Id)+"　"+a.Name,x+22,y+4,132,advance?Green:Navy,true);
             Label(a.Team,x+156,y+4,74,Muted,false,12);
             Label(mark,x+232,y+4,50,advance?Green:Blue,true);
         }
@@ -271,6 +293,7 @@ public sealed class BracketWindow : Window
         fullResults.IsEnabled=standings.Length>0;
         fullResults.ToolTip=fullResults.IsEnabled ? "查看本小项所有选手的名次和排名依据" : "最终决赛确认后生成";
         var ranks = qualification?.ToDictionary(p=>p.Run.Athlete.Id,p=>p.Rank);
+        string QualificationRank(string id) => ranks?.GetValueOrDefault(id) is >0 ? $"第{ranks[id]}名" : "—";
         standingsGrid.ItemsSource=standings.Select(p=>
         {
             var a=people[p.AthleteId];
@@ -294,7 +317,7 @@ public sealed class BracketWindow : Window
         }
         if(Division.UsesQhr(format))
         {
-            DrawQhr(competition,d,format,people,standings,results);
+            DrawQhr(competition,d,format,people,standings,results,QualificationRank);
             return;
         }
         int entrants=Math.Min(format,count);
@@ -314,8 +337,8 @@ public sealed class BracketWindow : Window
         chart.Height = Math.Max(Head + template.Length*Step + 12, summaryTop + 44 + 26*Math.Min(8,standings.Length>0?standings.Length:entrants));
         Label(competition+"　"+Title,Pad,9,chart.Width-2*Pad,Navy,true,19);
         Label(preview ? "数字为资格赛名次，确认晋级后显示选手。" :
-            smallFinal ? "蓝框为当前组。半决赛前两名沿绿线进入大决赛，其余选手沿橙线进入小决赛。决赛显示总名次。"
-                         : "蓝框为当前组，绿色为晋级选手。色块表示背心颜色，最右列为本组名次。",Pad,40,chart.Width-2*Pad,Muted);
+            smallFinal ? "姓名前为资格赛名次。蓝框为当前组。半决赛前两名沿绿线进入大决赛，其余选手沿橙线进入小决赛。决赛显示总名次。"
+                         : "姓名前为资格赛名次。蓝框为当前组，绿色为晋级选手。色块表示背心颜色，最右列为本组名次。",Pad,40,chart.Width-2*Pad,Muted);
         double Center(int level,int index) => Head + ((index+0.5)*(1<<level))*Step;
         Match? Find(int size,int index) => d.Matches.FirstOrDefault(m=>m.Size==size && m.Number==index+1);
         for (int level=0;level<rounds;level++)
@@ -399,7 +422,7 @@ public sealed class BracketWindow : Window
                     if (id==null) { Label(placeholder,x+48,y+2,218,Muted); continue; }
                     var a = people[id];
                     string ink = advanced?Green:consolation?bronze:Navy;
-                    Label(a.Bib,x+47,y+2,46,ink,true);
+                    Label(QualificationRank(id),x+47,y+2,46,ink,true,13);
                     Label(a.Name,x+94,y+2,81,ink,true);
                     Label(a.Team,x+176,y+2,63,Muted,false,12);
                     var result = results[(match?.HeatId,id)].FirstOrDefault();
@@ -421,7 +444,7 @@ public sealed class BracketWindow : Window
             {
                 var entry=standings[place-1];
                 var person=people[entry.AthleteId];
-                Label($"{entry.Label}　{person.Bib}　{person.Name}　{person.Team}",left,y,Card-16,place==1?Blue:Navy,true,14);
+                Label($"{entry.Label}　{QualificationRank(person.Id)}　{person.Name}　{person.Team}",left,y,Card-16,place==1?Blue:Navy,true,14);
                 continue;
             }
             var final = d.Matches.FirstOrDefault(m=>m.Size==4 && m.IsSmallFinal==(place>4));
@@ -437,7 +460,7 @@ public sealed class BracketWindow : Window
                 Label($"{place}　—",left,y,Card-16,Muted);
                 continue;
             }
-            Label($"{place}　{a.Bib}　{a.Name}　{a.Team}",left,y,Card-16,place==1?Blue:Navy,true,14);
+            Label($"{place}　{QualificationRank(a.Id)}　{a.Name}　{a.Team}",left,y,Card-16,place==1?Blue:Navy,true,14);
         }
         ResizeChart();
     }

@@ -21,7 +21,7 @@ public sealed partial class TimingHub
             check = store.LatestCheck(recording,runner.Id),
             sessionId = session,
             runId = runner.Id, runner.Athlete.Bib, runner.Athlete.Name, runner.Revision, runner.ElapsedUs,
-            display = runner.ElapsedUs is long us ? runner.Profile?.Format(us) : null,
+            display = runner.ElapsedUs is long us ? runner.Profile?.Display(us) : null,
             start = new { start.EventId, start.DeviceId, start.ConnectionId, start.Source, start.DeviceTimeUs }
         };
     }

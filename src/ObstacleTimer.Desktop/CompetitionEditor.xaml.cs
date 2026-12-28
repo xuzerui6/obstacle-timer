@@ -8,9 +8,15 @@ public partial class CompetitionEditor : UserControl
 {
     public CompetitionEditor() => InitializeComponent();
 
+    int legacySeeds;
     internal void Populate(CompetitionInformation information)
     {
         NameField.Text = information.Name;
+        CourseField.Text = information.CourseName;
+        LengthField.Text = information.LengthMetres?.ToString(CultureInfo.InvariantCulture) ?? "";
+        UpperField.Text = information.StartAltitude?.ToString(CultureInfo.InvariantCulture) ?? "";
+        LowerField.Text = information.FinishAltitude?.ToString(CultureInfo.InvariantCulture) ?? "";
+        GatesField.Text = information.GateCount?.ToString() ?? "";
         VenueField.Text = information.Venue;
         CodexField.Text = information.Codex;
         DateField.SelectedDate = information.Date?.ToDateTime(TimeOnly.MinValue);
@@ -27,7 +33,9 @@ public partial class CompetitionEditor : UserControl
         SnowboardCrossField.IsChecked = information.SnowboardCross;
         MixedTeamField.IsChecked = information.SnowboardMixedTeam;
         SmallFinalField.IsChecked = information.SmallFinal;
-        SeedCount.Text=information.FirstSeedCount.ToString();
+        legacySeeds=information.FirstSeedCount;
+        ReverseField.IsChecked=legacySeeds>0?null:information.ReverseSecondRun;
+        ReverseField.Content=legacySeeds>0?"第二轮逆序出发（未更改时保留原种子组）":"第二轮逆序出发";
         SeedPanel.Visibility=information.SnowboardCross?System.Windows.Visibility.Visible:System.Windows.Visibility.Collapsed;
         QuotaField.SelectedIndex = information.Quota == 32 ? 1 : 0;
     }
@@ -45,10 +53,18 @@ public partial class CompetitionEditor : UserControl
         var information = new CompetitionInformation(NameField.Text.Trim(), VenueField.Text.Trim(), CodexField.Text.Trim(),
             ReadDate(DateField, "比赛日期"), ReadTime(StartTimeField.Text.Trim()), ReadDate(EndDateField, "结束日期"),
             TechnicalDelegateField.Text.Trim(), ChiefField.Text.Trim(), RefereeField.Text.Trim(), WeatherField.Text.Trim(),
-            Temperature(AirField, "气温"), Temperature(SnowTemperatureField, "雪温"), SnowConditionField.Text.Trim(),
+            ReadDecimal(AirField, "气温"), ReadDecimal(SnowTemperatureField, "雪温"), SnowConditionField.Text.Trim(),
             SkiCrossField.IsChecked == true, SnowboardCrossField.IsChecked == true, MixedTeamField.IsChecked == true, QuotaField.SelectedIndex == 1 ? 32 : 16,
-            SmallFinalField.IsChecked == true, SnowboardCrossField.IsChecked!=true?0:
-                int.TryParse(SeedCount.Text,out var count)?count:throw new DomainException("请填写第一种子组人数，默认填 0"));
+            SmallFinalField.IsChecked == true, SnowboardCrossField.IsChecked==true && ReverseField.IsChecked==null?legacySeeds:0)
+        {
+            ReverseSecondRun=SnowboardCrossField.IsChecked==true && ReverseField.IsChecked==true,
+            CourseName = CourseField.Text.Trim(),
+            LengthMetres = ReadDecimal(LengthField,"赛道长度"),
+            StartAltitude = ReadDecimal(UpperField,"起点海拔"),
+            FinishAltitude = ReadDecimal(LowerField,"终点海拔"),
+            GateCount = string.IsNullOrWhiteSpace(GatesField.Text) ? null :
+                int.TryParse(GatesField.Text,out var gates) ? gates : throw new DomainException("旗门数需填写整数")
+        };
         information.Validate();
         return information;
     }
@@ -68,7 +84,7 @@ public partial class CompetitionEditor : UserControl
             ? time : throw new DomainException("开赛时间请使用 24 小时格式，例如 09:30");
     }
 
-    private static decimal? Temperature(TextBox field, string label)
+    private static decimal? ReadDecimal(TextBox field, string label)
     {
         string text = field.Text.Trim();
         if (text.Length == 0) return null;

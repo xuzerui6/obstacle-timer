@@ -16,20 +16,22 @@ public sealed class CloudPublisher : IAsyncDisposable
     long lastAck;
     public DateTimeOffset? LastAck => Interlocked.Read(ref lastAck) is > 0 and var ticks
         ? new DateTimeOffset(ticks,TimeSpan.Zero) : publication?.LastUpload;
-    public void Retry()
+    int force;
+    public void Retry() { Interlocked.Exchange(ref force,1); Changed(); }
+    public void Changed()
     {
         try { retry.Release(); }
         catch(SemaphoreFullException) { /* A retry is already queued. */ }
     }
 
-    public CloudPublisher(string local,string key,HttpMessageHandler? transport=null, Publication? publication=null)
+    public CloudPublisher(string local,string key,HttpMessageHandler? transport=null, Publication? publication=null,bool? showNames=null)
     {
         if(!Uri.TryCreate(local,UriKind.Absolute,out var uri)||uri.Host!="127.0.0.1"||uri.Scheme!="http")
             throw new ArgumentException("需要本机成绩页");
         if(!Regex.IsMatch(key,@"\A[a-f0-9]{64}\z"))
             throw new ArgumentException("未配置发布凭据");
         this.publication=publication;
-        publication?.SetEnabled(true);
+        publication?.SetEnabled(true,showNames);
         Url=$"https://live.snowbaby-sports.online:8443/e/{publication?.Id ?? Guid.NewGuid():N}/";
         worker=Task.Run(()=>Run(local,key,transport,stop.Token));
     }
@@ -83,7 +85,15 @@ public sealed class CloudPublisher : IAsyncDisposable
                     _ => "连接中断，待补传"
                 };
             }
-            if(await retry.WaitAsync(sent==null?3000:1000,token)) next=0;
+            // Wake on commit. Keep a fallback for changes made outside this hub.
+            if(sent==null)
+            {
+                var until=Environment.TickCount64+3000;
+                while(Volatile.Read(ref force)==0 && until-Environment.TickCount64 is >0 and var remaining)
+                    await retry.WaitAsync((int)remaining,token);
+            }
+            else await retry.WaitAsync(1000,token);
+            if(Interlocked.Exchange(ref force,0)!=0)next=0;
         }
     }
 

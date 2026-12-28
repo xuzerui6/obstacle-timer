@@ -64,6 +64,7 @@ using(var store=new Store(dir)){
         network.Offline=true;
         engine.UnassignFinish(heat.Id,finish.Id,heat.Version,"PRIVATE_NOTE");
         Save();
+        live.Changed();
         Check((await Read()).Results[0].Rows.Count==0,"withdrawal");
         await Until(()=>live.Status.Contains("待补传"));
         Check(live.LastAck!=null,"offline QR remains available");

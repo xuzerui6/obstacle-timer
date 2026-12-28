@@ -8,6 +8,15 @@ public partial class App : Application
     private TimingHub? hub;
     private Mutex? runningMarker;
     private string? recentCompetitionFile;
+    private string libraryPreference = "";
+    internal void SetLibrary(string path)
+    {
+        if (!Directory.Exists(path)) throw new ObstacleTimer.Core.DomainException("目录不可用");
+        Directory.CreateDirectory(Path.GetDirectoryName(libraryPreference)!);
+        File.WriteAllText(libraryPreference+".tmp",path);
+        File.Move(libraryPreference+".tmp",libraryPreference,true);
+        CompetitionLibrary = path;
+    }
     internal string CompetitionLibrary { get; private set; } = "";
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -32,6 +41,17 @@ public partial class App : Application
             }
             data = Path.GetFullPath(data);
             CompetitionLibrary = Path.Combine(data, "competitions");
+            libraryPreference = Path.Combine(data,"competition-library.txt");
+            if (File.Exists(libraryPreference) && !e.Args.Contains("--headless"))
+            {
+                try
+                {
+                    string path=File.ReadAllText(libraryPreference).Trim();
+                    if (Path.IsPathFullyQualified(path) && Directory.Exists(path)) CompetitionLibrary=path;
+                    else MessageBox.Show("赛事根目录不可用，本次使用默认目录。可在赛事设置重新选择。");
+                }
+                catch (Exception error) { MessageBox.Show("读取赛事根目录失败，使用默认目录。"+error.Message); }
+            }
             if (!explicitData && !e.Args.Contains("--headless"))
             {
                 recentCompetitionFile = Path.Combine(data, "last-competition.txt");

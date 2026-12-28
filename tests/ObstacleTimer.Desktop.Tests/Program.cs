@@ -15,6 +15,35 @@ internal static class Program
 {
     private static void BracketChecks(string output)
     {
+        foreach(bool sb in new[]{true,false})
+        {
+            int count=sb?55:64;
+            var info=CompetitionInformation.Empty with {Name="青少年障碍追逐测试赛",Venue="测试场地",Date=new DateOnly(2026,1,18),
+                SnowboardCross=sb,SkiCross=!sb,CourseName="一号雪道",StartAltitude=420,FinishAltitude=320,LengthMetres=650,GateCount=22};
+            var roster=Enumerable.Range(1,count).Select(i=>new Athlete("p"+i,(100-i).ToString(),"测试选手"+i,
+                i==8?"吉林省青少年冬季运动训练中心障碍追逐代表队":"测试队"+i%8,"甲组男子",(9100000+i).ToString(),2008)).ToDictionary(a=>a.Id);
+            var table=roster.Values.Select((a,i)=>new QualificationPlace(new RaceRun{Athlete=a,TimingMethod="timy-device",
+                Profile=new TimingProfile(),State=RunState.Confirmed,Revisions=[new(1,"","confirmed",65000000+i*20000,null,null,null,"",DateTimeOffset.Now)]},
+                i+1,QualificationStatus.Qualified)).ToArray();
+            var division=new Division{Name="甲组男子",Quota=32,SmallFinal=true};
+            division.Seed(roster.Keys.Take(32).ToArray(),table,32);
+            var report=new CompetitionPrint(info);
+            report.Final(division,table,[],roster);
+            Check(report.Count==0,"no final print before finish");
+            while(division.Next is {} match)division.Advance(match.Ids);
+            report.List(division.Name,"出发顺序",roster.Values.Select((a,i)=>new CompetitionPrint.Entry(a,"资格赛第 1 轮",(i+1).ToString())),false);
+            if(sb)report.List(division.Name,"出发顺序",roster.Values.Select((a,i)=>new CompetitionPrint.Entry(a,"资格赛第 2 轮",(i+1).ToString())),false);
+            report.Qualification(division.Name,"资格赛成绩",sb,table.Select(q=>new CompetitionPrint.Qualifier(q.Run.Athlete,
+                q.Rank<=32?"晋级":"未晋级",q.Rank.ToString(),QualificationPlace.Display(q.Run),"DNF",QualificationPlace.Display(q.Run),"—")));
+            report.Bracket(division,table,[],roster);
+            report.Final(division,table,[],roster);
+            string html=report.Html();
+            Check(html.Contains("大决赛") && html.Contains("小决赛") && html.Contains("BRACKETS") && html.Contains("START LIST") && html.Contains("测试选手"+count) &&
+                html.Contains(sb?"资格赛名次":"晋级路径") && html.Contains("100 m") && report.Count>=5,"FIS qualification, bracket and final pages");
+            File.WriteAllText(Path.Combine(output,sb?"sbx.html":"sx.html"),html);
+            if(Environment.GetEnvironmentVariable("TEST_FIS_PRINT")=="1")
+                SaveReport(sb?"单板打印样张":"双板打印样张",html,output);
+        }
         foreach(int n in new[]{2,3,4,5,6,7,8,9,10,11,12,14,20})
         foreach(int choice in new Division{Quota=16}.Options(n).DefaultIfEmpty(0))
         {
@@ -89,7 +118,9 @@ internal static class Program
             d.Seeds=people.Select(p=>p.Id).ToArray();
             d.Matches=Division.Bracket(size).Select((row,i)=>new Match(size,i+1,row.Select(n=>d.Seeds[n-1]).ToArray())).ToList();
             d.Advance(d.Next!.Ids.Reverse().ToArray());
-            window.Display("东北亚站模拟赛",d,people,[]);
+            var qualification=people.Select((a,i)=>new QualificationPlace(new RaceRun{Athlete=a},i==size-1?size-1:i+1,QualificationStatus.Qualified)).ToArray();
+            window.Display("东北亚站模拟赛",d,people,[],qualification);
+            Check(Count("第"+size+"名")==0 && Count("第"+(size-1)+"名")==3 && Count("001")==0,"bracket uses tied qualification place instead of bib or seed");
             Check(Count("选手"+size)==2 && Count("选手1")==1 && Count("当前组")==1,"upset winner shown in next round before sibling heat");
             while (d.Next!=null) d.Advance(d.Next.Ids.Reverse().ToArray());
             window.Display("东北亚站模拟赛",d,people,[]);
@@ -328,15 +359,44 @@ internal static class Program
             var editor=Find<CompetitionEditor>("CompetitionDetails");
             Check(((CheckBox)editor.FindName("SmallFinalField")).IsChecked==true,"saved small final option shown in editor");
             Find<TabItem>("RosterTab").IsSelected=true; Pump();
+            Find<ComboBox>("PersonAge").SelectedItem="甲组";
+            Find<ComboBox>("PersonSex").SelectedItem="女子";
+            Find<ComboBox>("PersonUnit").SelectedItem="吉林";
+            Pump();
+            Check(Find<DataGrid>("WorkspaceRoster").Items.Count==2,"combined roster filters");
             Check(Find<Button>("ImportAthletes").IsVisible && Find<Button>("DownloadRosterTemplate").IsVisible,
                 "Excel import and template actions visible on roster");
             Find<TabItem>("OverviewTab").IsSelected=true; Pump();
-            Check(Find<Button>("OverviewImport").IsVisible && Find<Button>("OverviewTemplate").IsVisible,
+            Check(Find<Button>("ImportAthletes").IsVisible && Find<Button>("DownloadRosterTemplate").IsVisible,
                 "Excel import and template visible on overview");
             Find<TabItem>("PlanningTab").IsSelected=true;
+            Find<ComboBox>("DrawAge").SelectedItem="乙组";
+            Find<ComboBox>("DrawSex").SelectedItem="男子";
+            Click("DrawPreviewButton");
+            Check(Find<DataGrid>("DrawPreviewGrid").Items.Count==2,"division draw independent of roster filter");
+            Find<ComboBox>("DrawAge").SelectedIndex=Find<ComboBox>("DrawSex").SelectedIndex=0;
             Click("DrawPreviewButton");
             Check(Find<DataGrid>("DrawPreviewGrid").Items.Count==12 && Find<DataGrid>("BracketPreviewGrid").Items.Count==8,"all divisions drawn in one click for 32 bracket");
             Click("SaveDrawButton");
+            Find<TabItem>("PrintTab").IsSelected=true; Pump();
+            Check(Find<DataGrid>("SheetGrid").Items.Count==24,"print all confirmed starts in both rounds");
+            Find<ComboBox>("SheetDivision").SelectedItem="乙组男子";
+            Find<ComboBox>("SheetRound").SelectedIndex=1; Pump();
+            Check(Find<DataGrid>("SheetGrid").Items.Count==2,"print a single round");
+            Find<TabItem>("PlanningTab").IsSelected=true;
+            Find<ComboBox>("DrawAge").SelectedItem="乙组";
+            Find<ComboBox>("DrawSex").SelectedItem="男子";
+            Pump();
+            Check(Find<ComboBox>("FlightList").Items.Count==1 && Find<ComboBox>("FieldFlight").Text=="乙组男子","PK and timing selected by division");
+            Click("ShowBracket");
+            var bracketView=window.OwnedWindows.OfType<BracketWindow>().Single();
+            Descendants<ComboBox>(bracketView).First().SelectedItem="甲组女子"; Pump();
+            Check(Find<ComboBox>("FieldFlight").Text=="乙组男子","viewing another bracket preserves field selection");
+            bracketView.Close();
+            Find<ComboBox>("DrawAge").SelectedIndex=Find<ComboBox>("DrawSex").SelectedIndex=0;
+            Find<ComboBox>("FieldFlight").SelectedIndex=0;
+            Pump();
+            Find<TabItem>("FieldTab").IsSelected=true; Pump();
             Check(hub.Engine.Divisions.Count==6 && hub.Engine.Divisions.All(d=>d.SmallFinal) && Find<ComboBox>("FieldFlight").Items.Count==6,"saved six independent start lists");
             Find<CheckBox>("ProfileConfirmed").IsChecked=true;
             Click("FlightStart");
@@ -643,6 +703,12 @@ internal static class Program
             foreach(var size in new[]{(1280d,900d),(1120d,780d)})
             {
                 window.Width=size.Item1;window.Height=size.Item2;Settle();
+                var nav=Find<ListBox>("WorkspaceNavigation");
+                var items=nav.Items.Cast<ListBoxItem>().ToArray();
+                Check(items.Length==9 && items.All(item=>item.IsVisible && Math.Abs(item.TranslatePoint(new Point(),nav).Y)<2
+                    && item.TranslatePoint(new Point(),nav).X+item.ActualWidth<=nav.ActualWidth+1
+                    && ((FrameworkElement)item.Content).DesiredSize.Width+6<=item.ActualWidth+1),
+                    $"all workspace items fit one row at {size.Item1}");
                 var visible=grids.Select(VisibleRows).ToArray();
                 Console.WriteLine($"LAYOUT {size}: rows={string.Join(',',visible)} gridHeights={string.Join(',',grids.Select(g=>g.ActualHeight))}");
                 geometry.Add(new{width=window.ActualWidth,height=window.ActualHeight,rows=visible});Capture($"field-{size.Item1}x{size.Item2}");
@@ -670,7 +736,7 @@ internal static class Program
             Check(preview.Items.Count == 50, "partial draw uses only marked entrants");
             var project = Find<ComboBox>("PlanningProject");
             project.SelectedIndex = 1; Settle(); Click(drawAll);
-            Check(preview.Items.Count == 100, "snowboard also supports a full draw");
+            Check(preview.Items.Count == 100 && Find<Button>("SaveDrawButton").IsEnabled, "ungrouped snowboard supports confirming a full draw");
             project.SelectedIndex = 2; Settle();
             Check(!drawAll.IsVisible && !drawSelected.IsVisible, "team event does not draw individuals");
             project.SelectedIndex = 0; Settle();

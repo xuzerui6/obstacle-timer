@@ -11,11 +11,20 @@ public sealed record CompetitionInformation(
     string Weather, decimal? AirTemperature, decimal? SnowTemperature, string SnowCondition,
     bool SkiCross, bool SnowboardCross, bool SnowboardMixedTeam, int Quota = 16, bool SmallFinal = false, int FirstSeedCount = 0)
 {
+    public bool ReverseSecondRun { get; init; }
+    public string CourseName { get; init; } = "";
+    public decimal? LengthMetres { get; init; }
+    public decimal? StartAltitude { get; init; }
+    public decimal? FinishAltitude { get; init; }
+    public int? GateCount { get; init; }
+
     public static CompetitionInformation Empty { get; } =
         new("", "", "", null, null, null, "", "", "", "", null, null, "", false, false, false);
 
     public void Validate()
     {
+        if (LengthMetres <= 0 || GateCount <= 0 || StartAltitude < FinishAltitude)
+            throw new DomainException("赛道长度、旗门数须为正数，起点海拔不能低于终点");
         if (FirstSeedCount < 0) throw new DomainException("第一种子组人数不能为负数");
         if (Quota is not (16 or 32)) throw new DomainException("晋级人数应为 16 或 32");
         if (string.IsNullOrWhiteSpace(Name))
@@ -94,9 +103,10 @@ public sealed partial class TimingHub
             var old = store.ReadCompetitionInformation();
             if (Engine.Teams.Count>0 && (!information.SnowboardMixedTeam || !information.SnowboardCross))
                 throw new DomainException("已有混合团体报名，请保留单板混合团体项目");
-            if (Engine.Divisions.Count>0 && (old.FirstSeedCount!=information.FirstSeedCount || old.Quota!=information.Quota || old.SmallFinal!=information.SmallFinal || old.SkiCross!=information.SkiCross || old.SnowboardCross!=information.SnowboardCross))
-                throw new DomainException("已确认抽签，不能修改项目、种子组人数、晋级人数或小决赛设置");
+            if (Engine.Divisions.Count>0 && (old.ReverseSecondRun!=information.ReverseSecondRun || old.FirstSeedCount!=information.FirstSeedCount || old.Quota!=information.Quota || old.SmallFinal!=information.SmallFinal || old.SkiCross!=information.SkiCross || old.SnowboardCross!=information.SnowboardCross))
+                throw new DomainException("已确认抽签，不能修改项目、第二轮顺序、晋级人数或小决赛设置");
             store.SaveCompetitionInformation(information);
+            Cloud?.Changed();
         }
     }
 

@@ -151,6 +151,7 @@ function updateManualButton(){
  acceptOtherZero.hidden=!zeroChoice;acceptOtherZero.disabled=zeroBusy;
 }
 function showZero(){
+ if(workspaceData?.orderOnly){zeroStatus.textContent=zeroHistory.textContent="";return;}
  zeroStatus.textContent=zeroBusy?'正在保存开始画面…':zeroLoading?'正在读取开始画面…':zeroIssue||(automaticBasis()?'自动对时 · 保存时核对当前帧与 Timy3 起跑信号':!videoZero?'还没选开始画面。暂停在想要的位置，点击“从这一帧开始计算”。':`已保存开始画面（第${videoZero.version}次） · Timy3时间 ${deviceTimeText(videoZero.deviceUs)}${videoZero.deviceUs==null?' · 这段录像的时间还需要检查':' · 后面的时间从这张画面接着计算'}`);
  zeroHistory.textContent=!automaticBasis()&&zeroRows.length>1?`已保留${zeroRows.length}次设置，更改开始画面不会改动已确认成绩。`:'';
 }
@@ -253,7 +254,8 @@ async function loadManual(id:string,preserveStatus=false,force=false){
   if(!isCurrent()||data.recordingId!==id)return;
   const signature=JSON.stringify(data);
   if(signature===workspaceSignature&&!force)return workspaceData;
-  const [pending,operation,oneKey]=await Promise.all([pendingManualFor(id),pendingOperation(id),
+  // Scheduled PK posts the complete order directly. It has no frame adoption queue.
+  const [pending,operation,oneKey]=data.scheduled && data.orderOnly ? [[],undefined,undefined] : await Promise.all([pendingManualFor(id),pendingOperation(id),
    preserveStatus?undefined:readOneKey(id)]);
   if(!isCurrent())return;
   const heatChanged=workspaceData!=null&&workspaceData.heatId!==data.heatId;
@@ -700,7 +702,7 @@ async function refreshRecordings(){
    if(row.videoComplete&&row.url){const button=document.createElement('button');button.textContent='回放录像';button.onclick=()=>void openOriginal(row).catch(e=>{document.querySelector('#draft-status')!.textContent=`打开录像未完成：${e.message}`;});item.append(button);}if(!row.heatId&&!row.replayHeatId&&row.videoComplete){const link=document.createElement('button');link.textContent='选择组次';link.onclick=()=>void associateRecording(row);item.append(link);}recordings.append(item);}
   if(libraryHeat&&monitorMode==='review'&&matches.length===1&&matches[0].videoComplete&&matches[0].url&&
      matches[0].recordingId!==recordingId&&originalOpens.accepts(opening))await openOriginal(matches[0]);
-  if(!recordingId&&!draftRestoring){const last=await readDraft('__last');const row=matches.find((r:any)=>r.recordingId===last?.recordingId);if(row&&!row.replayHeatId&&!recordingId&&archiveRequests.accepts(request)&&originalOpens.accepts(opening))void openOriginal(row).catch(()=>{});}
+  if(!recordingId&&!draftRestoring){const last=await readDraft('__last').catch(()=>undefined);const row=matches.find((r:any)=>r.recordingId===last?.recordingId);if(row&&!row.replayHeatId&&!recordingId&&archiveRequests.accepts(request)&&originalOpens.accepts(opening))void openOriginal(row).catch(()=>{});}
  }catch{if(archiveRequests.accepts(request))recordingStatus.textContent='录像列表暂时无法更新，正在重试';}
 }
 let ws:WebSocket|undefined,peer:RTCPeerConnection|undefined,viewerId='',generation='',queued:{generation:string;candidate:RTCIceCandidateInit}[]=[],last={frames:0,time:0},retry:ReturnType<typeof setTimeout>|undefined,revision=0;

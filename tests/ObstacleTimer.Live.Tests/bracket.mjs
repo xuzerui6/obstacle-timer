@@ -3,7 +3,7 @@ import {resolve,join} from 'node:path'
 import {tmpdir} from 'node:os'
 import assert from 'node:assert/strict'
 
-const browser=await chromium.launch({channel:'chrome'})
+const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL||'chrome'})
 const page=await browser.newPage({viewport:{width:375,height:812}})
 const errors=[]
 page.on('pageerror',e=>errors.push(e.message))
@@ -36,6 +36,7 @@ try{
   snapshot=fixture(size,size!==8)
   await page.goto('http://localhost/')
   await click('晋级树')
+  await click('对阵树')
   await page.locator('.champion').waitFor({timeout:3500})
   assert.equal(await page.locator('.consolation').count(),size===8?0:1)
   if(size!==8)assert.deepEqual(await page.locator('.consolation .pkRunner span').allTextContents(),['第5名','第6名','第7名','第8名'])
@@ -49,6 +50,7 @@ try{
   await page.locator('.favorite').click({timeout:3500})
   assert.equal(await page.locator('.pkTrace div button').count(),Math.log2(size))
   await click('取消关注')
+  await click('对阵树')
   await click('全图')
   assert.equal(await page.locator('.pkColumn').count(),Math.log2(size)-1)
   for(const width of [320,375,430,844]){
@@ -61,5 +63,28 @@ try{
   if(size===16)await page.screenshot({path:join(tmpdir(),'ot-finals.png')})
   console.log('PASS',size,'bracket, tracking, follow, round navigation, viewport')
  }
+ snapshot=fixture(16)
+ const f=snapshot.flights[0]
+ for(const m of f.matches){
+   m.rows.forEach(r=>r[1]='测试选手 '+r[1])
+   f.starts.push({title:m.title.split(' · ')[0],rows:m.rows.map(([rank,id],i)=>[String(i+1),id])})
+ }
+ await page.goto('http://localhost/')
+ await click('晋级树')
+ await page.locator('.raceHeat').waitFor({timeout:3000})
+ assert.equal(await page.locator('.raceLine strong').first().innerText(),'测试选手')
+ assert.equal(await page.locator('.raceLine span').first().innerText(),'1 → 1 → 1')
+ await page.screenshot({path:join(tmpdir(),'ot-heats.png')})
+ await click('小决赛')
+ assert.equal(await page.locator('.raceLine em').first().innerText(),'5')
+ await click('全部轮次')
+ assert.equal(await page.locator('.raceHeat').count(),8)
+ await page.setViewportSize({width:320,height:812})
+ assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+ await click('跟随现场')
+ await click('对阵树')
+ await click('全图')
+ assert.equal(await page.locator('.pkColumn').count(),3)
+ console.log('PASS FIS heat view, names, ranks, small final, all rounds, bracket')
  assert.deepEqual(errors,[])
 }finally{await browser.close()}

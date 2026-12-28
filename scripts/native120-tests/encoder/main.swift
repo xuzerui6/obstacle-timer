@@ -17,7 +17,13 @@ let writer = try AVAssetWriter(url: url, fileType: .mp4)
 let encoder = try NativeVideoEncoder(width: 320, height: 180, fps: 120)
 let lock = NSLock(), done = DispatchSemaphore(value: 0)
 var input: AVAssetWriterInput?, packets = Data(), count = 0, keyFrames = 0, errors: [String] = []
+// Match the phone's bounded pipeline. Some encoders buffer the first
+// frame until subsequent input arrives, even without frame reordering.
+let capacity = 24
 for index in 0..<600 {
+    if index >= capacity {
+        precondition(done.wait(timeout: .now()+10) == .success, "encoder callback timeout")
+    }
     var image: CVPixelBuffer?
     precondition(CVPixelBufferCreate(nil, 320, 180, kCVPixelFormatType_32BGRA, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &image) == kCVReturnSuccess)
     CVPixelBufferLockBaseAddress(image!, [])
@@ -43,11 +49,12 @@ for index in 0..<600 {
         } catch { errors.append(error.localizedDescription) }
     }
     precondition(code == noErr, "encode submit failed")
-    // Flush individual frames to make this a correctness test, not a claim
-    // about the speed of the CI machine or a physical iPhone.
-    precondition(done.wait(timeout: .now()+10) == .success, "encoder callback timeout")
 }
-encoder.finish(); precondition(errors.isEmpty, errors.joined(separator: ";")); precondition(count == 600); precondition(keyFrames >= 5, "low latency encoder must preserve periodic reconnect key frames")
+encoder.finish()
+for _ in 0..<capacity {
+    precondition(done.wait(timeout: .now()+10) == .success, "missing callback after encoder drain")
+}
+precondition(errors.isEmpty, errors.joined(separator: ";")); precondition(count == 600); precondition(keyFrames >= 5, "low latency encoder must preserve periodic reconnect key frames")
 input!.markAsFinished(); let finalized = DispatchSemaphore(value: 0)
 writer.finishWriting { finalized.signal() }
 precondition(finalized.wait(timeout: .now()+10) == .success && writer.status == .completed)

@@ -13,6 +13,7 @@ public partial class MainWindow
     private void InitializeCompetitionWorkspace(bool showSettings = false)
     {
         DisplayCompetitionInformation(hub.ReadCompetitionInformation());
+        LibraryPath.Text = (Application.Current as App)?.CompetitionLibrary ?? hub.DataDirectory;
         CompetitionDirectoryLabel.Text = hub.DataDirectory;
         if (showSettings)
             WorkspaceTabs.SelectedItem = WorkspaceSettingsTab;
