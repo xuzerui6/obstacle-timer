@@ -44,6 +44,35 @@ public partial class MainWindow
         RunState.Running=>"计时中",RunState.Confirmed=>"已完赛",_=>StateName(run.State)
     };
 
+    private bool timingToolsOpen;
+
+    private void ToggleTimingTools(object sender, RoutedEventArgs args)
+    {
+        timingToolsOpen = !timingToolsOpen;
+        UpdateTimingTools();
+    }
+
+    private void UpdateTimingTools()
+    {
+        if (RaceDesk == null || MoreTiming == null) return;
+        bool field = WorkspaceTabs.SelectedItem == FieldTab;
+        bool desk = field && RaceDesk.Visibility == Visibility.Visible;
+        bool rotating = FlowControls.Visibility == Visibility.Visible && PauseRotation.Visibility == Visibility.Visible;
+        bool compact = desk && !timingToolsOpen;
+        // Keep the timing profile and start / advancement actions available between flights.
+        bool hideSetup = compact && (rotating || Flight == null && Current != null);
+        MoreTiming.Visibility = desk ? Visibility.Visible : Visibility.Collapsed;
+        MoreTiming.Content = timingToolsOpen ? "收起操作  ▴" : "更多操作  ▾";
+        BroadcastTools.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        FieldActions.Visibility = field && !compact ? Visibility.Visible : Visibility.Collapsed;
+        TimingTools.Visibility = hideSetup ? Visibility.Collapsed : Visibility.Visible;
+        QualificationAction.Visibility = compact && rotating ? Visibility.Collapsed : Visibility.Visible;
+        GroupTools.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        CancelAction.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        ArmAction.Visibility = compact && !ArmButton.IsEnabled ? Visibility.Collapsed : Visibility.Visible;
+        CloseGroupButton.Visibility = compact && (rotating || !CloseGroupButton.IsEnabled) ? Visibility.Collapsed : Visibility.Visible;
+    }
+
     private void RefreshDesk(Heat? heat,ResultRow[] ranking,List<Athlete> athletes)
     {
         var d=Flight;
@@ -56,12 +85,14 @@ public partial class MainWindow
         if(!ready) detailedTiming=false;
         bool show=ready && !detailedTiming && enlargedPanel==null;
         DeskToggle.Visibility=ready?Visibility.Visible:Visibility.Collapsed;
-        DeskToggle.Content=show?(manual?"手动编组与信号":"名单与信号操作"):"返回实时计时";
+        DeskToggle.Content=show?(manual?"手动编组与信号":"名单与信号"):"返回实时计时";
         RaceDesk.Visibility=show?Visibility.Visible:Visibility.Collapsed;
         FieldPanels.Visibility=show?Visibility.Collapsed:Visibility.Visible;
         FlightStatus.Visibility=show?Visibility.Collapsed:Visibility.Visible;
         if(manual && heat?.Mixed==null) PrepareButton.Visibility=show?Visibility.Collapsed:Visibility.Visible;
 
+        if (!show) timingToolsOpen = false;
+        UpdateTimingTools();
         if(!show){deskKey=null;deskRunner=null;return;}
 
         var pool=heats.Where(h=>h.Phase==HeatPhase.Qualification&&!h.Deleted).ToArray();

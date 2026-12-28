@@ -44,7 +44,7 @@ public partial class MainWindow
     private void RefreshRosterActions()
     {
         var tab=WorkspaceTabs.SelectedItem;
-        FieldActions.Visibility=tab==FieldTab?Visibility.Visible:Visibility.Collapsed;
+        UpdateTimingTools();
         RosterActions.Visibility=tab==RosterTab || tab==OverviewTab || (tab==FieldTab && picks.Count==0)
             ? Visibility.Visible : Visibility.Collapsed;
     }

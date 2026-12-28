@@ -75,7 +75,9 @@
   </Border>
   <Grid Grid.Row="2" Margin="14,4,14,6"><Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
   <DockPanel Margin="0,0,0,6">
-   <Button DockPanel.Dock="Right" x:Name="CloudStatusButton" Click="OpenCloud" Style="{StaticResource WorkspaceSecondaryButton}" Padding="10,4" Margin="6,0,0,0">
+   <Button DockPanel.Dock="Right" x:Name="MoreTiming" Content="更多操作  ▾" Click="ToggleTimingTools" Visibility="Collapsed" Style="{StaticResource WorkspaceSecondaryButton}" Margin="6,0,0,0"/>
+   <StackPanel DockPanel.Dock="Right" x:Name="BroadcastTools" Orientation="Horizontal">
+   <Button x:Name="CloudStatusButton" Click="OpenCloud" Style="{StaticResource WorkspaceSecondaryButton}" Padding="10,4" Margin="6,0,0,0">
     <StackPanel Orientation="Horizontal">
      <TextBlock x:Name="CloudSummary" Text="微信观赛 · 未开启" FontWeight="SemiBold" />
      <TextBlock x:Name="CloudDetail" FontSize="11" Foreground="{StaticResource WorkspaceMuted}" Margin="8,0,0,0" VerticalAlignment="Center" />
@@ -83,6 +85,7 @@
    </Button>
    <Button DockPanel.Dock="Right" Content="本机成绩网页" Click="OpenLiveResults" ToolTip="仅本机可见 · 确认成绩后自动更新" Style="{StaticResource WorkspaceSecondaryButton}" Margin="6,0,0,0" />
    <Button DockPanel.Dock="Right" Content="手机预览" ToolTip="实时预览与画面方向" Click="OpenLivePreview" Style="{StaticResource WorkspaceSecondaryButton}" Margin="6,0,0,0" />
+   </StackPanel>
    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Visibility="Collapsed" x:Name="FieldActions">
       <Button Content="轮次名单" Click="ViewRounds"/>
       <Button Content="手动补录" Click="EnterScore" Style="{StaticResource WorkspaceSecondaryButton}"/>
@@ -151,23 +154,23 @@
 <Style TargetType="DataGrid" BasedOn="{StaticResource {x:Type DataGrid}}"><Setter Property="RowHeight" Value="26"/><Setter Property="MinHeight" Value="100"/></Style>
 <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource {x:Type DataGridColumnHeader}}"><Setter Property="Padding" Value="6,4"/></Style>
 </Grid.Resources><Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-    <Border Background="White" BorderBrush="{StaticResource WorkspaceLine}" BorderThickness="1"
+    <Border x:Name="TimingTools" Background="White" BorderBrush="{StaticResource WorkspaceLine}" BorderThickness="1"
             CornerRadius="9" Padding="8,4" Margin="0,0,0,5">
      <WrapPanel>
       <WrapPanel x:Name="FlowControls" Visibility="Collapsed">
        <TextBlock Text="比赛小项" VerticalAlignment="Center" Margin="0,0,5,0"/>
        <ComboBox x:Name="FieldFlight" Width="114" ToolTip="按组别、性别选择比赛小项" SelectionChanged="FlightChanged"/>
        <Button x:Name="FlightStart" Click="StartFlight" Content="开始资格赛"/>
-       <Button x:Name="PauseRotation" Click="PauseFlight" Content="暂停轮转"/>
        <Button x:Name="RepeatFlight" Style="{StaticResource WorkspaceSecondaryButton}" Content="安排重跑" Click="RepeatStart"/>
        <Button x:Name="ReviewSeeds" Style="{StaticResource WorkspaceSecondaryButton}" Click="CheckSeeds" Content="核对晋级"/>
        <TextBlock x:Name="FlightStatus" VerticalAlignment="Center" FontWeight="SemiBold" TextWrapping="Wrap"/>
       </WrapPanel>
-      <Button x:Name="DeskToggle" Visibility="Collapsed" Click="ToggleDesk" Content="名单与信号操作" Style="{StaticResource WorkspaceSecondaryButton}"/>
       <Button x:Name="RestoreFieldButton" Click="RestoreFieldLayout" Content="← 返回四格 (Esc)" Visibility="Collapsed" FontWeight="SemiBold" Margin="0,2,12,2" />
+      <WrapPanel x:Name="GroupTools">
       <TextBlock Text="组次" VerticalAlignment="Center" Margin="0,0,8,0" />
       <ComboBox x:Name="HeatList" Width="104" DisplayMemberPath="Name" SelectionChanged="HeatSelected" />
       <Button Content="管理组次" Click="ManageGroups" Style="{StaticResource WorkspaceSecondaryButton}" />
+      </WrapPanel>
       <Button x:Name="AutoQualification" Content="开启自动轮转" Visibility="Collapsed" Click="EnableRotation"/>
       <WrapPanel x:Name="ManualHeatControls">
       <TextBlock Text="新建" VerticalAlignment="Center" Margin="8,0,8,0" />
@@ -212,11 +215,19 @@
       </StackPanel>
      </Border>
      <WrapPanel Grid.Column="2" VerticalAlignment="Center">
+       <StackPanel x:Name="QualificationAction">
       <Button x:Name="ShowQualificationList" Style="{StaticResource WorkspaceSecondaryButton}" Content="资格赛排名与晋级" Click="OpenQualificationList" Visibility="Collapsed" />
+      </StackPanel>
+      <Button Visibility="Collapsed" x:Name="PauseRotation" Click="PauseFlight" Content="暂停轮转"/>
+      <Button x:Name="DeskToggle" Visibility="Collapsed" Click="ToggleDesk" Content="名单与信号操作" Style="{StaticResource WorkspaceSecondaryButton}"/>
+      <StackPanel x:Name="ArmAction">
       <Button x:Name="ArmButton" Content="进入待发令" Click="ArmGroup"  Padding="8,4" Margin="0,2,4,2" />
+      </StackPanel>
       <Button x:Name="RepeatMixedButton" Content="本组重跑" Visibility="Collapsed" Click="RepeatMixedGroup" Style="{StaticResource WorkspaceSecondaryButton}" Padding="8,4" Margin="0,2,4,2" />
       <Button x:Name="CloseGroupButton" Content="结束本组" Click="CloseGroup" Style="{StaticResource WorkspaceSecondaryButton}"  Padding="8,4" Margin="0,2,4,2" />
+      <StackPanel x:Name="CancelAction">
       <Button x:Name="CancelGroupButton" Content="取消未发令组" Click="CancelGroup" Style="{StaticResource WorkspaceQuietButton}" />
+      </StackPanel>
      </WrapPanel>
     </Grid>
     <Grid x:Name="RaceDesk" Grid.Row="2" Visibility="Collapsed">
@@ -240,14 +251,14 @@
       </Style>
      </Grid.Resources>
      <Grid.ColumnDefinitions><ColumnDefinition Width="38*"/><ColumnDefinition Width="10"/><ColumnDefinition Width="62*"/></Grid.ColumnDefinitions>
-     <Grid.RowDefinitions><RowDefinition Height="118"/><RowDefinition Height="*"/><RowDefinition x:Name="SignalHeight" Height="134"/></Grid.RowDefinitions>
+     <Grid.RowDefinitions><RowDefinition Height="132"/><RowDefinition Height="*"/><RowDefinition x:Name="SignalHeight" Height="134"/></Grid.RowDefinitions>
      <Border Background="#FFF3C7" BorderBrush="#FFCD25" BorderThickness="5,0,0,0" CornerRadius="4" Padding="14,7" Margin="0,0,0,8">
       <StackPanel VerticalAlignment="Center">
        <DockPanel>
         <TextBlock x:Name="StartProgress" DockPanel.Dock="Right" Foreground="#4A5260" VerticalAlignment="Center"/>
         <TextBlock Text="出发顺序" Style="{StaticResource DeskTitle}"/>
        </DockPanel>
-       <TextBlock x:Name="RunnerName" Foreground="#002653" Style="{StaticResource DeskName}" FontSize="27" FontWeight="Bold" Margin="0,3" AutomationProperties.LiveSetting="Polite"/>
+       <TextBlock x:Name="RunnerName" Foreground="#002653" Style="{StaticResource DeskName}" FontSize="34" FontWeight="Bold" Margin="0,3" AutomationProperties.LiveSetting="Polite"/>
        <TextBlock x:Name="RunnerTeam" Style="{StaticResource DeskName}" Foreground="#424D60"/>
       </StackPanel>
      </Border>
@@ -281,11 +292,11 @@
          </Border>
          <TextBlock x:Name="RunnerPosition" VerticalAlignment="Center" Margin="10,0" Foreground="#D7E7FF"/>
         </StackPanel>
-        <TextBlock Text="现场走时" FontSize="20" Margin="0,4" FontWeight="SemiBold"/>
+        <TextBlock Text="实时成绩" FontSize="20" Margin="0,4" FontWeight="SemiBold"/>
         <TextBlock x:Name="LastTime" Style="{StaticResource DeskName}" Foreground="#D7E7FF"/>
        </StackPanel>
        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="12,0,0,0">
-        <TextBlock x:Name="RunnerTime" AutomationProperties.Name="本次走时或已确认用时" FontFamily="Consolas" FontWeight="Bold" Foreground="#FFCD25" FontSize="58" TextAlignment="Right"/>
+        <TextBlock x:Name="RunnerTime" AutomationProperties.Name="本次走时或已确认用时" FontFamily="Consolas" FontWeight="Bold" Foreground="#FFCD25" FontSize="68" TextAlignment="Right"/>
         <TextBlock x:Name="RunnerHint" HorizontalAlignment="Right" Foreground="#E1ECFF" FontSize="13"/>
        </StackPanel>
       </Grid>
@@ -294,7 +305,7 @@
       <DockPanel>
        <DockPanel DockPanel.Dock="Top" Margin="0,1,0,7">
         <TextBlock x:Name="RankCount" DockPanel.Dock="Right" Foreground="#425A72" VerticalAlignment="Center"/>
-        <TextBlock Text="实时排名" Style="{StaticResource DeskTitle}"/>
+        <TextBlock Text="实时排名" FontSize="18" Style="{StaticResource DeskTitle}"/>
        </DockPanel>
        <Grid>
         <DataGrid x:Name="DeskRanks" AutomationProperties.Name="已确认成绩实时排名">

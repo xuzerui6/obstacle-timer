@@ -408,6 +408,7 @@ public partial class MainWindow : Window
         ReviewTodoButton.IsEnabled = state.ReviewList.Count > 0;
         ArmButton.IsEnabled = state.SelectedArmBlock == null;
         ArmButton.ToolTip = state.SelectedArmBlock;
+        UpdateTimingTools();
         PhoneMonitor.SetFieldSummary(text, tooltip, todo, ReviewTodoButton.IsEnabled);
     }
 

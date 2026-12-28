@@ -356,6 +356,13 @@ internal static class Program
         {
             w.Show();Find<TabItem>("FieldTab").IsSelected=true;Pump();
             w.Width=1366;w.Height=900;Save("race-desk");
+            void ToggleTools(){ Find<Button>("MoreTiming").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump(); }
+            Check(Find<Button>("PauseRotation").IsVisible && Find<Button>("DeskToggle").IsVisible &&
+                !Find<Border>("TimingTools").IsVisible && !Find<StackPanel>("BroadcastTools").IsVisible,"active desk prioritizes rotation and signals");
+            ToggleTools();Save("race-tools");
+            Check(Find<ComboBox>("HeatList").IsVisible && Find<Button>("ShowQualificationList").IsVisible &&
+                Find<StackPanel>("FieldActions").IsVisible,"advanced controls reopen without changing timing");
+            ToggleTools();
             Find<TabItem>("DevicesTab").IsSelected=true;
             Save("devices");
             Check(!Find<Expander>("PhonePairing").IsExpanded && !Find<Expander>("DeviceDiagnostics").IsExpanded &&
