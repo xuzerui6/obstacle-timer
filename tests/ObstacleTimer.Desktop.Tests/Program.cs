@@ -162,6 +162,17 @@ internal static class Program
         }
     }
 
+    // WebView draft saving can defer Closed. Keep the hub alive until UI timers stop.
+    private static void CloseBeforeDispose(Window window)
+    {
+        bool closed = false;
+        window.Closed += (_,_) => closed = true;
+        window.Close();
+        var wait = System.Diagnostics.Stopwatch.StartNew();
+        while (!closed && wait.ElapsedMilliseconds < 10000) { Pump(); System.Threading.Thread.Sleep(10); }
+        if (!closed) throw new TimeoutException("Window did not finish closing before hub disposal");
+    }
+
     private static void MixedSchedule(string dir,string output,int count=5)
     {
         Directory.CreateDirectory(dir);
@@ -266,7 +277,7 @@ internal static class Program
             var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bmp));
             using var file=File.Create(Path.Combine(output,count==5?"mixed.png":$"mixed-{count}.png"));png.Save(file);
         }
-        finally{window.Close();hub.DisposeAsync().AsTask().GetAwaiter().GetResult();}
+        finally{CloseBeforeDispose(window);hub.DisposeAsync().AsTask().GetAwaiter().GetResult();}
     }
 
     private static void SaveReport(string name,string html,string output)
@@ -322,7 +333,7 @@ internal static class Program
             Check(engine.Divisions.Single().Next?.Size==5 && window.OwnedWindows.OfType<BracketWindow>().Any(w=>w.IsVisible),
                 "confirmation opens selected QHR bracket");
         }
-        finally{window.Close();hub.DisposeAsync().AsTask().GetAwaiter().GetResult();}
+        finally{CloseBeforeDispose(window);hub.DisposeAsync().AsTask().GetAwaiter().GetResult();}
     }
 
     private static void KnockoutDeskChecks(string dir,string output)
@@ -359,7 +370,7 @@ internal static class Program
             Toggle(); Check(Find<Grid>("FieldPanels").IsVisible && !Find<Grid>("FinishDesk").IsVisible,"PK signal corrections available");
             Toggle(); Check(Find<Grid>("FinishDesk").IsVisible && !hub.Engine.DeviceImpulses.Any(),"returning to PK preserves timing");
         }
-        finally{w.Close();hub.DisposeAsync().AsTask().GetAwaiter().GetResult();}
+        finally{CloseBeforeDispose(w);hub.DisposeAsync().AsTask().GetAwaiter().GetResult();}
     }
 
     private static void FieldDeskChecks(string dir,string output)
@@ -428,7 +439,7 @@ internal static class Program
             Find<Button>("DeskToggle").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
             Check(Find<DataGrid>("DeskSignals").Items.Count==3 && Find<DataGrid>("DeskRanks").Items.Count==8,"unlinked extra start is visible and never becomes a time");
         }
-        finally{w.Close();hub.DisposeAsync().AsTask().GetAwaiter().GetResult();}
+        finally{CloseBeforeDispose(w);hub.DisposeAsync().AsTask().GetAwaiter().GetResult();}
     }
 
     private static void ScheduledRace(string dir)
@@ -550,7 +561,7 @@ internal static class Program
             Check(hub.Engine.ActiveHeat?.Id==rerun && hub.Engine.GetHeat(rerun).Finishes.Single().RunId==null &&
                 hub.Engine.Members(first).Single().ElapsedUs==30000000,"extra START blocks automatic assignment and rerun keeps original evidence");
         }
-        finally{window.Close();hub.DisposeAsync().AsTask().GetAwaiter().GetResult();}
+        finally{CloseBeforeDispose(window);hub.DisposeAsync().AsTask().GetAwaiter().GetResult();}
     }
     private static int checks;
     private static void Check(bool condition,string message){if(!condition){Console.WriteLine("::error::FAIL: "+message);throw new Exception(message);}Console.WriteLine("PASS "+message);checks++;}
@@ -799,7 +810,7 @@ internal static class Program
             BracketChecks(output);
             Console.WriteLine($"{checks} native Windows UI checks passed; simulation only.");return 0;
         }catch(Exception ex){Console.Error.WriteLine(ex);return 1;}
-        finally{window.Close();hub.DisposeAsync().AsTask().GetAwaiter().GetResult();app.Shutdown();}
+        finally{CloseBeforeDispose(window);hub.DisposeAsync().AsTask().GetAwaiter().GetResult();app.Shutdown();}
     }
     private static void FieldPanelChecks(string output)
     {
@@ -899,7 +910,7 @@ internal static class Program
             popup.IsOpen=false;
             File.WriteAllText(Path.Combine(output,"field-layout-geometry.json"),System.Text.Json.JsonSerializer.Serialize(geometry,new System.Text.Json.JsonSerializerOptions{WriteIndented=true}));
         }
-        finally{window.Close();hub.DisposeAsync().AsTask().GetAwaiter().GetResult();}
+        finally{CloseBeforeDispose(window);hub.DisposeAsync().AsTask().GetAwaiter().GetResult();}
     }
     private static void HeatManagerChecks(string output)
     {
