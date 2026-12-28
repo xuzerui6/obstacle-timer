@@ -54,7 +54,7 @@ public sealed class LiveRaceClock(bool smoothDisplay=false)
         }
         IsAdvancing=true;
         latest[key] = elapsed;
-        return (Format(elapsed), smoothDisplay?"Timy3 起跑基准 · 平滑显示（估算）":"Timy3 设备走时 · 按 USB 数据更新");
+        return (Format(elapsed), smoothDisplay?"估算走时":"Timy3 设备走时");
     }
 
     public static string FormatDeviceTime(long us) => string.Create(CultureInfo.InvariantCulture,

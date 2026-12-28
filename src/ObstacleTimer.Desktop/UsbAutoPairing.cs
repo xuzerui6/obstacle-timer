@@ -96,7 +96,29 @@ public sealed partial class TimingHub
             !lease.Allows(Wire.NowUs(), true))
             throw new OperationCanceledException(lease.Cancellation);
     }
-    private void SetUsbStatus(string text){lock(gate){if(UsbAutoStatus==text)return;UsbAutoStatus=text;}NotifyChanged();}
+    public string UsbConnectionHint { get; private set; } = "未连接";
+    private void SetUsbStatus(string code)
+    {
+        string text=UsbStatusText(code);
+        lock(gate){
+            UsbConnectionHint=code switch
+            {
+                "connected" or "offer" => "连接中",
+                "waiting-network" => "等待有线网络",
+                "waiting-usb" => "未连接",
+                "waiting-app" => "请打开手机 App",
+                "multiple-devices" => "请只连接一台手机",
+                "phone-in-use" => "其他手机占用",
+                "trust-required" => "请解锁并信任电脑",
+                "invalid-identity" => "请更新手机 App",
+                "missing-helper" => "缺少连接组件",
+                _ => "重连中"
+            };
+            if(UsbAutoStatus==text)return;
+            UsbAutoStatus=text;
+        }
+        NotifyChanged();
+    }
     private void RevokeUsb(string device)
     {
         if(!usbConnections.Remove(device,out var entry))return;
@@ -133,6 +155,7 @@ public sealed partial class TimingHub
         }
     }
     private static string UsbStatusText(string code)=>code switch{
+        "missing-helper"=>"此程序目录缺少USB自动连接组件，请使用完整安装包",
         "connected"=>"USB有线已自动连接，无需扫码",
         "offer"=>"USB已识别，正在自动连接手机App…",
         "waiting-network"=>"USB已识别，等待苹果有线网络就绪",
@@ -147,7 +170,7 @@ public sealed partial class TimingHub
     private async Task WatchUsbPairing(CancellationToken cancel)
     {
         string helper=Path.Combine(AppContext.BaseDirectory,"usb-pairing","ObstacleTimer.UsbPair.exe");
-        if(!File.Exists(helper)){SetUsbStatus("此程序目录缺少USB自动连接组件，请使用完整安装包");return;}
+        if(!File.Exists(helper)){SetUsbStatus("missing-helper");return;}
         while(!cancel.IsCancellationRequested)
         {
             try
@@ -176,18 +199,18 @@ public sealed partial class TimingHub
                         var body=JsonSerializer.SerializeToElement(reply,Wire.Json);
                         await worker.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new{type="reply",id=message.GetProperty("id").GetString(),data=body},Wire.Json));
                         await worker.StandardInput.FlushAsync(cancel);
-                        SetUsbStatus(UsbStatusText(body.GetProperty("status").GetString()??""));
+                        SetUsbStatus(body.GetProperty("status").GetString()??"");
                     }
                     else if(type=="status")
                     {
                         string code=message.GetProperty("code").GetString()??"";
                         if(code is "waiting-usb" or "multiple-devices" or "trust-required" or "waiting-app" or "invalid-identity")lock(gate)foreach(var device in usbConnections.Keys.ToArray())RevokeUsb(device);
-                        SetUsbStatus(UsbStatusText(code));
+                        SetUsbStatus(code);
                     }
                 }
                 await errors;
             }
-            catch(Exception ex)when(ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or JsonException){SetUsbStatus(UsbStatusText("retrying"));}
+            catch(Exception ex)when(ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or JsonException){SetUsbStatus("retrying");}
             finally
             {
                 var worker=usbHelper;usbHelper=null;

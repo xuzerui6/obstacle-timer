@@ -119,7 +119,7 @@ public partial class MainWindow
         UpdateDrawButtons();
         SaveDrawButton.IsEnabled=individual && draftProject==project;
         PersonalPlanning.Visibility = individual ? Visibility.Visible : Visibility.Collapsed;
-        DrawHelp.Text=individual?"全员抽签 → 确认出发名单 → 开始资格赛。Timy3 每次有效终点后自动切换下一位。":"先男子后女子，按相同组次出发。男女用时相加，各组统一排名，前四队晋级，不足四队留空。";
+        DrawHelp.Text=individual?"":"先男后女 · 合计用时前四晋级";
         FlightBar.Visibility=individual && FlightList.Items.Count>0?Visibility.Visible:Visibility.Collapsed;
         TeamPlanning.Visibility = individual ? Visibility.Collapsed : Visibility.Visible;
         if (individual)

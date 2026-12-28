@@ -356,6 +356,12 @@ internal static class Program
         {
             w.Show();Find<TabItem>("FieldTab").IsSelected=true;Pump();
             w.Width=1366;w.Height=900;Save("race-desk");
+            Find<TabItem>("DevicesTab").IsSelected=true;
+            Save("devices");
+            Check(!Find<Expander>("PhonePairing").IsExpanded && !Find<Expander>("DeviceDiagnostics").IsExpanded &&
+                Find<TextBlock>("PhoneUsbAutoStatus").Text=="未连接" && Find<TextBlock>("DeviceSync").Text=="未连接",
+                "offline phone and sync are explicit with setup and diagnostics collapsed");
+            Find<TabItem>("FieldTab").IsSelected=true;Pump();
             Check(Find<DataGrid>("DeskRanks").Items.Count==8 && Find<DataGrid>("StartOrder").Items.Count==11,"finished and active athletes removed from upcoming list");
             Check(Find<TextBlock>("RunnerTime").Text==Find<TextBlock>("LiveClockText").Text && Find<TextBlock>("RunnerName").Text.Contains(names[8]),"active bib and device time paired");
             now+=6000000;PumpClock();

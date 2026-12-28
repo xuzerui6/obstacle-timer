@@ -44,13 +44,13 @@ public partial class MainWindow
         if (heat is null)
         {
             next = PrepareButton.IsEnabled ? PrepareButton : null;
-            hint = qualification ? "勾选一名选手，核对精度后准备出发。" : "勾选本组人员并连接终点手机，再准备出发。";
+            hint = qualification ? "选择选手并核对精度" : "选择选手并连接手机";
         }
         else if (heat.State == HeatState.Closed)
         {
             next = PrepareButton.IsEnabled ? PrepareButton : null;
             hint = heat.ClosedWithPending ? "本组已结束，仍有记录待复核。"
-                : PrepareButton.IsEnabled ? "本组已结束，可以准备下一组。" : "另有组次正在采集，切换组次可查看进度。";
+                : PrepareButton.IsEnabled ? "本组已结束" : "另有组次正在采集，切换组次可查看进度。";
         }
         else if (heat.OrderOnly)
         {
@@ -60,12 +60,12 @@ public partial class MainWindow
         {
             bool online = fieldStatus?.TimyOnline == true;
             next = online && ArmButton.IsEnabled ? ArmButton : null;
-            hint = next is not null ? "准备就绪，进入待发令。"
+            hint = next is not null ? "准备就绪"
                 : fieldStatus?.SelectedArmBlock ?? "检查 Timy3 连接和发令条件。";
         }
         else if (heat.State == HeatState.Armed)
         {
-            hint = "已进入待发令，等待 Timy3 起跑信号。";
+            hint = "等待起跑信号";
         }
         else if (qualification)
         {
@@ -76,7 +76,7 @@ public partial class MainWindow
             if (confirmedQualification && !pendingFinish)
             {
                 next = CloseGroupButton;
-                hint = "Timy3 成绩已确认，可以结束本次计时。";
+                hint = "成绩已确认";
             }
             else if (confirmedQualification)
                 hint = "成绩已确认，请处理剩余的终点信号。";
@@ -85,10 +85,10 @@ public partial class MainWindow
             else if (AssignFinishButton.IsEnabled)
             {
                 next = AssignFinishButton;
-                hint = "已选中终点记录，请确认 Timy3 成绩。";
+                hint = "请确认成绩";
             }
             else
-                hint = pendingFinish ? "已有终点记录，请选中记录核对。" : "已起跑，等待 Timy3 终点信号。";
+                hint = pendingFinish ? "待核对终点记录" : "等待终点信号";
         }
         else
         {
@@ -103,14 +103,14 @@ public partial class MainWindow
                     flight.Next.HeatId==null?"连接终点手机，点击「进入 PK 赛」准备本组。":
                     heat?.Id==flight.Next.HeatId?PkRecordingHint(heat,true):"请切换到当前 PK 组次。";
             else if (heat==null || heat.State==HeatState.Closed)
-                hint=flight.Qualifiers.Count==flight.Starts.Length?"资格赛完成，请核对晋级名单。":"核对精度，点击开始资格赛。";
-            else if (flight.Paused) hint="轮转已暂停，原始计时信号仍会记录。";
+                hint=flight.Qualifiers.Count==flight.Starts.Length?"资格赛完成，请核对晋级名单。":"待核对精度";
+            else if (flight.Paused) hint="轮转暂停 · 仍在记录";
         }
 
         static string PkRecordingHint(Heat heat,bool scheduled)
         {
-            if (heat.RecordingLive) return "终点录像中，最后一名过线后再停录。";
-            if (!heat.RecordingStopped) return "本组已准备，选手接近终点时再用手机开录，确保拍到首位过线。";
+            if (heat.RecordingLive) return "录像中 · 末位过线后停录";
+            if (!heat.RecordingStopped) return "首位过线前开启录像";
             return scheduled ? "原片接收完成后自动回放，按过线顺序点击选手。" : "在终点判读页选择选手和撞线帧，保存名次。";
         }
 

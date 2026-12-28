@@ -159,8 +159,8 @@ public partial class MainWindow
         RunnerTime.Text=running?LiveClockText.Text:
             r==null||r.State is RunState.Armed or RunState.Preparing or RunState.Ready?"00:00.00":"—";
         RunnerTime.Foreground=held?Brushes.LightSalmon:(Brush)FindResource("RaceGold");
-        RunnerHint.Text=pending&&!held?"走时仅供参考，请核对终点":running?status:
-            r==null?"等待出发":r.IsTerminal?"本次无有效成绩":r.State==RunState.Armed?"等待 Timy3 起跑信号":"等待裁判操作";
+        RunnerHint.Text=pending&&!held?"走时仅供参考":running?status:
+            r==null?"等待出发":r.IsTerminal?"本次无有效成绩":r.State==RunState.Armed?"等待起跑":"等待裁判操作";
     }
 
     private void DeskSignalSelected(object sender,SelectionChangedEventArgs args)

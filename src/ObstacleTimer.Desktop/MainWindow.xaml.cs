@@ -238,9 +238,19 @@ public partial class MainWindow : Window
             }
             RefreshFlight(snapshot);
             if (!heats.Any(h=>h.Id==selectedHeat)) selectedHeat=heats.LastOrDefault()?.Id; UpdateHeatList(HeatList);UpdateHeatList(VisionHeatList);
-            bool online = state.TimyOnline;
-            UsbStatus.Text = online ? "Timy3 USB · 已连接" : "Timy3 USB · 等待连接"; RawLine.Text = hub.LastDeviceLine;
-            PhoneUsbAutoStatus.Text=hub.UsbAutoStatus;
+            static void DeviceState(TextBlock label, string value, bool connected)
+            {
+                SetWorkspaceText(label, value);
+                label.Foreground = connected && value != "模拟" ? System.Windows.Media.Brushes.SeaGreen :
+                    value is "未连接" or "未知" or "模拟" ? System.Windows.Media.Brushes.SlateGray : System.Windows.Media.Brushes.SaddleBrown;
+            }
+            DeviceState(UsbStatus, hub.Simulation || hub.DesktopPreview ? "模拟" : state.TimyOnline ? "已连接" : "未连接", state.TimyOnline);
+            DeviceState(PhoneUsbAutoStatus, state.PhoneOnline ? "已连接" : state.LostPhone && hub.UsbConnectionHint == "未连接" ? "已断开" : hub.UsbConnectionHint, state.PhoneOnline);
+            string syncState = state.PhoneOnline ? state.Sync.Split('·')[0].Trim() : "未连接";
+            DeviceState(DeviceSync, syncState, syncState == "可用");
+            SetWorkspaceText(UsbDetail, hub.UsbAutoStatus);
+            SetWorkspaceText(SyncDetail, "时间同步 · " + state.Sync);
+            RawLine.Text = hub.LastDeviceLine;
             var h = Current;
             UpdateLiveClock();
             if(h?.Mixed!=null)
@@ -287,8 +297,8 @@ public partial class MainWindow : Window
             AssignFinishButton.Content = qualification ? "确认 Timy3 成绩" : "匹配所选号码";
             ArmButton.Content = qualification ? "进入待发令" : h?.RequireRecordingBeforeStart == true ? "录像就绪后待发令" : "进入待发令";
             QualityLabel.Text = hub.DesktopPreview ? "离线预览 · 仅模拟计时" : hub.Simulation ? "模拟模式 · 模拟数据不进入排名" :
-                qualification ? "资格赛 · Timy3 电子计时，无需录像" :
-                orderOnly ? "按过线帧判名次 · 不计时" : groupReview ? "Timy3 起跑 · 录像判读终点" : "视频计时精度待检验 · 光电门可作备份";
+                qualification ? "资格赛 · 电子计时" :
+                orderOnly ? "录像判名次" : groupReview ? "Timy3 起跑 · 录像判读终点" : "视频精度待核验";
             var members = h == null ? [] : runs.Where(r => r.HeatId == h.Id).ToArray();
             var selectedMembers = MemberGrid.SelectedItems.Cast<ResultRow>().Select(r => r.Id).ToHashSet();
             var memberRows = Rows(members); var memberChanged=UpdateRows(MemberGrid,memberRows);
@@ -370,7 +380,7 @@ public partial class MainWindow : Window
             }
 
         RefreshWorkspaceDevices(state);
-        string connections = hub.DesktopPreview ? "Timy3 模拟 · 手机未连接" :
+        string connections = hub.DesktopPreview ? "Timy3 模拟 · 手机未连接" : hub.Simulation ? $"Timy3 模拟 · 手机 {(state.PhoneOnline ? "在线" : "离线")}" :
             $"Timy3 {(state.TimyOnline ? "在线" : "离线")} · 手机 {(state.PhoneOnline ? "在线" : "离线")}";
         string active = state.ActiveHeatId == null ? "采集组 无" : $"采集组 {state.ActiveHeatName}";
         bool showViewed = state.ViewedCapture != null && (state.ViewedHeatId != state.ActiveHeatId || ViewedRecordingId != null);
@@ -380,7 +390,8 @@ public partial class MainWindow : Window
             : state.ArmBlock == null ? "可进入待发令" : "发令受限";
         string capture = state.ActiveCapture != null ? $" · {CaptureText(state.ActiveCapture, detailed: false)}"
             : showViewed ? $" · {viewed} · {CaptureText(state.ViewedCapture, detailed: false)}" : "";
-        string text = $"{connections} · {arm} · {active}{capture}".ReplaceLineEndings(" ");
+        string group = state.ActiveHeatId == null ? "" : $" · {active}";
+        string text = $"{connections} · {arm}{group}{capture}".ReplaceLineEndings(" ");
 
         string queue = state.QueuedCaptures is int count ? $"{count} 段" : "未知";
         string tooltip = $"{connections} · 配对凭据 {(state.Paired ? "已签发" : "未签发")}\n同步 {state.Sync} · 队列 {queue}\n{active}";
@@ -646,7 +657,7 @@ public partial class MainWindow : Window
         try
         {
             var athlete=hub.AddAthlete(BibInput.Text,NameInput.Text,TeamInput.Text);
-            AthleteEntryStatus.Text=$"{athlete.Bib}号 · {athlete.Name} 已添加。可全员抽签或开启自动轮转。";
+            AthleteEntryStatus.Text=$"{athlete.Bib}号 · {athlete.Name} 已添加";
             AthleteEntryStatus.Foreground=System.Windows.Media.Brushes.DarkGreen;
             NameInput.Clear();int next=1;var used=hub.Snapshot().GetProperty("athletes").Deserialize<List<Athlete>>(Wire.Json)!.Select(a=>a.Bib).ToHashSet();
             while(used.Contains(next.ToString()))next++;BibInput.Text=next.ToString();NameInput.Focus();
