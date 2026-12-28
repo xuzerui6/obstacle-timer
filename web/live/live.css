@@ -1,13 +1,13 @@
 *{box-sizing:border-box}
-:root{--blue:#284dcc;--ink:#12203a;--muted:#596b84;--border:#e0e7f1;--green:#007354;font:15px/1.45 system-ui,"Microsoft YaHei",sans-serif;color:var(--ink);background:#e2e9f2;font-variant-numeric:tabular-nums}
+:root{--blue:#0053b5;--ink:#002653;--gold:#ffcd25;--muted:#596b84;--border:#e0e7f1;--green:#007354;font:15px/1.45 system-ui,"Microsoft YaHei",sans-serif;color:var(--ink);background:#e2e9f2;font-variant-numeric:tabular-nums}
 body{margin:0 auto;background:#f2f5fa;max-width:880px;min-height:100vh}
 button,select,input{color:inherit;font:inherit;border:none;background:none;cursor:pointer;min-height:40px}
 button:disabled{opacity:.45;cursor:default}
 button:active{opacity:.7}
-header{padding:19px 18px 22px;color:white;background:linear-gradient(105deg,#101c34 10%,#182f5d88),url(mountains.svg) bottom right/cover #182d58}
+header{padding:19px 18px 22px;color:white;background:linear-gradient(105deg,#002653 12%,#004d91aa),url(mountains.svg) bottom right/cover #182d58}
 .brand,.meta,.switch,.demo,nav,.line,.heat button,.toolbar{display:flex;align-items:center;gap:8px}
 .brand{font-weight:800;font-size:16px;letter-spacing:-.4px}
-.brand i{font-size:11px;letter-spacing:1px;background:#395de0;padding:2px 5px;border-radius:3px}
+.brand i{font-size:11px;letter-spacing:1px;background:var(--gold);color:var(--ink);font-style:normal;padding:2px 5px;border-radius:3px}
 .brand small{margin-left:auto;font-weight:500;font-size:12px;color:#ddedff}
 .brand small:before{content:'';display:inline-block;background:#53eba6;border-radius:100%;width:7px;height:7px;margin-right:6px}
 h1{font-size:clamp(18px,5.4vw,25px);margin:19px 0 7px;letter-spacing:.3px}
@@ -16,7 +16,7 @@ h1{font-size:clamp(18px,5.4vw,25px);margin:19px 0 7px;letter-spacing:.3px}
 .switch select{font-size:17px;font-weight:750;color:var(--blue)}
 .switch strong{font-size:14px}
 main{padding:14px 12px calc(142px + env(safe-area-inset-bottom))}
-section{background:white;border:1px solid var(--border);border-radius:14px;overflow:hidden;margin-bottom:12px;box-shadow:0 2px 4px #182d5805}
+section{background:white;border:1px solid var(--border);border-radius:5px;overflow:hidden;margin-bottom:12px;box-shadow:0 2px 4px #182d5805}
 h2{font-size:16px;margin:0;display:flex;justify-content:space-between;align-items:center;padding:15px 14px;gap:6px}
 h2 button{font-size:13px;color:var(--blue);min-height:26px}
 small,.sub{color:var(--muted);font-size:12px;font-weight:500}
@@ -189,3 +189,20 @@ nav button.on{color:var(--blue);font-weight:800}
 .lane{justify-self:center;border-radius:5px;min-width:28px;padding:2px 4px;color:white;background:#526589;font-size:12px}
 .lane1{background:#d62737}.lane2{background:#137c41}.lane3{background:#165ec2}.lane4{background:#f9cd22;color:#12265d}
 @media(max-width:360px){.raceModes button{padding:5px 9px}.raceLine{grid-template-columns:26px 34px minmax(0,1fr) 24% 44px;padding:4px 3px}}
+
+header{border-bottom:4px solid var(--gold)}
+.brand{flex-wrap:wrap;gap:6px}
+.brand small{overflow-wrap:anywhere}
+.brand svg{flex:none}
+.meta{flex-wrap:wrap;row-gap:4px}
+.switch{flex-wrap:wrap}
+.switch select{max-width:100%}
+nav button{border-top:3px solid transparent;min-height:44px}
+nav button.on,nav button[aria-current=page]{border-color:var(--blue);background:#edf5ff}
+:focus-visible{outline:3px solid #0064cf;outline-offset:-3px}
+th,.board th{background:var(--ink);color:white;font-weight:600}
+td:first-child{color:var(--blue)}
+td b,.big,.line strong{font-variant-numeric:tabular-nums}
+section h2{border-left:4px solid var(--blue)}
+section.raceHeat{border-radius:4px}
+@media(hover:hover){nav button:hover,.toolbar button:hover{background:#e7f1ff}}

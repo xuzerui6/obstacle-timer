@@ -1,10 +1,18 @@
 # Obstacle Timer · 障碍竞速计时台
 
+## Windows 0.7.21
+
+- 计时台和实时观赛页统一使用 OT 秒表标识。金色数字表示现场走时，设备时钟单独显示。现场走时仅供参考，以确认成绩为准。
+- 现场计时的成绩表固定号码、姓名等前列。小窗口向右滚动查看判读与光电记录，也可放大列表。
+- 保留 0.7.20 热点恢复和微信自动补传。iPhone 原生应用、计时协议及比赛规则不变。
+
 [![Windows 与手机回归](https://github.com/xuzerui6/obstacle-timer/actions/workflows/regression.yml/badge.svg?branch=main)](https://github.com/xuzerui6/obstacle-timer/actions/workflows/regression.yml)
 ![Windows x64](https://img.shields.io/badge/Windows_x64-.NET_10-174CC8)
 ![iPhone](https://img.shields.io/badge/iPhone-120_fps-14775A)
 
 在一台 Windows 电脑上管理赛事、计时和判读。资格赛直接使用 Timy3，PK 赛和混合团体赛通过 iPhone 原片逐帧核对终点。比赛数据保存在本机。
+
+### 上一版下载与说明
 
 > **v0.7.20** 改进微信观赛断网补传。热点恢复后，计时台会自动重新连接并上传最新已确认成绩。最新源码与测试步骤见[开发交接](docs/开发交接.md)。
 
