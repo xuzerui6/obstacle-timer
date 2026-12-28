@@ -31,6 +31,15 @@ public partial class MainWindow
             qualification && selectedRunner is { } runner
                 ? $"{heat.Name} / {runner.Athlete.Bib} {runner.Athlete.Name}"
                 : $"{heat.Name} / {heat.RunIds.Count} 人";
+        if (heat?.OrderOnly == true)
+        {
+            var (division,match)=BracketEntry(heat);
+            if (division!=null && match!=null)
+            {
+                heading=RoundSummary(division,match).Heading;
+                SetWorkspaceText(TimingPhaseLabel,match.Order.Length>0 ? "PK · 已结束" : "PK · 当前轮次");
+            }
+        }
         SetWorkspaceText(HeatLabel, heading);
 
         bool confirmedQualification = qualification && selectedRunner is { State: RunState.Confirmed, ElapsedUs: long };
@@ -114,6 +123,13 @@ public partial class MainWindow
             return scheduled ? "原片接收完成后自动回放，按过线顺序点击选手。" : "选择选手和撞线帧，保存名次。";
         }
 
+        if (heat?.OrderOnly == true && FinishVisible && !archiveViewer)
+        {
+            hint = heat.State==HeatState.Closed ? "名次已保存" :
+                heat.RecordingLive ? "末位过线后停录" :
+                !heat.RecordingStopped ? "请在手机上开启录像" :
+                fieldStatus?.ActiveCapture?.Upload?.State=="confirmed" ? "按过线顺序点选，核对后确认" : "原片回传中";
+        }
         string details = heat is null || heat.OrderOnly ? "" :
             $"计时精度 {heat.Profile.UnitUs / 1_000_000m:0.####} 秒 / {RoundingName(heat.Profile.Rounding)}";
         if (heat?.Start is { } impulse)

@@ -184,3 +184,18 @@ html:has(body.review-mode), body.review-mode {
 .review-mode #review-panel.scheduled-order #judging-roster button[aria-pressed=true]{color:#2044b8;background:#eaf0ff}
 .review-mode #review-panel.scheduled-order #judging-roster .primary:enabled{color:white;background:var(--blue)}
 .review-mode #review-panel.scheduled-order :is(.quick-judge,.player-messages){display:none!important}
+
+/* The Windows timing desk already has a roster, status strip and mode selector. */
+body.timing-desk:not(.review-mode) main{max-width:none;padding:0}
+body.timing-desk:not(.review-mode) main>header,
+body.timing-desk:not(.review-mode) .workspace>.library,
+body.timing-desk #live-panel>p:not(#status){display:none}
+body.timing-desk:not(.review-mode) .workspace{display:block}
+body.timing-desk #live-panel{position:relative}
+body.timing-desk #live-panel .stage{height:calc(100dvh - 82px);min-height:170px;border-radius:5px}
+body.timing-desk #live-panel #status{margin:0;padding:5px 10px;min-height:28px;font-size:13px}
+body.timing-desk #live-panel>details{display:inline-block;vertical-align:top;margin:4px 12px 0 2px}
+body.timing-desk #live-panel>details[open]{display:block;margin:6px 0;padding:6px 10px}
+body.timing-desk #live-panel summary{cursor:pointer;font-size:13px}
+body.timing-desk.review-mode .library #switch-live{display:none}
+body.timing-desk.review-mode #review-panel.scheduled-order:not(:has(.is-fullscreen)) #judging-roster button.primary:enabled{background:#075c42;color:#fff}

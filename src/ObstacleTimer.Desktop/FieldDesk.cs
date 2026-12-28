@@ -60,6 +60,10 @@ public partial class MainWindow
         bool rotating = FlowControls.Visibility == Visibility.Visible && PauseRotation.Visibility == Visibility.Visible;
         bool finish = FinishVisible;
         bool compact = (desk || finish) && !timingToolsOpen;
+        bool compactPk = finish && compact && !archiveViewer && Current?.OrderOnly == true;
+        DeskReconnect.Visibility = DetectionExtras.Visibility = compactPk ? Visibility.Collapsed : Visibility.Visible;
+        if (finish && !archiveViewer && VideoRace(Current))
+            FinishSwitch.Visibility = compactPk ? Visibility.Collapsed : Visibility.Visible;
         // Keep the timing profile and start / advancement actions available between flights.
         bool hideSetup = compact && (finish || rotating || Flight == null && Current != null);
         HeatActions.Visibility = archiveViewer ? Visibility.Collapsed : Visibility.Visible;

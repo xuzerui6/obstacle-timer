@@ -104,6 +104,15 @@ public sealed class EmbeddedMonitor : UserControl, IDisposable
     }
     public async void SetActive(bool value){active=value;if(value){await OpenAsync();if(browser?.CoreWebView2!=null)try{await browser.ExecuteScriptAsync("window.obstacleMonitor?.resume()");}catch{}}else await PauseAsync();}
     public async Task PauseAsync(){if(browser?.CoreWebView2!=null)try{await browser.ExecuteScriptAsync("window.obstacleMonitor?.pause()?.catch(()=>{})");}catch{}}
+    private bool timingDesk;
+    public async void SetTimingDesk(bool enabled)
+    {
+        if(timingDesk==enabled)return;
+        timingDesk=enabled;
+        if(browser?.CoreWebView2==null)return;
+        try { await browser.ExecuteScriptAsync($"window.obstacleMonitor?.setDesk?.({JsonSerializer.Serialize(enabled)})"); }
+        catch(InvalidOperationException) { }
+    }
     private string desiredMode="live";private string? desiredHeat;
     public async Task<bool> PickMemberAsync(string heat, string run)
     {
@@ -119,7 +128,7 @@ public sealed class EmbeddedMonitor : UserControl, IDisposable
         string heat = JsonSerializer.Serialize(desiredHeat ?? "");
         try
         {
-            await browser.ExecuteScriptAsync($"window.obstacleMonitor?.setMode({mode}); if ({mode} === 'review') window.obstacleMonitor?.setHeat({heat});");
+            await browser.ExecuteScriptAsync($"window.obstacleMonitor?.setDesk?.({JsonSerializer.Serialize(timingDesk)}); window.obstacleMonitor?.setMode({mode}); if ({mode} === 'review') window.obstacleMonitor?.setHeat({heat});");
         }
         catch { }
     }

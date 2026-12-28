@@ -327,6 +327,17 @@ internal static class Program
 
     private static void KnockoutDeskChecks(string dir,string output)
     {
+        var summary=typeof(MainWindow).GetMethod("RoundSummary",BindingFlags.Static|BindingFlags.NonPublic)!;
+        var a=new Match(8,1,["a","b","c","d"]){Order=["a","c","b","d"]};
+        var b=new Match(8,2,["e","f","g","h"]);
+        var final=new Match(4,1,["a","c","e","h"]);
+        var d=new Division{Name="男子",Matches=[a,b,final]};
+        (string Heading,string Notice) Read(Match match)=>((string,string))summary.Invoke(null,[d,match])!;
+        Check(Read(b).Heading.Contains("第 2 / 2 组")&&Read(b).Notice=="第 1 组已结束","PK distinguishes group completion from round completion");
+        b.Order=["e","h","f","g"];
+        Check(Read(final).Heading.Contains("决赛")&&Read(final).Notice=="8 进 4 已结束","PK next round carries the completed round notice");
+        final.Order=final.Ids;
+        Check(Read(final).Notice=="本小项已完赛","PK final has an explicit completion state");
         var hub=new TimingHub(dir,38124,true,true);
         hub.Engine.OnlinePhone="test-phone";
         var ids=new[]{"林浩","周辰","王宁","张佳"}.Select((name,i)=>hub.AddAthlete((i+21).ToString(),name,"测试队").Id).ToArray();
@@ -342,6 +353,9 @@ internal static class Program
             var bmp=new RenderTargetBitmap((int)w.ActualWidth,(int)w.ActualHeight,96,96,PixelFormats.Pbgra32);
             bmp.Render(w);var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bmp));
             using(var file=File.Create(Path.Combine(output,"knockout.png")))png.Save(file);
+            Check(!Find<Button>("FinishSwitch").IsVisible && !Find<Button>("DeskReconnect").IsVisible && !Find<Expander>("DetectionExtras").IsVisible,"PK hides secondary tools");
+            Find<Button>("MoreTiming").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            Check(Find<Button>("FinishSwitch").IsVisible && Find<Button>("DeskReconnect").IsVisible,"PK secondary tools open");
             Toggle(); Check(Find<Grid>("FieldPanels").IsVisible && !Find<Grid>("FinishDesk").IsVisible,"PK signal corrections available");
             Toggle(); Check(Find<Grid>("FinishDesk").IsVisible && !hub.Engine.DeviceImpulses.Any(),"returning to PK preserves timing");
         }

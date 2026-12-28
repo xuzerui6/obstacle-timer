@@ -46,6 +46,55 @@ public partial class MainWindow
         catch (Exception error) { MessageLabel.Text = error.Message; }
     }
 
+    private static string StageName(Match match) => match.Size switch
+    {
+        4 => match.IsSmallFinal ? "小决赛" : "决赛",
+        5 or 6 => "QHR 资格淘汰轮",
+        _ => $"{match.Size} 进 {match.Size / 2}"
+    };
+
+    internal static (string Heading,string Notice) RoundSummary(Division division, Match shown)
+    {
+        var matches = division.Matches;
+        int index = matches.IndexOf(shown);
+        bool done = shown.Order.Length > 0;
+        bool sameRound(Match m) => m.Size == shown.Size && m.IsSmallFinal == shown.IsSmallFinal;
+        var round = matches.Where(sameRound).ToList();
+        string stage = StageName(shown);
+        string position = round.Count > 1 ? $"  ·  第 {round.IndexOf(shown)+1} / {round.Count} 组" : "";
+        string heading = $"{division.Name}  ·  {stage}{position}";
+        if (done)
+        {
+            if (division.Next == null && index == matches.Count-1) return (heading, "本小项已完赛");
+            return (heading, round.All(m=>m.Order.Length>0) ? $"{stage} 已结束" : "本组已结束");
+        }
+        if (index>0 && matches[index-1] is {} prior && prior.Order.Length>0)
+            return (heading, sameRound(prior) ? $"第 {prior.Number} 组已结束" : $"{StageName(prior)} 已结束");
+        return (heading,"");
+    }
+
+    private (Division? Division, Match? Match) BracketEntry(Heat heat)
+    {
+        var division = flights.FirstOrDefault(d=>d.Matches.Any(m=>m.HeatId==heat.Id));
+        return (division,division?.Matches.FirstOrDefault(m=>m.HeatId==heat.Id));
+    }
+
+    private void RefreshRound(Heat heat)
+    {
+        var (division,match)=BracketEntry(heat);
+        string notice = heat.State == HeatState.Closed ? "本组已结束" : "";
+        if (division!=null && match!=null)
+            notice = RoundSummary(division,match).Notice;
+        RoundNotice.Background=System.Windows.Media.Brushes.DarkGreen;
+        RoundNoticeText.Text = notice;
+        RoundNotice.Visibility = notice.Length>0 ? Visibility.Visible : Visibility.Collapsed;
+        FinishTitle.Text = heat.State==HeatState.Closed ? "已确认名次" :
+            heat.RecordingLive ? "●  录像中" : !heat.RecordingStopped ? "等待开录" :
+            fieldStatus?.ActiveCapture?.Upload?.State=="confirmed" ? "待判名次" : "等待原片";
+        FinishTitle.Foreground = heat.RecordingLive ? System.Windows.Media.Brushes.Firebrick :
+            (System.Windows.Media.Brush)FindResource("WorkspaceInstrument");
+    }
+
     private void UpdateFinishDesk(Heat? heat, RaceRun[] members, ResultRow[] rows)
     {
         bool changed = finishHeat != heat?.Id;
@@ -65,11 +114,27 @@ public partial class MainWindow
             bool pk = heat?.OrderOnly == true;
             FinishRail.Visibility = video && !archiveViewer ? Visibility.Visible : Visibility.Collapsed;
             FinishTitle.Text = archiveViewer ? "历史录像复核" : video ? "终点判读 · " + heat!.Name : "手机画面与回放";
-            FinishHeading.Text = pk ? "PK 本组选手" : "本组运动员";
+            FinishHeading.Text = pk ? "本组选手" : "本组运动员";
+            if (pk && !archiveViewer) RefreshRound(heat!);
+            else
+            {
+                bool unstable = !archiveViewer && heat?.Phase == HeatPhase.MixedTeam &&
+                    heat.Id == fieldStatus?.ActiveHeatId && !fieldStatus.Sync.StartsWith("可用",StringComparison.Ordinal);
+                RoundNotice.Visibility=unstable ? Visibility.Visible : Visibility.Collapsed;
+                if(unstable)
+                {
+                    RoundNotice.Background=System.Windows.Media.Brushes.DarkRed;
+                    RoundNoticeText.Text="对时未就绪";
+                    int stops=heat!.Finishes.Count(f=>!f.Ignored);
+                    FinishTitle.Text=$"Timy3 终点 {stops} / {heat.RunIds.Count}";
+                    FinishSwitch.Content="名单与信号";
+                }
+                FinishTitle.ClearValue(TextBlock.ForegroundProperty);
+            }
             if (video && !archiveViewer)
             {
                 string[] colors = ["#DC3741","#119654","#3367DC","#EAC324"];
-                var match = Flight?.Matches.FirstOrDefault(m => m.HeatId == heat!.Id);
+                var match = flights.SelectMany(d=>d.Matches).FirstOrDefault(m => m.HeatId == heat!.Id);
                 var lines = rows.Select((r,i) =>
                 {
                     int place = int.TryParse(r.Rank, out int n) ? n : 0;
@@ -102,6 +167,7 @@ public partial class MainWindow
             }
         }
         UpdateTimingTools();
+        PhoneMonitor.SetTimingDesk(video && !archiveViewer);
         ActivateViewer();
         if (changed && video && !hub.DesktopPreview)
         {

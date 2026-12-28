@@ -872,6 +872,24 @@ document.querySelector('#show-live')!.addEventListener('click',()=>setMonitorMod
 (window as any).obstacleMonitor={setMode:setMonitorMode,pause:()=>{if(hostActive)selectionGeneration++;hostActive=false;closeLive();original.pause();return flushDraft();},resume:()=>{hostActive=true;if(monitorMode==='live'){openHfr();connect();}},saveDraft:flushDraft,checkpoint:()=>{(window as any).__draftCheckpoint=0;void flushDraft().then(()=>(window as any).__draftCheckpoint=1,()=>(window as any).__draftCheckpoint=-1);},setHeat:selectLibraryHeat};
 document.querySelector('#zero-frame')!.addEventListener('click',()=>seekTo((videoZero?.framePtsUs??0)/1e6));
 const replayFullscreen=setupReplayFullscreen(document.querySelector('#replay-player'),document.querySelector('#original-fullscreen'),()=>requestAnimationFrame(()=>layoutOriginal(displayedSeconds??original.currentTime)));
+// Only the integrated timing desk supplies its own live/replay controls.
+const livePanel=document.querySelector<HTMLElement>('#live-panel')!;
+const pictureOptions=document.createElement('details');
+pictureOptions.className='desk-options';
+pictureOptions.innerHTML='<summary>画面设置</summary>';
+const liveInputs=Array.from(livePanel.querySelectorAll(':scope > label'));
+(window as any).obstacleMonitor.setDesk=(enabled:boolean)=>{
+ document.body.classList.toggle('timing-desk',enabled);
+ if(enabled){
+  if(!pictureOptions.isConnected){
+   pictureOptions.append(...liveInputs);
+   livePanel.append(pictureOptions);
+  }
+ }else if(pictureOptions.isConnected){
+  livePanel.prepend(...liveInputs);
+  pictureOptions.remove();
+ }
+};
 (window as any).obstacleMonitor.exitFullscreen=replayFullscreen.close;
 original.addEventListener('dblclick',event=>{
  event.preventDefault();

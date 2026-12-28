@@ -317,7 +317,8 @@ public partial class MainWindow : Window
             string? selectedEvent = (FinishGrid.SelectedItem as FinishRow)?.Id;
             var finishes = h?.Finishes.Select((f, i) => new FinishRow(f.Id, i + 1, TimeOfDay(f.Impulse.DeviceTimeUs),
                 f.Ignored ? "误按（已保留）" : f.RunId != null ? "→ " + runs.First(r => r.Id == f.RunId).Athlete.Bib :
-                f.ReviewNote.Length > 0 ? "已核验 · 待匹配" : f.Issue.Length > 0 ? f.Issue : h.Start != null && f.Impulse.DeviceTimeUs < h.Start.DeviceTimeUs ? "待核验跨午夜/回拨" : "待匹配")).ToArray() ?? [];
+                f.ReviewNote.Length > 0 ? "已核验 · 待匹配" : f.Issue.Length > 0 ? f.Issue : h.Start != null && f.Impulse.DeviceTimeUs < h.Start.DeviceTimeUs ? "待核验跨午夜/回拨" :
+                h.Phase == HeatPhase.MixedTeam && f.Impulse.Raw.TrimStart().StartsWith('?') ? "? 核对后匹配" : "待匹配")).ToArray() ?? [];
             if(UpdateRows(FinishGrid,finishes))FinishGrid.SelectedItem = finishes.FirstOrDefault(f => f.Id == selectedEvent) ?? finishes.FirstOrDefault(f => h!.Finishes.First(x => x.Id == f.Id).RunId == null && !h.Finishes.First(x => x.Id == f.Id).Ignored);
             UpdateRows(GroupResults, qualification ? ranking : orderOnly ? memberRows.OrderBy(r => int.TryParse(r.Rank,out int place) ? place : int.MaxValue).ToArray() : memberRows.OrderBy(r=>r.SortUs).ToArray());
             string? chosenRun=(VisionRunner.SelectedItem as ResultRow)?.Id;if(UpdateRows(VisionRunner,memberRows))VisionRunner.SelectedItem=memberRows.FirstOrDefault(r=>r.Id==chosenRun)??memberRows.FirstOrDefault();
@@ -405,6 +406,17 @@ public partial class MainWindow : Window
             : showViewed ? $" · {viewed} · {CaptureText(state.ViewedCapture, detailed: false)}" : "";
         string group = state.ActiveHeatId == null ? "" : $" · {active}";
         string text = $"{connections} · {arm}{group}{capture}".ReplaceLineEndings(" ");
+
+        if (state.ActiveHeatId != null && heats.Any(h=>h.Id==state.ActiveHeatId && h.Phase==HeatPhase.MixedTeam))
+        {
+            var sync = state.Sync.Split('·')[0].Trim();
+            if (state.ActiveCapture?.State is null or "unknown" or "starting" or "failed")
+            {
+                if (armed) arm = "等待开录后发令";
+                if (state.ActiveHeatState == HeatState.Running) arm = "已起跑 · 未确认开录";
+            }
+            text = $"{connections} · {arm} · 对时{sync}{capture}".ReplaceLineEndings(" ");
+        }
 
         string queue = state.QueuedCaptures is int count ? $"{count} 段" : "未知";
         string tooltip = $"{connections} · 配对凭据 {(state.Paired ? "已签发" : "未签发")}\n同步 {state.Sync} · 队列 {queue}\n{active}";
