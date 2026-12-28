@@ -10,7 +10,9 @@ public partial class MainWindow
     private void TimingPhaseChanged(object sender, SelectionChangedEventArgs args)
     {
         if (UseCameraButton is not null && !refreshing)
-            UpdateActionButtons();
+        {
+            if(IsLoaded) Refresh(); else UpdateActionButtons();
+        }
     }
 
     private void UpdateTimingGuide(Heat? heat, RaceRun? selectedRunner, FinishEvent? selectedFinish)

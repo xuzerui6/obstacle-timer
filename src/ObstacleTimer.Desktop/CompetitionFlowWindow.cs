@@ -264,6 +264,7 @@ public partial class MainWindow
     private void StartFlight(object sender,RoutedEventArgs args) => Act(()=>
     {
         if (Flight is not {} d) return;
+        detailedTiming=false;
         selectedHeat=hub.StartFlight(d.Name,new TimingProfile(((PrecisionChoice)PrecisionList.SelectedItem).Unit,
             ((RoundingChoice)RoundingList.SelectedItem).Mode,ProfileConfirmed.IsChecked==true));
         WorkspaceTabs.SelectedItem=FieldTab;

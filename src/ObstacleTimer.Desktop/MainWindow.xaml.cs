@@ -205,6 +205,7 @@ public partial class MainWindow : Window
         bool pk = Current?.OrderOnly == true;
         LiveClockText.Text = pk ? "—" : value.Text;
         LiveClockStatus.Text = pk ? "只判名次" : value.Status;
+        RefreshRunnerClock();
         var currentDevice = hub.GetDeviceClock();
         var smooth=deviceDisplay.Read(state.SessionId,now,currentDevice,state.TimyOnline);
         string deviceText=smooth.DeviceUs.HasValue?LiveRaceClock.FormatDeviceTime(smooth.DeviceUs.Value):"—";
@@ -277,6 +278,7 @@ public partial class MainWindow : Window
                 QualifiedOnly.IsChecked = false;
             }
             var ranking = QualificationRows();
+            RefreshDesk(h,ranking,athletes);
             ResultsHeading.Text = qualification ? $"资格赛总排名 · {ranking.Count(row => row.Advancement == "晋级")} 人晋级" : orderOnly ? "PK 过线名次" : "当前采用成绩";
             GroupResults.CanUserSortColumns = !qualification && !orderOnly;
             if (orderOnly) videoDetail = Visibility.Collapsed;
@@ -653,7 +655,7 @@ public partial class MainWindow : Window
     });
     private void PrepareGroup(object s, RoutedEventArgs e) => Act(() => { selectedHeat = hub.PrepareHeat(picks.Where(p => p.Selected).Select(p => p.Athlete.Id).ToArray(), HeatName.Text,
         new TimingProfile(((PrecisionChoice)PrecisionList.SelectedItem).Unit, ((RoundingChoice)RoundingList.SelectedItem).Mode, ProfileConfirmed.IsChecked == true),
-        phase: ((PhaseChoice)HeatPhaseList.SelectedItem).Phase).Id; });
+        phase: ((PhaseChoice)HeatPhaseList.SelectedItem).Phase).Id; detailedTiming=false; });
     private void HeatSelected(object s, SelectionChangedEventArgs e) { if (!refreshing && HeatList.SelectedItem is Heat h) { selectedHeat = h.Id; Refresh(); } }
     private void VisionHeatSelected(object s,SelectionChangedEventArgs e){if(!refreshing&&VisionHeatList.SelectedItem is Heat h){selectedHeat=h.Id;Refresh();}}
     private void ArmGroup(object s, RoutedEventArgs e) => Act(() => hub.ArmHeat(RequireHeat().Id));

@@ -322,6 +322,62 @@ internal static class Program
         finally{window.Close();hub.DisposeAsync().AsTask().GetAwaiter().GetResult();}
     }
 
+    private static void FieldDeskChecks(string dir,string output)
+    {
+        var hub=new TimingHub(dir,38123,true);
+        hub.Engine.TimyOnline=true;
+        hub.SaveCompetitionInformation(CompetitionInformation.Empty with {Name="青少年滑雪障碍追逐赛",Quota=16});
+        string[] names=["陈子航","周亦辰","林昊","王一鸣","张泽宇","高远","李思源","孙浩然","陆嘉树","杨晨","许博文","马骁","刘承宇","陈明","郭俊","王思齐","秦川","林宇","吴一帆","董宁"];
+        string[] teams=["长春队","白山队","通化队","吉林队"];
+        hub.ImportRoster(names.Select((n,i)=>new Athlete(Wire.Id(),(i+21).ToString(),n,teams[i%4])).ToArray());
+        var d=hub.RotationPlan();
+        hub.EnableRotation(d);
+        hub.StartFlight(d.Name,new(10000,RoundingMode.Cut,true));
+        long now=Wire.NowUs();
+        void Signal(string text)=>typeof(TimingHub).GetMethod("HandleLine",BindingFlags.Instance|BindingFlags.NonPublic)!
+            .Invoke(hub,[text,"test","wire",now,"timy"]);
+        for(int i=0;i<8;i++)
+        {
+            Signal($"{i+1:0000} C0 12:{i:00}:00.0000 00");
+            Signal($"{i+1:0000} C1 12:{i:00}:{34+i*7%9:00}.{(13+i*11)%100:00}00 00");
+        }
+        Signal("0009 C0 12:08:00.0000 00");
+        now+=18340000;Signal("TIMY: 436983400\r");
+        var w=new MainWindow(hub,()=>now){WindowStartupLocation=WindowStartupLocation.Manual,Left=-10000,Top=-10000,ShowInTaskbar=false};
+        T Find<T>(string s)=>(T)w.FindName(s);
+        void Save(string name)
+        {
+            Pump();w.UpdateLayout();Pump();
+            var bmp=new RenderTargetBitmap((int)w.ActualWidth,(int)w.ActualHeight,96,96,PixelFormats.Pbgra32);
+            bmp.Render(w);var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bmp));
+            using var file=File.Create(Path.Combine(output,name+".png"));png.Save(file);
+        }
+        try
+        {
+            w.Show();Find<TabItem>("FieldTab").IsSelected=true;Pump();
+            w.Width=1366;w.Height=900;Save("race-desk");
+            Check(Find<DataGrid>("DeskRanks").Items.Count==8 && Find<DataGrid>("StartOrder").Items.Count==11,"finished and active athletes removed from upcoming list");
+            Check(Find<TextBlock>("RunnerTime").Text==Find<TextBlock>("LiveClockText").Text && Find<TextBlock>("RunnerName").Text.Contains(names[8]),"active bib and device time paired");
+            now+=6000000;PumpClock();
+            Check(Find<TextBlock>("RunnerState").Text=="走时待核验","stale Timy clock visibly flagged");
+            now+=12230000;Signal("TIMY: 437165700\r");PumpClock();
+            hub.ToggleRotation(d.Name);
+            Signal("0009 C1 12:08:18.3400 00");Pump();
+            var h=hub.Engine.ActiveHeat!;
+            hub.IgnoreFinish(h.Id,h.Finishes.Single().Id,h.Version,true,"误触测试");
+            Signal("0009 C1 12:08:36.5700 00");Pump();
+            w.Width=1120;w.Height=780;Save("race-signals");
+            Check(Find<DataGrid>("DeskSignals").Items.Count==2 && Find<DataGrid>("DeskRanks").Items.Count==8,"ignored and pending signals excluded from standings");
+            Find<DataGrid>("DeskSignals").SelectedIndex=0;
+            Find<Button>("InspectSignal").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            Check(Find<Grid>("FieldPanels").IsVisible && Find<DataGrid>("FinishGrid").SelectedIndex==1,"review opens precise matching impulse");
+            Signal("0010 C0 12:08:37.0000 00");Pump();
+            Find<Button>("DeskToggle").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            Check(Find<DataGrid>("DeskSignals").Items.Count==3 && Find<DataGrid>("DeskRanks").Items.Count==8,"unlinked extra start is visible and never becomes a time");
+        }
+        finally{w.Close();hub.DisposeAsync().AsTask().GetAwaiter().GetResult();}
+    }
+
     private static void ScheduledRace(string dir)
     {
         Directory.CreateDirectory(dir);
@@ -403,7 +459,14 @@ internal static class Program
             Check(hub.Engine.ActiveHeat?.State==HeatState.Armed,"automatic first start armed");
             void Signal(string line)=>typeof(TimingHub).GetMethod("HandleLine",BindingFlags.Instance|BindingFlags.NonPublic)!
                 .Invoke(hub,[line,"test","wire",Wire.NowUs(),"timy"]);
-            Signal("0001 C0 12:11:00.0000 00");Signal("0001 C1 12:11:30.0000 00"); Pump();
+            Signal("0001 C0 12:11:00.0000 00");Pump();
+            Check(Find<DataGrid>("StartOrder").Items.Count==1 && Find<Grid>("RaceDesk").IsVisible,"only upcoming athletes in this round");
+            Check(Find<TextBlock>("RunnerName").Text.Contains(hub.Engine.Members(hub.Engine.ActiveHeat!).Single().Athlete.Name),"timer follows active start");
+            Signal("0001 C1 12:11:30.0000 00"); Pump();
+            Check(Find<DataGrid>("DeskRanks").Items.Count==1,"first confirmed time added to live ranks");
+            Check(Find<DataGrid>("StartOrder").Items.Count==0 && Find<TextBlock>("RunnerName").Text.Contains(hub.Engine.Members(hub.Engine.ActiveHeat!).Single().Athlete.Name),"finish immediately replaces pinned starter");
+            Click("DeskToggle");Check(Find<Grid>("FieldPanels").IsVisible,"full controls accessible from desk");
+            Click("DeskToggle");Check(Find<Grid>("RaceDesk").IsVisible,"return from signal controls");
             Check(hub.Engine.Heats.Count==2 && hub.Engine.ActiveHeat?.State==HeatState.Armed &&
                 Find<TextBlock>("FlightStatus").Text.Contains("1/2"),"STOP changes selected runner and arms next one");
             Click("PauseRotation");
@@ -419,6 +482,8 @@ internal static class Program
             Check(best.Length==2 && best[0].Run.ElapsedUs==9000000 && best[1].Run.ElapsedUs==17000000,"best run per athlete");
             Check(hub.Engine.ActiveHeat==null && Find<TextBlock>("FlightStatus").Text.Contains("2/2"),"last STOP closes only the selected division");
             Find<CheckBox>("QualificationOnly").IsChecked=true;Pump();
+            Check(Find<DataGrid>("DeskRanks").Items.Count==2,"best time per athlete on desk");
+            Check(Find<DataGrid>("StartOrder").Items.Count==0 && Find<TextBlock>("RunnerName").Text=="本轮已结束","last finisher never remains pinned");
             var reportRows=typeof(MainWindow).GetMethod("QualificationRows",BindingFlags.NonPublic|BindingFlags.Instance)!.Invoke(window,null);
             string report=(string)typeof(MainWindow).GetMethod("QualificationHtml",BindingFlags.NonPublic|BindingFlags.Instance)!.Invoke(window,[reportRows])!;
             Check(report.Contains("第一轮") && report.Contains("第二轮") && report.Contains("最佳") && report.Contains("30.00") && report.Contains("17.00"),"SBX sheet has both times and best");
@@ -669,6 +734,7 @@ internal static class Program
             Check(Find<TextBlock>("LiveClockText").Text==frozen,"switching back to a closed group preserves its frozen display");
             h.Start=h.Start! with{ConnectionId="prior-usb-connection"};Refresh();
             Check(Find<TextBlock>("DeviceClockText").Text=="12:01:02.50","historical group selection cannot hide the currently connected device clock");
+            FieldDeskChecks(Path.Combine(data,"desk"),output);
             FieldPanelChecks(output);
             HeatManagerChecks(output);
             ConfirmDrawChecks(Path.Combine(data,"confirm-draw"));
