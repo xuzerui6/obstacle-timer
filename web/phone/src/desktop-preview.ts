@@ -348,10 +348,11 @@ function scheduledRoster(){
  for(const [i,r] of data.members.entries()){
   const rank=orderedRuns.indexOf(r.runId)+1;
   const penalty=penalties.includes(r.runId);
-  const button=add(r.bib+' · '+r.name+(penalty?'　'+r.status.toUpperCase():'')+(rank?'　 第 '+rank+' 名':''),()=>{
+  const button=add(r.bib+' · '+r.name+(penalty?'　'+r.status.toUpperCase():'')+(rank?'　 第 '+rank+' 名'+(data.advancing&&rank<=2?' · 拟晋级':''):''),()=>{
    if(!orderedRuns.includes(r.runId))orderedRuns.push(r.runId);
    renderRoster();
   },rank>0||penalty);
+  button.dataset.runId=r.runId;
   button.style.borderLeft='6px solid '+['#dc3741','#119654','#3367dc','#eac324'][i];
   button.style.opacity='1';
   button.setAttribute('aria-pressed',String(rank>0));
@@ -360,7 +361,7 @@ function scheduledRoster(){
  add('重选',()=>{orderedRuns=[];renderRoster();},!orderedRuns.length);
  const message=document.createElement('p');
  const id=recordingId;
- add(orderSaving?'保存中…':'确认名次并继续',async()=>{
+ add(orderSaving?'保存中…':data.advancing?'确认名次并晋级':'确认名次并继续',async()=>{
   if(orderSaving||id!==recordingId||data!==workspaceData||incomplete())return;
   orderSaving=true;
   for(const button of roster.querySelectorAll('button'))button.disabled=true;
@@ -872,6 +873,18 @@ document.querySelector('#show-live')!.addEventListener('click',()=>setMonitorMod
 document.querySelector('#zero-frame')!.addEventListener('click',()=>seekTo((videoZero?.framePtsUs??0)/1e6));
 const replayFullscreen=setupReplayFullscreen(document.querySelector('#replay-player'),document.querySelector('#original-fullscreen'),()=>requestAnimationFrame(()=>layoutOriginal(displayedSeconds??original.currentTime)));
 (window as any).obstacleMonitor.exitFullscreen=replayFullscreen.close;
+original.addEventListener('dblclick',event=>{
+ event.preventDefault();
+ document.querySelector<HTMLButtonElement>('#original-fullscreen')?.click();
+});
+(window as any).obstacleMonitor.pickMember=(heat:string,run:string)=>{
+ if(monitorMode!=='review'||playingHeat!==heat||workspaceData?.heatId!==heat||
+    reviewPanel.classList.contains('different-heat')||savingManual||adopting||orderSaving)return false;
+ const target=Array.from(roster.querySelectorAll('button')).find(b=>b.dataset.runId===run);
+ if(!target||target.disabled||!target.getClientRects().length)return false;
+ target.click();
+ return true;
+};
 document.querySelector('#player-settings-toggle')!.addEventListener('click',()=>{
  const open=document.querySelector('#replay-player')!.classList.toggle('show-view-options');
  const button=document.querySelector('#player-settings-toggle')!;button.textContent=open?'收起设置':'画面设置';button.setAttribute('aria-expanded',String(open));

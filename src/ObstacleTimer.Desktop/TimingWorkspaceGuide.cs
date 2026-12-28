@@ -93,7 +93,7 @@ public partial class MainWindow
         else
         {
             hint = heat.State == HeatState.Pending ? "本组待复核，请核对录像和终点记录。"
-                : "已起跑，在终点判读页核对视频，光电记录保留为备份。";
+                : "已起跑 · 等待终点录像";
         }
 
         if (Flight is {} flight && heat?.Phase!=HeatPhase.MixedTeam)
@@ -111,7 +111,7 @@ public partial class MainWindow
         {
             if (heat.RecordingLive) return "录像中 · 末位过线后停录";
             if (!heat.RecordingStopped) return "首位过线前开启录像";
-            return scheduled ? "原片接收完成后自动回放，按过线顺序点击选手。" : "在终点判读页选择选手和撞线帧，保存名次。";
+            return scheduled ? "原片接收完成后自动回放，按过线顺序点击选手。" : "选择选手和撞线帧，保存名次。";
         }
 
         string details = heat is null || heat.OrderOnly ? "" :

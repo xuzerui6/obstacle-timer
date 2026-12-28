@@ -45,6 +45,7 @@ internal static class Program
 
     [STAThread]static int Main()
     {
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
         var app=new Application();string folder=Path.Combine(Path.GetTempPath(),"Obstacle-monitor-"+Wire.Id());int port=FindMonitorPort();
         var hub=new TimingHub(folder,port,true);var window=new MainWindow(hub){Left=-10000,Top=-10000,ShowInTaskbar=false,ShowActivated=false};
         var view=(EmbeddedMonitor)window.FindName("PhoneMonitor");
@@ -61,7 +62,7 @@ internal static class Program
             Wait(phone.ConnectAsync(new Uri($"ws://127.0.0.1:{port}/api/ws"),default).ContinueWith(t=>{t.GetAwaiter().GetResult();return true;}));
             window.Show();Pump();Check(!view.BrowserCreated,"normal timing screen does not initialize the embedded browser");
             typeof(MainWindow).GetMethod("OpenLivePreview",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance)!.Invoke(window,[null!,new RoutedEventArgs()]);
-            Check(((TabItem)window.FindName("MonitorTab")).IsSelected,"main live-preview button selects the in-software tab");
+            Check(((TabItem)window.FindName("FieldTab")).IsSelected && ((Grid)window.FindName("FinishDesk")).IsVisible,"main live-preview button selects the in-software tab");
             // WebView2 cold start on a slow CI runner can exceed 30s; this is a
             // startup wait, not a product timing assertion, so allow 120s.
             Until(()=>view.BrowserCreated&&((Grid)view.Content).Children.OfType<WebView2>().First().CoreWebView2!=null,"WebView2 initialization",120);
@@ -150,7 +151,7 @@ internal static class Program
             double originalMonitorHeight=view.ActualHeight;double originalImageHeight=JsonDocument.Parse(Wait(browser.ExecuteScriptAsync("document.querySelector('#original-surface').getBoundingClientRect().height"))).RootElement.GetDouble();
             Wait(browser.ExecuteScriptAsync("window.nativeFullscreenMarker='same-recording';chrome.webview.postMessage({type:'replayFullscreen',open:'true'});chrome.webview.postMessage({type:'unrecognized',open:true})"));
             Pump();Check(!view.PresentationFullscreen,"invalid web messages cannot change native fullscreen state");
-            Wait(browser.ExecuteScriptAsync("document.querySelector('#original-fullscreen').click()"));
+            Wait(browser.ExecuteScriptAsync("document.querySelector('#original').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))"));
             Until(()=>Wait(browser.ExecuteScriptAsync("document.querySelector('#replay-player').classList.contains('is-fullscreen')"))=="true","embedded fullscreen player");
             Until(()=>view.PresentationFullscreen&&window.WindowStyle==WindowStyle.None&&view.ActualHeight>originalMonitorHeight+100,"native window enters real fullscreen");
             Check(ReferenceEquals(view.Parent,nativeRoot)&&nativeRoot.Children.Cast<UIElement>().Where(e=>!ReferenceEquals(e,view)).All(e=>e.Visibility==Visibility.Collapsed),"real software fullscreen hides header, timing banner, tabs and outer controls");
@@ -186,7 +187,8 @@ internal static class Program
             var athlete=hub.AddAthlete("27","回放测试","");
             var heat=hub.PrepareHeat([athlete.Id],"资格赛测试",new TimingProfile(10_000,RoundingMode.Cut,true),phase:HeatPhase.Qualification);
             Until(()=>((ComboBox)window.FindName("HeatList")).SelectedItem is Heat h && h.Id==heat.Id,"field heat selected");
-            nav.SelectedValue="MonitorTab";
+            nav.SelectedValue="HistoryTab";Pump();
+            ((Button)window.FindName("HistoryReview")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
             Until(()=>Wait(browser.ExecuteScriptAsync($"document.querySelector('#heat-filter').value===''&&!Array.from(document.querySelector('#heat-filter').options).some(o=>o.value==='{heat.Id}')&&!document.querySelector('#review-panel').hidden"))=="true","qualification excluded from video review");
             Until(()=>Wait(browser.ExecuteScriptAsync("!!document.querySelector('#recordings button')"))=="true","unassigned video remains available");
             Wait(browser.ExecuteScriptAsync("document.querySelector('#recordings .recording-row button:last-child').click()"));
@@ -194,6 +196,11 @@ internal static class Program
             Check(Wait(browser.ExecuteScriptAsync("document.querySelector('dialog[open] select').options.length"))=="1","qualification cannot be selected for recording association");
             Wait(browser.ExecuteScriptAsync("document.querySelector('dialog[open]').close()"));
             Check(hub.Engine.DeviceImpulses.Count==0,"review navigation does not generate timing events");
+            Check(!Wait(view.PickMemberAsync("different-group","different-run")),"a runner from another heat cannot alter the open review");
+            ((Button)window.FindName("FinishSwitch")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            Check(nav.SelectedValue?.ToString()=="HistoryTab","archive returns to history");
+            nav.SelectedValue="FieldTab";Pump();
+            Check(!((Grid)window.FindName("FinishDesk")).IsVisible,"qualification timing restores the original desk after archive review");
             view.Suspend();Check(!view.BrowserCreated,"leaving monitor disposes its view and releases monitoring connection");
             Console.WriteLine("Embedded monitor checks passed");return 0;
         }catch(Exception ex){Console.Error.WriteLine(ex);return 1;}

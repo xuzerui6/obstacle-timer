@@ -32,7 +32,7 @@ public partial class MainWindow : Window
     private Heat? Current => heats.FirstOrDefault(h => h.Id == selectedHeat);
     private async void OpenCameraOptions(object sender,RoutedEventArgs e)
     {
-        MonitorTab.IsSelected=true;
+        await OpenMonitorAsync("review", null, true);
         if(hub.DesktopPreview)return;
         try { await PhoneMonitor.ShowCameraOptionsAsync(); }
         catch(Exception error){ MessageLabel.Text="打开画面设置失败，"+error.Message; }
@@ -44,12 +44,16 @@ public partial class MainWindow : Window
     private async void OpenRecordingReview(object sender, RoutedEventArgs e)
     {
         var heat = Current;
-        await OpenMonitorAsync("review", heat?.Phase == HeatPhase.Qualification ? null : heat?.Id);
+        await OpenMonitorAsync("review", archiveViewer || heat?.Phase == HeatPhase.Qualification ? null : heat?.Id, archiveViewer);
     }
 
-    private async Task OpenMonitorAsync(string mode, string? heatId)
+    private async Task OpenMonitorAsync(string mode, string? heatId, bool archive = false)
     {
-        MonitorTab.IsSelected = true;
+        FieldTab.IsSelected = true;
+        archiveViewer = archive;
+        manualViewer = archive || !VideoRace(Current);
+        finishDetails = false;
+        Refresh();
         if (hub.DesktopPreview) return;
         await PhoneMonitor.ShowModeAsync(mode, heatId);
     }
@@ -58,7 +62,13 @@ public partial class MainWindow : Window
         if (!hub.DesktopPreview) await PhoneMonitor.ReloadAsync();
     }
     private void MainTabChanged(object sender,SelectionChangedEventArgs e){if(!ReferenceEquals(e.OriginalSource,sender))return;
-        bool replay=MonitorTab?.IsSelected==true;PhoneMonitor?.SetActive(replay && !hub.DesktopPreview);
+        if (archiveViewer && FieldTab?.IsSelected != true)
+        {
+            manualViewer = archiveViewer = false;
+            finishHeat = null;
+            Refresh();
+        }
+        ActivateViewer();
         if(TimingSummary!=null&&fieldStatus!=null)RefreshFieldStatus();
         SyncWorkspaceNavigation();
         if (PrintTab?.IsSelected==true) LoadSheet();
@@ -302,6 +312,7 @@ public partial class MainWindow : Window
             var members = h == null ? [] : runs.Where(r => r.HeatId == h.Id).ToArray();
             var selectedMembers = MemberGrid.SelectedItems.Cast<ResultRow>().Select(r => r.Id).ToHashSet();
             var memberRows = Rows(members); var memberChanged=UpdateRows(MemberGrid,memberRows);
+            UpdateFinishDesk(h,members,memberRows);
             if(memberChanged)foreach (var row in memberRows.Where(r => selectedMembers.Contains(r.Id))) MemberGrid.SelectedItems.Add(row);
             string? selectedEvent = (FinishGrid.SelectedItem as FinishRow)?.Id;
             var finishes = h?.Finishes.Select((f, i) => new FinishRow(f.Id, i + 1, TimeOfDay(f.Impulse.DeviceTimeUs),
@@ -334,7 +345,7 @@ public partial class MainWindow : Window
         }
         finally { refreshing = false; }
     }
-    private string? ViewedRecordingId => MonitorTab?.IsSelected == true ? PhoneMonitor.ViewedRecordingId : null;
+    private string? ViewedRecordingId => FinishVisible ? PhoneMonitor.ViewedRecordingId : null;
 
     private void RefreshFieldStatus()
     {
@@ -369,13 +380,15 @@ public partial class MainWindow : Window
     {
         fieldStatus = state;
         ShowPhoneAlert(state);
-            if (state.ActiveCapture is {State:"saved", Upload.State:"confirmed", CaptureId:{} clip} &&
-                (Current?.Mixed!=null?Current.Id:Flight?.Next?.HeatId) is string match && match==state.ActiveHeatId && replayedHeat!=clip)
+            if (!archiveViewer && !finishDetails && state.ActiveCapture is {State:"saved", Upload.State:"confirmed", CaptureId:{} clip} &&
+                VideoRace(Current) && Current?.Id is string match && match==state.ActiveHeatId && replayedHeat!=clip)
             {
                 replayedHeat=clip;
                 Dispatcher.InvokeAsync(async () =>
                 {
-                    if (Flight?.Next?.HeatId==match || Current?.Mixed!=null && Current.Id==match) await OpenMonitorAsync("review",match);
+                    if (Current?.Id==match && !archiveViewer && !finishDetails)
+                        await PhoneMonitor.ShowModeAsync("review",match);
+                    else if (replayedHeat==clip) replayedHeat=null;
                 });
             }
 

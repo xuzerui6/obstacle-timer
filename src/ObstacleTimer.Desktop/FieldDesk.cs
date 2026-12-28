@@ -58,15 +58,17 @@ public partial class MainWindow
         bool field = WorkspaceTabs.SelectedItem == FieldTab;
         bool desk = field && RaceDesk.Visibility == Visibility.Visible;
         bool rotating = FlowControls.Visibility == Visibility.Visible && PauseRotation.Visibility == Visibility.Visible;
-        bool compact = desk && !timingToolsOpen;
+        bool finish = FinishVisible;
+        bool compact = (desk || finish) && !timingToolsOpen;
         // Keep the timing profile and start / advancement actions available between flights.
-        bool hideSetup = compact && (rotating || Flight == null && Current != null);
-        MoreTiming.Visibility = desk ? Visibility.Visible : Visibility.Collapsed;
+        bool hideSetup = compact && (finish || rotating || Flight == null && Current != null);
+        HeatActions.Visibility = archiveViewer ? Visibility.Collapsed : Visibility.Visible;
+        MoreTiming.Visibility = !archiveViewer && (desk || finish) ? Visibility.Visible : Visibility.Collapsed;
         MoreTiming.Content = timingToolsOpen ? "收起操作  ▴" : "更多操作  ▾";
         BroadcastTools.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         FieldActions.Visibility = field && !compact ? Visibility.Visible : Visibility.Collapsed;
         TimingTools.Visibility = hideSetup ? Visibility.Collapsed : Visibility.Visible;
-        QualificationAction.Visibility = compact && rotating ? Visibility.Collapsed : Visibility.Visible;
+        QualificationAction.Visibility = compact && (rotating || finish) ? Visibility.Collapsed : Visibility.Visible;
         GroupTools.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         CancelAction.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         ArmAction.Visibility = compact && !ArmButton.IsEnabled ? Visibility.Collapsed : Visibility.Visible;
@@ -91,7 +93,7 @@ public partial class MainWindow
         FlightStatus.Visibility=show?Visibility.Collapsed:Visibility.Visible;
         if(manual && heat?.Mixed==null) PrepareButton.Visibility=show?Visibility.Collapsed:Visibility.Visible;
 
-        if (!show) timingToolsOpen = false;
+        if (!show && !VideoRace(heat) && !manualViewer) timingToolsOpen = false;
         UpdateTimingTools();
         if(!show){deskKey=null;deskRunner=null;return;}
 

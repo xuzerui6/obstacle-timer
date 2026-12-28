@@ -209,6 +209,9 @@ internal static class Program
             }
             Check(Find<Button>("TeamStart").IsEnabled,"mixed start available");
             Click("TeamStart");
+            Check(Find<Grid>("FinishDesk").IsVisible && Find<ItemsControl>("FinishTeams").Items.Count==count &&
+                Find<ItemsControl>("FinishEntries").Items.Count==hub.Engine.Members(hub.Engine.ActiveHeat!).Count(),
+                "mixed timing embeds review with current runners and team totals");
             void Complete()
             {
                 var h=hub.Engine.ActiveHeat??throw new Exception("no heat "+Find<TextBlock>("MessageLabel").Text);
@@ -320,6 +323,29 @@ internal static class Program
                 "confirmation opens selected QHR bracket");
         }
         finally{window.Close();hub.DisposeAsync().AsTask().GetAwaiter().GetResult();}
+    }
+
+    private static void KnockoutDeskChecks(string dir,string output)
+    {
+        var hub=new TimingHub(dir,38124,true,true);
+        hub.Engine.OnlinePhone="test-phone";
+        var ids=new[]{"林浩","周辰","王宁","张佳"}.Select((name,i)=>hub.AddAthlete((i+21).ToString(),name,"测试队").Id).ToArray();
+        hub.PrepareHeat(ids,"男子组 半决赛 第1组",new(10000,RoundingMode.Cut,true),phase:HeatPhase.Knockout);
+        var w=new MainWindow(hub){Left=-10000,Top=-10000,ShowInTaskbar=false,Width=1120,Height=780};
+        T Find<T>(string key)=>(T)w.FindName(key);
+        void Toggle(){Find<Button>("FinishSwitch").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();}
+        try
+        {
+            w.Show();Find<TabItem>("FieldTab").IsSelected=true;Pump();w.UpdateLayout();
+            Check(Find<Grid>("FinishDesk").IsVisible && Find<ItemsControl>("FinishEntries").Items.Count==4 &&
+                Find<Grid>("FinishDesk").ActualHeight>350 && !Find<Grid>("RaceDesk").IsVisible,"PK timing opens the embedded finish desk at 1120");
+            var bmp=new RenderTargetBitmap((int)w.ActualWidth,(int)w.ActualHeight,96,96,PixelFormats.Pbgra32);
+            bmp.Render(w);var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bmp));
+            using(var file=File.Create(Path.Combine(output,"knockout.png")))png.Save(file);
+            Toggle(); Check(Find<Grid>("FieldPanels").IsVisible && !Find<Grid>("FinishDesk").IsVisible,"PK signal corrections available");
+            Toggle(); Check(Find<Grid>("FinishDesk").IsVisible && !hub.Engine.DeviceImpulses.Any(),"returning to PK preserves timing");
+        }
+        finally{w.Close();hub.DisposeAsync().AsTask().GetAwaiter().GetResult();}
     }
 
     private static void FieldDeskChecks(string dir,string output)
@@ -748,6 +774,7 @@ internal static class Program
             h.Start=h.Start! with{ConnectionId="prior-usb-connection"};Refresh();
             Check(Find<TextBlock>("DeviceClockText").Text=="12:01:02.50","historical group selection cannot hide the currently connected device clock");
             FieldDeskChecks(Path.Combine(data,"desk"),output);
+            KnockoutDeskChecks(Path.Combine(data,"pk-desk"),output);
             FieldPanelChecks(output);
             HeatManagerChecks(output);
             ConfirmDrawChecks(Path.Combine(data,"confirm-draw"));
@@ -784,7 +811,7 @@ internal static class Program
                 window.Width=size.Item1;window.Height=size.Item2;Settle();
                 var nav=Find<ListBox>("WorkspaceNavigation");
                 var items=nav.Items.Cast<ListBoxItem>().ToArray();
-                Check(items.Length==9 && items.All(item=>item.IsVisible && Math.Abs(item.TranslatePoint(new Point(),nav).Y)<2
+                Check(items.Length==8 && items.All(item=>item.IsVisible && Math.Abs(item.TranslatePoint(new Point(),nav).Y)<2
                     && item.TranslatePoint(new Point(),nav).X+item.ActualWidth<=nav.ActualWidth+1
                     && ((FrameworkElement)item.Content).DesiredSize.Width+6<=item.ActualWidth+1),
                     $"all workspace items fit one row at {size.Item1}");
