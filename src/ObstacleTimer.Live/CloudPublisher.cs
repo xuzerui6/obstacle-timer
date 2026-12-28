@@ -1,4 +1,5 @@
 using System.Net.Http.Headers;
+using System.Net.NetworkInformation;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -24,6 +25,37 @@ public sealed class CloudPublisher : IAsyncDisposable
         catch(SemaphoreFullException) { /* A retry is already queued. */ }
     }
 
+    // Virtual adapters may remain online when the physical uplink disappears.
+    // Address changes are a wake-up signal only. Never gate uploads on OS status.
+    void AddressChanged(object? sender,EventArgs args)=>Retry();
+
+    static HttpClient OpenTarget(HttpMessageHandler? transport)=>new(transport??
+        new SocketsHttpHandler{AllowAutoRedirect=false,ConnectTimeout=TimeSpan.FromSeconds(3)})
+        {Timeout=TimeSpan.FromSeconds(6)};
+
+    // Only the publishing worker owns the pool. Do not close a POST from the OS callback.
+    sealed class UploadConnection(HttpMessageHandler? transport):IDisposable
+    {
+        public HttpClient Client {get;private set;}=OpenTarget(transport);
+        public void Reset()
+        {
+            if(transport!=null)return;
+            Client.Dispose();
+            Client=OpenTarget(null);
+        }
+        public void Dispose()=>Client.Dispose();
+    }
+
+    static string Failure(Exception error)=>error switch
+    {
+        HttpRequestException { StatusCode: System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.Unauthorized } => "发布凭据无效",
+        HttpRequestException { StatusCode: {} code } => $"云端返回 {(int)code}，待重试",
+        OperationCanceledException => "连接超时，待补传",
+        HttpRequestException { HttpRequestError: HttpRequestError.NameResolutionError } => "域名解析失败，待补传",
+        HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError } => "安全连接失败，待补传",
+        _ => "连接中断，待补传"
+    };
+
     public CloudPublisher(string local,string key,HttpMessageHandler? transport=null, Publication? publication=null,bool? showNames=null)
     {
         if(!Uri.TryCreate(local,UriKind.Absolute,out var uri)||uri.Host!="127.0.0.1"||uri.Scheme!="http")
@@ -38,8 +70,27 @@ public sealed class CloudPublisher : IAsyncDisposable
 
     async Task Run(string local,string key,HttpMessageHandler? transport,CancellationToken token)
     {
+        bool listening=false;
+        try
+        {
+            if(OperatingSystem.IsWindows())
+            {
+                try { NetworkChange.NetworkAddressChanged+=AddressChanged; listening=true; }
+                catch(NetworkInformationException) { /* Timed retries remain available. */ }
+            }
+            await Publish(local,key,transport,token);
+        }
+        finally
+        {
+            if(listening) NetworkChange.NetworkAddressChanged-=AddressChanged;
+        }
+    }
+
+    async Task Publish(string local,string key,HttpMessageHandler? transport,CancellationToken token)
+    {
         using var source=new HttpClient(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(3)};
-        using var target=new HttpClient(transport??new HttpClientHandler{AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(6)};
+        using var connection=new UploadConnection(transport);
+        int failures=0;
         string? sent=null;
         long next=0;
         while(!token.IsCancellationRequested)
@@ -55,7 +106,7 @@ public sealed class CloudPublisher : IAsyncDisposable
                     using var request=new HttpRequestMessage(HttpMethod.Post,Url+"snapshot");
                     request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",key);
                     request.Content=new StringContent(data,Encoding.UTF8,"application/json");
-                    using var reply=await target.SendAsync(request,token);
+                    using var reply=await connection.Client.SendAsync(request,token);
                     if(reply.StatusCode!=System.Net.HttpStatusCode.NoContent)
                         throw new HttpRequestException("发布失败",null,reply.StatusCode);
                     var now=DateTimeOffset.UtcNow;
@@ -70,6 +121,7 @@ public sealed class CloudPublisher : IAsyncDisposable
                             continue;
                         }
                     }
+                    failures=0;
                     sent=data;
                     next=Environment.TickCount64+10000;
                     status="已同步";
@@ -78,22 +130,27 @@ public sealed class CloudPublisher : IAsyncDisposable
             catch(Exception e) when(e is HttpRequestException or OperationCanceledException or IOException)
             {
                 sent=null;
-                status=reading ? "读取失败，待重试" : e switch
+                token.ThrowIfCancellationRequested();
+                status=reading ? "读取失败，待重试" : Failure(e);
+                if(!reading && e is not HttpRequestException { StatusCode: not null })
                 {
-                    HttpRequestException { StatusCode: System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.Unauthorized } => "发布凭据无效",
-                    HttpRequestException { StatusCode: not null } => "云端拒收，待重试",
-                    _ => "连接中断，待补传"
-                };
+                    failures++;
+                    connection.Reset();
+                }
             }
             // Wake on commit. Keep a fallback for changes made outside this hub.
             if(sent==null)
             {
-                var until=Environment.TickCount64+3000;
+                var until=Environment.TickCount64+(failures==1 ? 1000 : 3000);
                 while(Volatile.Read(ref force)==0 && until-Environment.TickCount64 is >0 and var remaining)
                     await retry.WaitAsync((int)remaining,token);
             }
             else await retry.WaitAsync(1000,token);
-            if(Interlocked.Exchange(ref force,0)!=0)next=0;
+            if(Interlocked.Exchange(ref force,0)!=0)
+            {
+                next=0;
+                connection.Reset();
+            }
         }
     }
 
