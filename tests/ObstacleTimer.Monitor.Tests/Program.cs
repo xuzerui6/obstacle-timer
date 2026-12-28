@@ -1,4 +1,6 @@
 using System.IO;
+using System.Net;
+using System.Net.Sockets;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.WebSockets;
@@ -20,9 +22,30 @@ internal static class Program
     static T Wait<T>(Task<T> task){Until(()=>task.IsCompleted,"async operation");return task.GetAwaiter().GetResult();}
     static void Until(Func<bool> condition,string label,int seconds=30){var end=DateTime.UtcNow.AddSeconds(seconds);while(!condition()&&DateTime.UtcNow<end)Pump();if(!condition())throw new Exception("Timeout: "+label);}
     static void Check(bool value,string label){if(!value)throw new Exception(label);Console.WriteLine("PASS "+label);}
+    static int FindMonitorPort()
+    {
+        // Windows runners can reserve entire ranges. TimingHub also binds port + 1 for TLS.
+        for(int attempt=0; ;attempt++)
+        {
+            int port=Random.Shared.Next(41000,49000);
+            using var http=new TcpListener(IPAddress.Loopback,port);
+            using var https=new TcpListener(IPAddress.Loopback,port+1);
+            try
+            {
+                http.Start();
+                https.Start();
+                return port;
+            }
+            catch(SocketException e) when(attempt<31 && (e.SocketErrorCode is SocketError.AccessDenied or SocketError.AddressAlreadyInUse))
+            {
+                // Dispose both listeners before trying a different pair.
+            }
+        }
+    }
+
     [STAThread]static int Main()
     {
-        var app=new Application();string folder=Path.Combine(Path.GetTempPath(),"Obstacle-monitor-"+Wire.Id());int port=41000+Random.Shared.Next(10000);
+        var app=new Application();string folder=Path.Combine(Path.GetTempPath(),"Obstacle-monitor-"+Wire.Id());int port=FindMonitorPort();
         var hub=new TimingHub(folder,port,true);var window=new MainWindow(hub){Left=-10000,Top=-10000,ShowInTaskbar=false,ShowActivated=false};
         var view=(EmbeddedMonitor)window.FindName("PhoneMonitor");
         try{
