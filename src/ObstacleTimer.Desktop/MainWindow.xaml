@@ -215,6 +215,7 @@
        <StackPanel x:Name="QualificationAction">
       <Button x:Name="ShowQualificationList" Style="{StaticResource WorkspaceSecondaryButton}" Content="资格赛排名与晋级" Click="OpenQualificationList" Visibility="Collapsed" />
       </StackPanel>
+      <CheckBox x:Name="LocalOnly" Content="暂停监看" VerticalAlignment="Center" Margin="6,0,10,0" Visibility="Collapsed" ToolTip="减少手机传输负担。原片仍会在停录后回传，约 2 秒生效。" Click="ToggleLocalOnly"/>
       <Button x:Name="FinishSwitch" Visibility="Collapsed" Click="SwitchFinish" Style="{StaticResource WorkspaceSecondaryButton}" Content="名单与信号"/>
       <WrapPanel x:Name="HeatActions">
       <Button Visibility="Collapsed" x:Name="PauseRotation" Click="PauseFlight" Content="暂停轮转"/>

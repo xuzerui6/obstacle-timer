@@ -61,6 +61,8 @@ public partial class MainWindow
         bool finish = FinishVisible;
         bool compact = (desk || finish) && !timingToolsOpen;
         bool compactPk = finish && compact && !archiveViewer && Current?.OrderOnly == true;
+        LocalOnly.Visibility = finish && !archiveViewer && (timingToolsOpen || hub.LocalRecordingOnly)
+            ? Visibility.Visible : Visibility.Collapsed;
         DeskReconnect.Visibility = DetectionExtras.Visibility = compactPk ? Visibility.Collapsed : Visibility.Visible;
         if (finish && !archiveViewer && VideoRace(Current))
             FinishSwitch.Visibility = compactPk ? Visibility.Collapsed : Visibility.Visible;

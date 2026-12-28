@@ -367,6 +367,14 @@ internal static class Program
             Check(!Find<Button>("FinishSwitch").IsVisible && !Find<Button>("DeskReconnect").IsVisible && !Find<Expander>("DetectionExtras").IsVisible,"PK hides secondary tools");
             Find<Button>("MoreTiming").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
             Check(Find<Button>("FinishSwitch").IsVisible && Find<Button>("DeskReconnect").IsVisible,"PK secondary tools open");
+            var pause = Find<CheckBox>("LocalOnly");
+            Check(pause.IsVisible && pause.IsChecked==false,"local-only video is opt-in under more tools");
+            pause.IsChecked=true;pause.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+            Find<Button>("MoreTiming").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            Check(pause.IsVisible && pause.IsChecked==true,"paused monitoring stays visible while tools are collapsed");
+            pause.IsChecked=false;pause.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));Pump();
+            Check(!pause.IsVisible,"resuming live monitoring restores the compact layout");
+            Find<Button>("MoreTiming").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
             Toggle(); Check(Find<Grid>("FieldPanels").IsVisible && !Find<Grid>("FinishDesk").IsVisible,"PK signal corrections available");
             Toggle(); Check(Find<Grid>("FinishDesk").IsVisible && !hub.Engine.DeviceImpulses.Any(),"returning to PK preserves timing");
         }
@@ -569,6 +577,19 @@ internal static class Program
     private static void PumpClock(){var frame=new DispatcherFrame();var timer=new DispatcherTimer(DispatcherPriority.Background){Interval=TimeSpan.FromMilliseconds(80)};timer.Tick+=(_,_)=>{timer.Stop();frame.Continue=false;};timer.Start();Dispatcher.PushFrame(frame);}
     [STAThread]
     private static int Main(){
+        using (var process=System.Diagnostics.Process.GetCurrentProcess())
+        {
+            var initial=process.PriorityClass;
+            var scope=typeof(TimingHub).Assembly.GetType("ObstacleTimer.Desktop.UsbTimingScope",true)!;
+            using var first=(IDisposable)Activator.CreateInstance(scope,true)!;
+            process.Refresh();
+            var active=process.PriorityClass;
+            using var replacement=(IDisposable)Activator.CreateInstance(scope,true)!;
+            first.Dispose(); first.Dispose(); process.Refresh();
+            Check(process.PriorityClass==active,"reconnecting USB keeps timing priority while the replacement is active");
+            replacement.Dispose(); process.Refresh();
+            Check(process.PriorityClass==initial,"last USB disconnect restores the previous process priority");
+        }
         var data=Path.Combine(Path.GetTempPath(),"ObstacleTimer-native-"+Guid.NewGuid().ToString("N"));
         var output=Environment.GetEnvironmentVariable("E2E_OUTPUT")??Path.Combine(data,"screenshots");Directory.CreateDirectory(output);
         // App's constructor queues its production OnStartup even without Run().
