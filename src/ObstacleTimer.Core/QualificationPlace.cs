@@ -12,7 +12,7 @@ public sealed record QualificationPlace(RaceRun Run, int Rank, QualificationStat
     private static long? Time(RaceRun? r) => r is {TimingMethod:"timy-device"} && RaceEngine.RankOf(r,[])!=null
         ? r.Profile!.Round(r.ElapsedUs!.Value) : null;
 
-    public static string Display(RaceRun? r) => Time(r) is long t ? r!.Profile!.Format(t) :
+    public static string Display(RaceRun? r) => Time(r) is long t ? r!.Profile!.Display(t) :
         r?.State switch {RunState.Dnf=>"DNF",RunState.Dns=>"DNS",RunState.Dsq=>"DSQ",RunState.Cancelled=>"取消",_=>"—"};
 
     private static QualificationPlace[] BestOfTwo(Division d, IEnumerable<RaceRun> source,int places)

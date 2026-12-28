@@ -17,20 +17,25 @@ public sealed partial class TimingHub
         return athletes.Length;
     });
 
-    public void SaveDraw(string[] starts) => Mutate("drawConfirmed", () =>
+    public void SaveDraw(string[] starts,bool scoped=false) => Mutate("drawConfirmed", () =>
     {
-        if (Engine.ActiveHeat!=null || Engine.Divisions.Any(d=>d.Qualifiers.Count>0))
+        if (Engine.ActiveHeat!=null || Engine.Divisions.Any(d=>d.Qualifiers.Count>0 && (!scoped || d.Starts.Intersect(starts).Any())))
             throw new DomainException("比赛已开始，不能重新抽签");
+        if(scoped && Engine.Divisions.Count==0 && Engine.Athletes.All(a=>a.Division=="") &&
+            Engine.Heats.Any(h=>!h.Deleted && h.Phase==HeatPhase.Qualification))
+            throw new DomainException("已有手动记录，请从现场计时开启自动轮转");
         var all=Engine.Athletes.ToDictionary(a=>a.Id);
+        if(scoped)
+        {
+            var divisions=all.Values.Where(a=>starts.Contains(a.Id)).Select(a=>a.Division).ToHashSet();
+            all=all.Values.Where(a=>divisions.Contains(a.Division)).ToDictionary(a=>a.Id);
+        }
         if (starts.Length==0 || starts.Length!=all.Count || !starts.ToHashSet().SetEquals(all.Keys))
             throw new DomainException("请重新进行全员抽签");
         var info=store.ReadCompetitionInformation();
         if (Engine.Divisions.Count>0) BackupWorkspace();
-        Engine.Divisions=starts.GroupBy(id=>all[id].Division).Select(g=>new Division
-        {
-            Name=g.Key==""?"未分组":g.Key,TwoRuns=info.SnowboardCross,
-            Starts=info.SnowboardCross?g.Concat(g.Take(info.FirstSeedCount).Reverse()).Concat(g.Skip(info.FirstSeedCount)).ToArray():g.ToArray(),OriginalStarts=g.ToArray(),Quota=info.Quota,SmallFinal=info.SmallFinal
-        }).ToList();
+        var updated=starts.GroupBy(id=>all[id].Division).Select(g=>BuildFlight(g.Key,g.ToArray(),info)).ToList();
+        Engine.Divisions=Engine.Divisions.Where(d=>scoped && !updated.Any(x=>x.Name==d.Name)).Concat(updated).ToList();
         return true;
     });
 

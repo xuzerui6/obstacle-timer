@@ -50,7 +50,7 @@ public static class MixedRace
                     return h==null?"—":"待确认";
                 }
                 if(r.State!=RunState.Confirmed) return r.State.ToString().ToUpperInvariant();
-                if(r.Start==null || r.Start.Source=="simulation" || r.ElapsedUs is not long us)
+                if((r.Start==null && r.OfficialSource!="manual-entry") || r.Start?.Source=="simulation" || r.ElapsedUs is not long us)
                 {
                     pending=true;
                     return r.Start?.Source=="simulation"?"模拟":"待核对";

@@ -75,93 +75,13 @@ public partial class MainWindow
 
     private string QualificationHtml(ResultRow[] rows)
     {
-        // Snapshot the filtered standings. Do not re-sort times or derive another cutoff for printing.
-        var html=new StringBuilder("""
-<!doctype html><html lang="zh-CN"><meta charset="utf-8">
-<style>
-@page{size:A4 portrait;margin:0}
-*{box-sizing:border-box}body{background:#e6eaf1;margin:0;color:#10151c;font:10pt Arial,"Microsoft YaHei",sans-serif}
-section{width:210mm;height:296mm;margin:12px auto;background:white;padding:13mm 11mm 10mm;display:flex;flex-direction:column}
-header{text-align:center;border-top:1.5pt solid;border-bottom:1pt solid;padding:2.3mm 0;font-weight:bold}
-h1{font-size:15pt;margin:0 0 1mm}h2{font-size:13pt;margin:0 0 1mm}
-.head{display:grid;grid-template-columns:1fr 2.2fr 1fr;align-items:center;border-bottom:1pt solid;padding:2.5mm 0}
-.center{text-align:center}small{font-size:8pt;letter-spacing:.65pt}
-.right,td:nth-last-child(-n+2),th:nth-last-child(-n+2){text-align:right}
-.info,footer{display:flex;justify-content:space-between;font-size:9pt;padding:2mm 0}
-table{border-collapse:collapse;width:100%;table-layout:fixed;font-size:9.5pt}
-thead{border:1pt solid}td,th{padding:0 1.5mm;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;height:6mm}
-th{height:8mm}td:first-child,td.name,td.time{font-weight:bold}
-td:first-child,th:first-child{text-align:center}
-.group td{height:7mm;text-align:left;border-top:.7pt solid;letter-spacing:.25pt}
-footer{border-top:1pt solid;margin-top:auto;font-size:8.5pt}
-@media print{body{background:white}section{margin:0;break-after:page}section:last-child{break-after:auto}}
-</style><body>
-""");
-        static string H(string s)=>WebUtility.HtmlEncode(s);
-        var columns=new List<(string Title,string Width,Func<ResultRow,string> Get,string Style)>
-        {
-            ("排名","9%",r=>r.Rank,""),("号码","10%",r=>r.Bib,"")
-        };
-        if(rows.Any(r=>r.FisCode!=""))columns.Add(("FIS 编码","13%",r=>r.FisCode,""));
-        columns.Add(("姓名","",r=>r.Name,"name"));
-        columns.Add(("参赛单位","",r=>r.Team,""));
-        if(rows.Any(r=>r.Year!=""))columns.Add(("出生年","10%",r=>r.Year,""));
-        if(Flight?.TwoRuns==true)
-        {
-            html.Append("<style>table{font-size:8.5pt}td,th{padding:0 .6mm}td:nth-last-child(-n+4),th:nth-last-child(-n+4){text-align:right}</style>");
-            columns.Add(("第一轮","11%",r=>r.RoundOne,""));
-            columns.Add(("第二轮","11%",r=>r.RoundTwo,""));
-            columns.Add(("最佳 / 秒","11%",r=>r.Time,"time"));
-            columns[0]=("排名","6%",r=>r.Rank,"");
-            columns[1]=("号码","7%",r=>r.Bib,"");
-        }
-        else columns.Add(("用时 / 秒","13%",r=>r.Time,"time"));
-        columns.Add(("差距 / 秒","13%",r=>r.Gap,""));
-
-        var pages=new List<StringBuilder>();
-        int remaining=0;
-        foreach(var group in rows.GroupBy(r=>r.Advancement))
-        {
-            int position=0;
-            foreach(var r in group)
-            {
-                bool heading=position==0;
-                if(remaining<(heading?2:1))
-                {
-                    pages.Add(new StringBuilder());
-                    remaining=35;
-                    heading=true;
-                }
-                var page=pages[^1];
-                if(heading)
-                {
-                    string en=group.Key switch {"晋级"=>"Qualified","无有效成绩"=>"Not ranked","暂列"=>"Provisional","未晋级"=>"Not Qualified",_=>"Pending decision"};
-                    page.Append($"<tr class=group><td colspan={columns.Count}>{H(group.Key)}　{en}　{group.Count()} 人{(position>0?"（续）":"")}</td></tr>");
-                    remaining--;
-                }
-                page.Append("<tr>");
-                foreach(var c in columns)
-                {
-                    var value=H(c.Get(r));
-                    page.Append($"<td class='{c.Style}' title='{value}'>{value}</td>");
-                }
-                page.Append("</tr>");
-                position++;
-                remaining--;
-            }
-        }
-        var now=DateTime.Now;
-        for(int i=0;i<pages.Count;i++)
-        {
-            html.Append($"<section><header><h1>{H(SheetEvent.Text)}</h1>{H(reportInfo.Venue)}</header>");
-            html.Append($"<div class=head><b>{H(ReportSport)}</b><div class=center><h2>{H(ReportTitle)}</h2><small>RESULTS QUALIFICATION</small></div>");
-            html.Append($"<div class=right>{reportInfo.Date:yyyy-MM-dd}<br>{(reportInfo.StartTime.HasValue?"开始时间 "+reportInfo.StartTime.Value.ToString("HH:mm"):"")}</div></div>");
-            html.Append($"<div class=info><b>{H(SheetCount.Text)}</b><span>差距按第一名计算　·　Timy3</span></div><table><thead><tr>");
-            foreach(var c in columns)html.Append($"<th style='width:{c.Width}'>{c.Title}</th>");
-            html.Append($"</tr></thead><tbody>{pages[i]}</tbody></table>");
-            html.Append($"<footer><span>{H(reportInfo.Codex)}　Obstacle Timer</span><span>生成时间 {now:yyyy-MM-dd HH:mm}</span><span>第 {i+1} / {pages.Count} 页</span></footer></section>");
-        }
-        return html.Append("</body></html>").ToString();
+        var report=new CompetitionPrint(reportInfo);
+        var people=picks.ToDictionary(p=>p.Athlete.Bib,p=>p.Athlete);
+        var ties=rows.GroupBy(r=>r.Rank).Where(g=>g.Count()>1).Select(g=>g.Key).ToHashSet();
+        report.Qualification(Flight?.Name??"",ReportTitle,Flight?.TwoRuns==true,
+            rows.Select(r=>new CompetitionPrint.Qualifier(people.GetValueOrDefault(r.Bib)??new Athlete(r.Id,r.Bib,r.Name,r.Team),
+            r.Advancement,r.Rank,r.RoundOne,r.RoundTwo,r.Time,r.Gap,ties.Contains(r.Rank) && int.TryParse(r.Rank,out _)?"*":"")));
+        return report.Html();
     }
 }
 
@@ -211,7 +131,7 @@ public sealed class QualificationPreview : Window
             {
                 pdf.IsEnabled=print.IsEnabled=false;
                 await SavePdf(save.FileName);
-                if(IsVisible) MessageBox.Show(this,"已保存到 "+save.FileName,"资格赛成绩单");
+                if(IsVisible) MessageBox.Show(this,"已保存到 "+save.FileName,Title);
             }
             catch(Exception ex){if(IsVisible)MessageBox.Show(this,ex.Message,"导出失败");}
             finally{pdf.IsEnabled=print.IsEnabled=true;}
@@ -225,6 +145,7 @@ public sealed class QualificationPreview : Window
         settings.PageHeight=297/25.4;
         settings.MarginTop=settings.MarginBottom=settings.MarginLeft=settings.MarginRight=0;
         settings.ShouldPrintHeaderAndFooter=false;
+        settings.ShouldPrintBackgrounds=true;
         if(!await browser.CoreWebView2.PrintToPdfAsync(path,settings))
             throw new IOException("无法保存 PDF，请检查文件是否已打开。");
     }

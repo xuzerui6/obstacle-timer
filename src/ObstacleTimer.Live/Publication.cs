@@ -43,9 +43,9 @@ public sealed class Publication
         catch (JsonException) { throw new IOException("观赛配置损坏，已阻止自动发布"); }
     }
 
-    public void SetEnabled(bool enabled)
+    public void SetEnabled(bool enabled,bool? showNames=null)
     {
-        lock (gate) Save(state with { Enabled = enabled, ShowNames = enabled && state.ShowNames });
+        lock (gate) Save(state with { Enabled = enabled, ShowNames = enabled && (showNames ?? state.ShowNames) });
     }
 
     internal void Acknowledge(DateTimeOffset time)

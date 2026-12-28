@@ -68,7 +68,7 @@ public sealed class RaceRun
     public FinishSubmission? LatestSubmission { get; set; }
     public int Revision => Revisions.Count;
     public long? ElapsedUs => Revisions.LastOrDefault()?.ElapsedUs;
-    public string Quality => TimingMethod == "video-order" ? "PK 录像判名次" : Start?.Source == "simulation" ? "模拟数据 · 不计入正式排名" :
+    public string Quality => OfficialSource=="manual-entry" ? "裁判手动补录" : TimingMethod == "video-order" ? "PK 录像判名次" : Start?.Source == "simulation" ? "模拟数据 · 不计入正式排名" :
         OfficialSource == "manual-video" ? "人工视频／精度未验收 · 裁判明确采用" :
         TimingMethod == "camera-primary" ? OfficialSource == "photocell-backup" ? (BackupManual ? "Timy3 手动触发备份" : "光电门备份")+" · 裁判明确启用" : OfficialSource == "camera" ? "视频躯干主成绩 · 已验证配置" : "视频主成绩待核验 · " + VisionStatus :
         TimingMethod == "timy-device" ? (Start?.Manual == true || Revisions.LastOrDefault()?.TimingMethod == "timy-manual" ? "Timy3 设备时间／手动触发" : "Timy3 设备时间／外部触发") :

@@ -15,6 +15,7 @@ public sealed record TimingProfile(long UnitUs = 10_000, RoundingMode Rounding =
     }
     public long Round(long us) => checked((us / UnitUs + (Rounding == RoundingMode.Up && us % UnitUs > 0 ||
         Rounding == RoundingMode.Round && us % UnitUs * 2 >= UnitUs ? 1 : 0)) * UnitUs);
+    public string Display(long us) => ScoreDisplay.Seconds(Round(us));
     public string Format(long us) => (Round(us) / 1_000_000m).ToString("F" + (UnitUs == 1_000_000 ? 0 : UnitUs == 100_000 ? 1 : UnitUs == 10_000 ? 2 : UnitUs == 1000 ? 3 : 4), CultureInfo.InvariantCulture);
 }
 public sealed class Heat

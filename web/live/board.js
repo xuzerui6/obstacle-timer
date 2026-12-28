@@ -9,7 +9,7 @@ const node = (tag, text, cls) => {
   if (text != null) e.textContent = text
   return e
 }
-let roundChoice, etag, board, selected, tab=0, highlighted, busy=false, pinned=false
+let heatView=true,heatChoice,roundChoice, etag, board, selected, tab=0, highlighted, busy=false, pinned=false
 const followKey=()=>location.pathname+'|'+selected
 function followed(){
   try{return localStorage.getItem(followKey())||''}catch{return ''}
@@ -45,11 +45,11 @@ function table(panel, tracing=false){
   }
   wrap.append(t)
   if(body.rows.length)section.append(wrap)
-  else section.append(node('p',query()?'没有匹配的号码':'暂无确认记录','sub'))
+  else section.append(node('p',query()?'没有匹配的选手':'暂无确认记录','sub'))
   return section
 }
 function openTab(index){
-  roundChoice=undefined
+  roundChoice=heatChoice=undefined
   tab=index
   highlighted=undefined
   $('query').value=''
@@ -114,15 +114,49 @@ function bracket(f,page){
   const focus=rounds.findIndex(r=>r.cards.some(includes))
   const chosen=roundChoice==='all'||rounds[roundChoice]?roundChoice:focus>=0?focus:live
   const full=chosen==='all'
+  const modes=node('div',null,'raceModes')
+  function toggle(text,on,action){
+    const b=node('button',text)
+    b.setAttribute('aria-label',text)
+    b.setAttribute('aria-pressed',String(on))
+    b.onclick=()=>{action();render()}
+    modes.append(b)
+  }
+  toggle('跟随现场',heatChoice==null&&roundChoice==null&&!track,()=>{
+    roundChoice=heatChoice=highlighted=undefined
+    $('query').value=''
+  })
+  toggle('对阵树',!heatView,()=>{heatView=false;roundChoice=undefined})
+  toggle('分组成绩',heatView,()=>{heatView=true;heatChoice=undefined})
+  page.append(modes)
   const controls=node('div',null,'pkSteps')
   function step(title,index){
     const b=node('button',title)
+    b.setAttribute('aria-label',title)
     b.setAttribute('aria-pressed',String(chosen===index))
     if(index===live&&pending)b.className='liveStep'
     b.onclick=()=>{roundChoice=index;render()}
     controls.append(b)
   }
-  if(last){
+  const heats=rounds.flatMap(({title,cards},r)=>{
+    if(r!==last)return [{title,items:cards.filter(Boolean)}]
+    return [...(small?[{title:'小决赛',items:[small]}]:[]),{title:small?'大决赛':'决赛',items:cards.filter(Boolean)}]
+  })
+  const currentHeat=heats.find(h=>h.items.includes(pending))||heats.at(-1)
+  const showing=heats.some(h=>h.title===heatChoice)||heatChoice==='全部轮次'?heatChoice:currentHeat.title
+  if(heatView){
+    for(const h of [...heats,{title:'全部轮次'}]){
+      const button=node('button',h.title)
+      button.setAttribute('aria-label',h.title)
+      button.setAttribute('aria-pressed',String(h.title===showing))
+      if(h===currentHeat&&pending)button.className='liveStep'
+      button.onclick=()=>{heatChoice=h.title;roundChoice=undefined;render()}
+      controls.append(button)
+    }
+    page.append(controls)
+    const selectedTab=controls.querySelector('[aria-pressed=true]')
+    if(selectedTab)controls.scrollLeft=selectedTab.offsetLeft-controls.offsetLeft-controls.clientWidth/2+selectedTab.offsetWidth/2
+  }else if(last){
     rounds.forEach((r,i)=>step(r.title,i))
     step('全图','all')
     page.append(controls)
@@ -143,7 +177,7 @@ function bracket(f,page){
   locate(small,0,last)
   if(track){
     const trace=node('section',null,'pkTrace')
-    if(!paths.size)trace.append(node('div','未找到该号码','sub'))
+    if(!paths.size)trace.append(node('div','未找到该选手','sub'))
     for(const [bib,items] of paths){
       const row=node('div')
       row.append(node('strong',bib+' 号'))
@@ -158,7 +192,7 @@ function bracket(f,page){
       row.append(follow)
       items.forEach(({r,text})=>{
         const b=node('button',text+' ›')
-        b.onclick=()=>{highlighted=bib;$('query').value='';roundChoice=r;render()}
+        b.onclick=()=>{highlighted=bib;$('query').value='';roundChoice=r;heatChoice=heats.find(h=>h.items.some(p=>p.rows.some(row=>row[1]===bib))&&h.items.some(p=>rounds[r].cards.includes(p)||r===last&&p===small))?.title;render()}
         row.append(b)
       })
       trace.append(row)
@@ -168,7 +202,51 @@ function bracket(f,page){
     trace.append(clear)
     page.append(trace)
   }else{
-    page.append(node('div',small?'半决赛前两名进大决赛，后两名进小决赛':qhr?'资格赛前两名直通，淘汰轮前两名晋级':size?'每组前两名晋级 · 点号码追踪选手':'直接决赛 · 点号码追踪选手','pkHint'))
+    page.append(node('div',small?'半决赛前两名进大决赛，后两名进小决赛':qhr?'资格赛前两名直通，淘汰轮前两名晋级':size?'每组前两名晋级 · 点选手追踪':'直接决赛 · 点选手追踪','pkHint'))
+  }
+  if(heatView){
+    const starts=new Map(f.starts.map(p=>[p.title,p.rows]))
+    const history=new Map()
+    let count=0
+    for(const h of heats){
+      const items=!heatChoice&&!track&&h.items.includes(pending)?[pending,...h.items.filter(p=>p!==pending)]:h.items
+      for(const p of items){
+        const done=p.title.endsWith('已确认')
+        const title=p.title.split(' · ')[0]
+        const section=node('section',null,'raceHeat'+(p===pending?' upcoming':''))
+        const header=node('h2',title)
+        header.append(node('small',p.title.includes(' · ')?p.title.split(' · ').at(-1):'直通'))
+        section.append(header)
+        const columns=node('div',null,'raceLine raceHead')
+        for(const c of ['名次','号码','运动员','各轮名次','状态'])columns.append(node('b',c))
+        section.append(columns)
+        for(const [rank,id,status] of p.rows){
+          if(!history.has(id))history.set(id,[])
+          const path=history.get(id)
+          if(done&&rank!=='—')path.push(rank)
+          const split=id.lastIndexOf(' ')
+          const lane=starts.get(title)?.find(row=>row[1]===id)?.[0]
+          const row=node('button',null,'raceLine')
+          const label=status==='晋级'&&h.title==='半决赛'?'大决赛':
+            done&&status==='已确认'&&h.title==='半决赛'&&small?'小决赛':
+            done&&status==='已确认'&&title.includes('进')?'止步':
+            done&&rank==='1'&&p===big?'冠军':status
+          row.setAttribute('aria-pressed',String(!!track&&matches(id)))
+          row.append(node('em',rank),node('b',id.slice(split+1),'lane lane'+(lane||0)),
+            node('strong',split<0?'—':id.slice(0,split)),node('span',path.join(' → ')||'—'),
+            node('small',label,['冠军','晋级','直通','大决赛'].includes(label)?'qualified':''))
+          row.onclick=()=>{highlighted=highlighted===id?undefined:id;$('query').value='';render()}
+          section.append(row)
+        }
+        if((showing===h.title||showing==='全部轮次'||(track&&!heatChoice&&includes(p)))&&(!query()||includes(p))){
+          page.append(section)
+          count++
+        }
+      }
+    }
+    if(count)page.append(node('div','号码底色表示本组出发位 · 箭头表示各轮已确认名次','pkHint'))
+    if(!count)page.append(node('section',query()?'本轮没有匹配选手':'等待上一轮确认晋级','empty'))
+    return
   }
   function card(p,i,r){
     const final=r===last,consolation=!!p&&p===small
@@ -274,7 +352,10 @@ function render(){
     return
   }
   const favorite=followed()
-  if(favorite&&f.matches.length){
+  if(favorite&&!f.matches.some(p=>p.rows.some(r=>r[1]===favorite))&&f.matches.length){
+    try{localStorage.removeItem(followKey())}catch{}
+  }
+  if(favorite&&f.matches.length&&followed()===favorite){
     const record=f.matches.filter(p=>p.rows.some(row=>row[1]===favorite)).at(-1)
     const info=node('button','★ '+favorite+' 号　'+(record?.title||'查看晋级路线')+' ›','favorite')
     info.onclick=()=>{tab=3;highlighted=favorite;roundChoice=undefined;$('query').value='';render()}
@@ -327,10 +408,10 @@ function render(){
   }
 }
 $('division').onchange=()=>{
-  roundChoice=undefined;pinned=true;selected=$('division').value;highlighted=undefined
+  roundChoice=heatChoice=undefined;pinned=true;selected=$('division').value;highlighted=undefined
   $('query').value='';render()
 }
-$('query').oninput=()=>{roundChoice=highlighted=undefined;render()}
+$('query').oninput=()=>{roundChoice=heatChoice=highlighted=undefined;render()}
 // A closed standalone heat has a different stage from a completed draw.
 function finished(data){
   return !!data?.flights.length && data.flights.every(f=>
@@ -351,7 +432,7 @@ function update(data){
   if(!current())pinned=false
   const previous=selected
   if(!pinned)selected=(available.find(f=>f.active)||current()||available[0])?.name
-  if(selected!==previous){roundChoice=highlighted=undefined;$('query').value=''}
+  if(selected!==previous){roundChoice=heatChoice=highlighted=undefined;$('query').value=''}
   const select=$('division')
   if(JSON.stringify([...select.options].map(o=>o.value))!==JSON.stringify(available.map(f=>f.name)))
     select.replaceChildren(...available.map(f=>new Option(f.name,f.name)))
@@ -359,18 +440,22 @@ function update(data){
   select.hidden=!available.length
   render()
 }
+let timer,request
 async function sync(){
+  clearTimeout(timer)
   if(busy||document.hidden)return
   busy=true
-  const controller=new AbortController()
-  const limit=setTimeout(()=>controller.abort(),4500)
+  let delay=1500
+  const controller=request=new AbortController()
+  const limit=setTimeout(()=>controller.abort(),remote&&etag?21000:4500)
   try{
-    const response=await fetch('snapshot',{cache:'no-store',signal:controller.signal,headers:etag?{'If-None-Match':etag}:{}})
+    const response=await fetch('snapshot',{cache:'no-store',signal:controller.signal,headers:{...(etag?{'If-None-Match':etag}:{}),...(remote?{'X-Live-Wait':'1'}:{})}})
     if(response.status!==304){
       if(!response.ok)throw Error()
       update(await response.json())
       etag=response.headers.get('ETag')
     }
+    if(remote && etag && response.headers.get('X-Live-Wait')==='1')delay=0
     if(finished(board))return showFinal()
     if(response.headers.get('X-Timing-Stale')==='1')throw Error()
     $('notice').textContent=''
@@ -378,12 +463,21 @@ async function sync(){
     $('state').className=''
     $('stamp').textContent='核对 '+new Date().toLocaleTimeString('zh-CN',{hour12:false})
   }catch{
+    if(document.hidden)return
+    delay=1500
     if(finished(board))return showFinal()
     $('state').textContent='更新中断'
     $('state').className='offline'
     $('notice').textContent=board?'正在重连，以下为上次同步的成绩':'暂时无法读取计时台，正在自动重试'
-  }finally{clearTimeout(limit);busy=false}
+  }finally{
+    clearTimeout(limit)
+    busy=false
+    request=undefined
+    if(!document.hidden)timer=setTimeout(sync,delay)
+  }
 }
-document.addEventListener('visibilitychange',sync)
-setInterval(sync,1500)
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){clearTimeout(timer);request?.abort()}
+  else sync()
+})
 sync()

@@ -164,14 +164,14 @@ public static class Scoreboard
                     if(t==null)continue;
                     var rank=fin?row.Overall:row.Rank;
                     var label=t.Pending?"待确认":(fin?row.FinalTie:row.Tie)?"待裁定":!fin&&row.Entry.FinalSeed>0?"已入围":rank.HasValue?"已确认":"—";
-                    panel.Rows.Add([rank?.ToString()??"—",Bib(row.Entry.Man)+" / "+Bib(row.Entry.Woman),t.Man,t.Woman,t.Total,label]);
+                    panel.Rows.Add([rank?.ToString()??"—",Bib(row.Entry.Man)+" / "+Bib(row.Entry.Woman),ScoreDisplay.Team(t.Man),ScoreDisplay.Team(t.Woman),ScoreDisplay.Team(t.Total),label]);
                 }
                 results.Add(panel);
             }
             if(rows.Any(r=>r.Overall.HasValue))
                 results.Insert(0,new("团体总排名",["排名","男 / 女号","成绩依据","总用时"],rows.Select(r=>new[]{
                     r.FinalTie?"待裁定":r.Overall?.ToString()??"—",Bib(r.Entry.Man)+" / "+Bib(r.Entry.Woman),
-                    r.Final==null?"预赛":"决赛",(r.Final??r.Qualifying).Total}).ToList()));
+                    r.Final==null?"预赛":"决赛",ScoreDisplay.Team((r.Final??r.Qualifying).Total)}).ToList()));
             var stage=current?.ReplacesHeatId!=null ? current.Mixed!.Label+" · 重跑" : current?.Mixed?.Label ?? next?.Label ?? (!seeded?"等待确认入围":rows.Any(r=>r.Final?.Pending==true)?"等待确认":"比赛结束");
             flights.Add(new(age.Key+" · 混合团体",stage,rounds.Count(h=>h.State==HeatState.Closed),
                 entries.Select(t=>t.Group).Distinct().Count()*2+(seeded?2:0),current!=null,starts,results,[]));
@@ -193,7 +193,7 @@ public static class Scoreboard
             foreach(var r in ready.OrderBy(r=>RaceEngine.RankOf(r,ready)??int.MaxValue))
             {
                 var rank=RaceEngine.RankOf(r,ready);
-                var text=!h.OrderOnly && rank!=null?r.Profile!.Format(r.ElapsedUs!.Value):Status(r);
+                var text=!h.OrderOnly && rank!=null?r.Profile!.Display(r.ElapsedUs!.Value):Status(r);
                 result.Rows.Add([rank?.ToString()??"—",Label(r.Athlete),text]);
             }
             flights.Add(new(h.Name,State(h),result.Rows.Count,members.Length,h.State!=HeatState.Closed,

@@ -64,7 +64,15 @@ public partial class MainWindow
 {
     private sealed record PersonChoice(string Id,string Text);
     private sealed record PairRow(string Age,string Unit,string Man,string Woman,string Id,int Group,
-        string Male,string Female,string Total,string Rank,string FinalMale,string FinalFemale,string FinalTotal,string Overall);
+        string Male,string Female,string Total,string Rank,string FinalMale,string FinalFemale,string FinalTotal,string Overall)
+    {
+        public string MaleText => ScoreDisplay.Team(Male);
+        public string FemaleText => ScoreDisplay.Team(Female);
+        public string TotalText => ScoreDisplay.Team(Total);
+        public string FinalMaleText => ScoreDisplay.Team(FinalMale);
+        public string FinalFemaleText => ScoreDisplay.Team(FinalFemale);
+        public string FinalTotalText => ScoreDisplay.Team(FinalTotal);
+    }
     private MixedEntry[] mixedEntries=[];
     private MixedResult[] mixedResults=[];
     private MixedEntry? singleCandidate;
@@ -183,7 +191,7 @@ public partial class MainWindow
         {
             var row=TeamEntries.Items.Cast<PairRow>().Single(p=>p.Id==r.Entry.Man);
             bool fixedPlace=!tie || r.Qualifying.TotalUs<cutoff;
-            var box=new CheckBox {Content=$"{row.Unit}　{row.Man} / {row.Woman}　{row.Total} 秒",IsChecked=fixedPlace,
+            var box=new CheckBox {Content=$"{row.Unit}　{row.Man} / {row.Woman}　{row.TotalText} 秒",IsChecked=fixedPlace,
                 IsEnabled=!fixedPlace,Margin=new Thickness(4,10,4,10)};
             list.Children.Add(box);
             choices.Add((box,row.Id));

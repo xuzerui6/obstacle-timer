@@ -222,13 +222,44 @@ public sealed partial class RaceEngine
             BeginDivision(d,h.Profile);
     }
 
-    public void ConfirmOrder(string heatId,int version,string recordingId,string[] order)
+    public void EnterTime(string heatId,int version,string runId,int revision,long us,string reason)
+    {
+        var h=EditableHeat(heatId,version);
+        var r=Get(runId);
+        if(h.Phase is not (HeatPhase.Qualification or HeatPhase.MixedTeam) || h.RecordingLive ||
+           r.HeatId!=h.Id || r.Revision!=revision || r.HeatDeleted || !h.RunIds.Contains(runId) ||
+           r.Start?.Source=="simulation" || r.State is RunState.Cancelled or RunState.Dnf or RunState.Dsq or RunState.Dns)
+            throw new DomainException("请核对组次、录像及选手状态。判罚需先撤销再补录。");
+        if(us is <=0 or >=86400000000L || string.IsNullOrWhiteSpace(reason))
+            throw new DomainException("请填写有效用时和原因");
+        r.Revisions.Add(new(r.Revision+1,Wire.Id(),"confirmed",us,null,null,null,reason.Trim(),
+            DateTimeOffset.UtcNow,"","manual-entry"));
+        r.OfficialSource="manual-entry";
+        r.SourceReviewRequired=false;
+        r.State=RunState.Confirmed;
+        h.Version++;
+        Audit(h,"manual-entry",r.Id+" "+reason.Trim());
+        var d=Divisions.SingleOrDefault(x=>x.Qualifiers.Contains(h.Id));
+        if(d!=null && ActiveHeat==h && !h.Finishes.Any(f=>!f.Ignored && f.RunId==null)
+            && !h.VisionEvents.Any(v=>!v.Ignored && v.RunId==null)) CompleteStart(d,h);
+    }
+
+    public void ConfirmOrder(string heatId,int version,string recordingId,string[] order) =>
+        SaveOrder(heatId,version,recordingId,order,null);
+
+    public void EnterOrder(string heatId,int version,string[] order,string reason)
+    {
+        if(string.IsNullOrWhiteSpace(reason)) throw new DomainException("请填写补录原因");
+        SaveOrder(heatId,version,null,order,reason.Trim());
+    }
+
+    private void SaveOrder(string heatId,int version,string? recordingId,string[] order,string? reason)
     {
         var d = Divisions.SingleOrDefault(x => x.Next?.HeatId == heatId) ?? throw new DomainException("当前对阵已变化");
         var match = d.Next!;
         var h = GetHeat(heatId);
         if (!h.OrderOnly || h.Deleted || h.Version != version || h.RecordingLive || !h.RecordingStopped ||
-            string.IsNullOrEmpty(recordingId) || order.Length != match.Ids.Length || order.Length != h.RunIds.Count || !order.ToHashSet().SetEquals(h.RunIds))
+            (reason==null && string.IsNullOrEmpty(recordingId)) || order.Length != match.Ids.Length || order.Length != h.RunIds.Count || !order.ToHashSet().SetEquals(h.RunIds))
             throw new DomainException($"请核对当前组次、录像状态和本组 {match.Ids.Length} 人名次");
         var runners = order.Select(Get).ToArray();
         int finishers=runners.Count(r=>!r.IsTerminal);
@@ -240,9 +271,10 @@ public sealed partial class RaceEngine
             var r = runners[i];
             r.Placement = match.Place(i+1);
             r.Revisions.Add(new ResultRevision(r.Revision+1, Wire.Id(),"confirmed",null,null,null,recordingId,
-                $"录像判定第{r.Placement}名",DateTimeOffset.UtcNow, TimingMethod:"video-order"));
+                reason==null?$"录像判定第{r.Placement}名":$"手动第{r.Placement}名 · {reason}",DateTimeOffset.UtcNow,
+                TimingMethod:reason==null?"video-order":"manual-entry"));
             r.State = RunState.Confirmed;
-            r.OfficialSource = "video-order";
+            r.OfficialSource = reason==null?"video-order":"manual-entry";
         }
         CloseHeat(h.Id,h.Version);
         d.Advance(runners.Select(r=>r.Athlete.Id).ToArray());

@@ -19,6 +19,27 @@ export function handler(dir,hash,assets){
   const files=new Map()
   for(const [name,type] of Object.entries({'board.html':'text/html','live.css':'text/css','board.js':'text/javascript','mountains.svg':'image/svg+xml'}))
     files.set(name,[type,readFileSync(join(assets,name))])
+  // Keep capacity for uploads and page loads even when many spectators wait.
+  const listeners=new Map()
+  let waiting=0
+  function waitForChange(id,res){
+    return new Promise(resolve=>{
+      let group=listeners.get(id)
+      if(!group)listeners.set(id,group=new Set())
+      const finish=()=>{
+        if(!group.delete(finish))return
+        waiting--
+        if(!group.size)listeners.delete(id)
+        clearTimeout(timer)
+        res.off('close',finish)
+        resolve()
+      }
+      const timer=setTimeout(finish,15000)
+      res.once('close',finish)
+      group.add(finish)
+      waiting++
+    })
+  }
   let last
   return async(req,res)=>{
     res.setHeader('Cache-Control','no-store')
@@ -48,6 +69,7 @@ export function handler(dir,hash,assets){
         writeFileSync(path+'.tmp',data,{mode:0o600})
         renameSync(path+'.tmp',path)
         last=undefined
+        for(const wake of listeners.get(id)||[])wake()
         return send(204)
       }
       if(req.method!=='GET'||!existsSync(path))return send(404)
@@ -55,13 +77,21 @@ export function handler(dir,hash,assets){
         const asset=files.get(file||'board.html')
         return asset?send(200,asset[1],asset[0]):send(404)
       }
-      if(last?.path!==path){
-        const data=readFileSync(path)
-        last={path,data,etag:'"'+digest(data).toString('hex')+'"',time:statSync(path).mtimeMs}
+      const watch=req.headers['x-live-wait']==='1' && waiting<96
+      if(watch)res.setHeader('X-Live-Wait','1')
+      function snapshot(){
+        if(last?.path!==path){
+          const data=readFileSync(path)
+          last={path,data,etag:'"'+digest(data).toString('hex')+'"',time:statSync(path).mtimeMs}
+        }
+        return last
       }
-      res.setHeader('ETag',last.etag)
-      res.setHeader('X-Timing-Stale',Date.now()-last.time>30000?'1':'0')
-      return req.headers['if-none-match']===last.etag?send(304):send(200,last.data)
+      if(watch && req.headers['if-none-match']===snapshot().etag)await waitForChange(id,res)
+      if(res.destroyed)return
+      const current=snapshot()
+      res.setHeader('ETag',current.etag)
+      res.setHeader('X-Timing-Stale',Date.now()-current.time>30000?'1':'0')
+      return req.headers['if-none-match']===current.etag?send(304):send(200,current.data)
     }catch{if(!res.headersSent)send(503);else res.destroy()}
   }
 }

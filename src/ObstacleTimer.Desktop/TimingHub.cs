@@ -148,6 +148,7 @@ public sealed partial class TimingHub : IAsyncDisposable
             Engine.ValidationProfiles.Clear(); Engine.ValidationProfiles.AddRange(oldProfiles);
             throw;
         }
+        Cloud?.Changed();
         return value;
     }
     private static T Detached<T>(T value) => JsonSerializer.Deserialize<T>(JsonSerializer.SerializeToUtf8Bytes(value, Wire.Json), Wire.Json)!;
@@ -669,14 +670,18 @@ public sealed partial class TimingHub : IAsyncDisposable
     public ObstacleTimer.Live.CloudPublisher? Cloud {get;private set;}
     private ObstacleTimer.Live.Publication? publication;
     public ObstacleTimer.Live.Publication Publication => publication ??= new(DataDirectory);
-    public async Task StartCloud(string key)
+    public async Task StartCloud(string key,bool? names=null)
     {
         var local=await ResultsUrl();
         lock(gate)
         {
             if(stopping)throw new InvalidOperationException("赛事正在关闭");
-            Cloud??=new(local,key,publication:Publication);
-            board!.Result.ShowNames=Publication.ShowNames;
+            if(Cloud!=null)return;
+            var host=board!.Result;
+            var previous=host.ShowNames;
+            host.ShowNames=names??Publication.ShowNames;
+            try { Cloud=new(local,key,publication:Publication,showNames:names); }
+            catch { host.ShowNames=previous; throw; }
         }
     }
     public void ShowCloudNames(bool value)

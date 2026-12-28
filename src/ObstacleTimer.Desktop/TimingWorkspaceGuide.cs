@@ -33,7 +33,7 @@ public partial class MainWindow
 
         bool confirmedQualification = qualification && selectedRunner is { State: RunState.Confirmed, ElapsedUs: long };
         string result = confirmedQualification && selectedRunner!.Profile is { } profile
-            ? profile.Format(selectedRunner.ElapsedUs!.Value) : "";
+            ? profile.Display(selectedRunner.ElapsedUs!.Value) : "";
         QualificationResultPanel.Visibility = result.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         SetWorkspaceText(QualificationResultTime, result);
 

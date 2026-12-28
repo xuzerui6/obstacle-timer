@@ -38,7 +38,7 @@ public sealed class EmbeddedMonitor : UserControl, IDisposable
     private readonly TextBlock status=new(){Text="正在准备手机画面…",Margin=new Thickness(16),TextWrapping=TextWrapping.Wrap};
     private WebView2? browser;
     private Uri? address;
-    private string profile="";
+    private string profile="",legacyProfile="";
     private int generation;
     private bool active;
     private Grid? presentationRoot,previousParent;
@@ -69,7 +69,39 @@ public sealed class EmbeddedMonitor : UserControl, IDisposable
         Unloaded+=async(_,_)=>{if(!PresentationFullscreen)await PauseAsync();};
     }
     public void Configure(int port,string directory)
-    {address=new Uri($"http://127.0.0.1:{port}/phone/desktop.html?v={ObstacleTimer.Core.Wire.AppVersion}");profile=Path.Combine(directory,"monitor-webview");}
+    {address=new Uri($"http://127.0.0.1:{port}/phone/desktop.html?v={ObstacleTimer.Core.Wire.AppVersion}");legacyProfile=Path.Combine(directory,"monitor-webview");profile=ProfilePath(directory);}
+
+    internal static string ProfilePath(string directory)
+    {
+        string legacy=Path.Combine(directory,"monitor-webview");
+        // Chromium appends EBWebView, the origin and LevelDB file names.
+        if(legacy.Length<=138)return legacy;
+        string identity=Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory)).ToUpperInvariant();
+        string key=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(identity)))[..32];
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "ObstacleTimer","ReviewProfiles",key);
+    }
+
+    private void PreserveReviewStores()
+    {
+        if(legacyProfile==profile || Directory.Exists(profile))return;
+        string stage=profile+"."+Guid.NewGuid().ToString("N");
+        var target=Path.Combine(stage,"EBWebView","Default");
+        Directory.CreateDirectory(target);
+        foreach(var name in new[]{"IndexedDB","Local Storage"})
+        {
+            string from=Path.Combine(legacyProfile,"EBWebView","Default",name);
+            if(!Directory.Exists(from))continue;
+            foreach(string file in Directory.EnumerateFiles(from,"*",SearchOption.AllDirectories))
+            {
+                string dest=Path.Combine(target,name,Path.GetRelativePath(from,file));
+                Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+                File.Copy(file,dest);
+            }
+        }
+        Directory.Move(stage,profile);
+    }
     public async void SetActive(bool value){active=value;if(value){await OpenAsync();if(browser?.CoreWebView2!=null)try{await browser.ExecuteScriptAsync("window.obstacleMonitor?.resume()");}catch{}}else await PauseAsync();}
     public async Task PauseAsync(){if(browser?.CoreWebView2!=null)try{await browser.ExecuteScriptAsync("window.obstacleMonitor?.pause()?.catch(()=>{})");}catch{}}
     private string desiredMode="live";private string? desiredHeat;
@@ -84,6 +116,12 @@ public sealed class EmbeddedMonitor : UserControl, IDisposable
             await browser.ExecuteScriptAsync($"window.obstacleMonitor?.setMode({mode}); if ({mode} === 'review') window.obstacleMonitor?.setHeat({heat});");
         }
         catch { }
+    }
+    public async Task ShowCameraOptionsAsync()
+    {
+        await ShowModeAsync("review",null);
+        if(browser?.CoreWebView2!=null)
+            await browser.ExecuteScriptAsync("document.querySelector('#player-settings-toggle:not([aria-expanded=true])')?.click()");
     }
     public async Task<bool> SaveDraftAsync(){
         var current=browser;if(current?.CoreWebView2==null)return true;
@@ -101,6 +139,7 @@ public sealed class EmbeddedMonitor : UserControl, IDisposable
         var current=new WebView2();browser=current;Grid.SetRow(current,1);layout.Children.Insert(0,current);
         status.Text="正在连接本机监看…";status.Visibility=Visibility.Visible;
         try{
+            PreserveReviewStores();
             var environment=await CoreWebView2Environment.CreateAsync(userDataFolder:profile);
             if(ticket!=generation)return;
             await current.EnsureCoreWebView2Async(environment);

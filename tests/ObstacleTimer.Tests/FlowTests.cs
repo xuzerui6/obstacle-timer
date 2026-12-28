@@ -168,6 +168,75 @@ internal static class FlowTests
     public static void Run(Action<bool,string> check,Action<Action,string> reject)
     {
         var dir=Directory.CreateTempSubdirectory("competition-flow-").FullName;
+        foreach(bool sbxRotation in new[]{false,true})
+        {
+            var rotate=new TimingHub(Path.Combine(dir,"rotate"+sbxRotation),38038,true);
+            try
+            {
+                rotate.SaveCompetitionInformation(CompetitionInformation.Empty with {Name="五人轮转",SnowboardCross=sbxRotation,SkiCross=!sbxRotation});
+                var e=rotate.Engine;
+                e.TimyOnline=true;
+                var roster=Enumerable.Range(1,5).Select(i=>rotate.AddAthlete(i.ToString(),"人"+i,"")).ToArray();
+                var profile=new TimingProfile(10000,RoundingMode.Cut,true);
+                for(int i=0;i<4;i++)
+                {
+                    var h=e.PrepareHeat([roster[i].Id],"",profile,phase:HeatPhase.Qualification);
+                    reject(()=>rotate.RotationPlan(),"no adoption while timing");
+                    e.EnterTime(h.Id,h.Version,h.RunIds.Single(),0,12000000,"已完成");
+                    e.CloseHeat(h.Id,h.Version);
+                }
+                var plan=rotate.RotationPlan();
+                rotate.EnableRotation(plan);
+                var flight=e.Divisions.Single();
+                check(flight.Qualifiers.Count==4 && flight.Starts.Length==(sbxRotation?10:5),"preserve 4 starts, complete schedule");
+                rotate.StartFlight(flight.Name,profile);
+                for(int i=4;i<flight.Starts.Length;i++)
+                {
+                    check(e.ActiveHeat!=null && e.Members(e.ActiveHeat).Single().Athlete.Id==roster[i%5].Id,"rotation from manual prefix "+i);
+                    e.OnImpulse(TimyParser.Parse($"0001 C0 12:{i:00}:00.0000 00","device","wire",i*1000000+1)!);
+                    e.OnImpulse(TimyParser.Parse($"0001 C1 12:{i:00}:10.0000 00","device","wire",i*1000000+100)!);
+                    e.AutoFinish();
+                }
+                check(e.ActiveHeat==null && QualificationPlace.Calculate(e.Heats,e.Runs,16,flight).Length==5,"auto complete and rank five");
+            }
+            finally{rotate.DisposeAsync().AsTask().GetAwaiter().GetResult();}
+        }
+        var ops=new TimingHub(Path.Combine(dir,"operations"),38039,true);
+        try
+        {
+            var people=Enumerable.Range(1,4).Select(i=>new Athlete("p"+i,i.ToString(),"选手"+i,"队",i<3?"甲组男子":"甲组女子")).ToArray();
+            ops.SaveCompetitionInformation(CompetitionInformation.Empty with {Name="操作测试",SkiCross=true,CourseName="雪道",LengthMetres=600});
+            ops.ImportRoster(people);
+            ops.UpdatePerson(people[0],people[0] with {Name="新姓名"});
+            reject(()=>ops.UpdatePerson(people[1],people[1] with {Bib="1"}),"edit rejects duplicate bib");
+            reject(()=>ops.SaveDraw(["p1"],true),"scoped draw requires full division");
+            ops.SaveDraw(["p2","p1"],true);
+            ops.SaveDraw(["p4","p3"],true);
+            var engine=ops.Engine;
+            check(engine.Divisions.Count==2 && engine.Divisions[0].Starts[0]=="p2" && ops.ReadCompetitionInformation().CourseName=="雪道","independent draws and course metadata");
+            engine.TimyOnline=true;
+            var profile=new TimingProfile(10000,RoundingMode.Cut,true);
+            var div=engine.Divisions[0];
+            var heat=engine.BeginDivision(div,profile);
+            var run=engine.Members(heat).Single();
+            engine.EnterTime(heat.Id,heat.Version,run.Id,0,12345678,"计时故障");
+            reject(()=>engine.EnterTime(heat.Id,heat.Version,run.Id,1,12000000," "),"reason required");
+            engine.EnterTime(heat.Id,heat.Version,run.Id,1,12300000,"更正");
+            check(run.Revision==2 && run.Revisions[0].ElapsedUs==12345678 && QualificationPlace.Display(run)=="12.30" && div.Qualifiers.Count==2,"manual revision and advance");
+            engine.OnlinePhone="phone";
+            var next=engine.ActiveHeat!;
+            engine.EnterTime(next.Id,next.Version,next.RunIds.Single(),0,13000000,"补录");
+            engine.Teams.Add(new MixedEntry("队","甲组","p1","p3",1));
+            foreach(var time in new long[]{11111111,22222222})
+            {
+                var leg=engine.StartMixed("甲组",profile);
+                engine.DeclareRecordingLost(leg.Id,leg.Version,"故障");
+                engine.EnterTime(leg.Id,leg.Version,leg.RunIds.Single(),0,time,"人工计时");
+                engine.CloseHeat(leg.Id,leg.Version);
+            }
+            check(MixedRace.Results(engine.Teams.ToArray(),engine.Heats,engine.Runs).Single().Qualifying.TotalUs==33333333,"manual mixed full precision");
+        }
+        finally {ops.DisposeAsync().AsTask().GetAwaiter().GetResult();}
         var sheet=Path.Combine(dir,"名单.xlsx");
         using (var zip=ZipFile.Open(sheet,ZipArchiveMode.Create))
         {
@@ -326,6 +395,17 @@ internal static class FlowTests
             check(engine.Heats.Count(h=>h.Mixed!=null)==7 && MixedRace.Results(engine.Teams.ToArray(),engine.Heats,engine.Runs)[0].Entry.Man=="m4","mixed ranking survives restart");
         }
         finally{loaded.DisposeAsync().AsTask().GetAwaiter().GetResult();}
+        check(ScoreDisplay.Seconds(19768999)=="19.76" && ScoreDisplay.Team("19.700001")=="19.70" && ScoreDisplay.Team("DNS")=="DNS","display hundredths only");
+        var reverse=new TimingHub(Path.Combine(dir,"reverse-all"),38029,true);
+        try
+        {
+            reverse.SaveCompetitionInformation(CompetitionInformation.Empty with {Name="全组逆序",SnowboardCross=true,ReverseSecondRun=true});
+            var entries=Enumerable.Range(1,6).Select(i=>new Athlete("a"+i,i.ToString(),"运动员"+i,"队","乙组男子")).ToArray();
+            reverse.ImportRoster(entries);
+            reverse.SaveDraw(entries.Select(a=>a.Id).ToArray());
+            check(reverse.Engine.Divisions.Single().Starts.SequenceEqual(entries.Concat(entries.Reverse()).Select(a=>a.Id)),"reverse all second run");
+        }
+        finally { reverse.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
         var sbx=new TimingHub(Path.Combine(dir,"two-runs"),38029,true);
         try
         {
@@ -449,7 +529,14 @@ internal static class FlowTests
                 h.RecordingStopped=true;
                 var order=h.RunIds.AsEnumerable().Reverse().ToArray();
                 reject(()=>engine.ConfirmOrder(h.Id,h.Version,"clip",[order[0],order[0],order[2],order[3]]),"reject duplicate PK selection");
-                engine.ConfirmOrder(h.Id,h.Version,"clip",order);
+                if(match.IsSmallFinal)
+                {
+                    reject(()=>engine.EnterOrder(h.Id,h.Version,order," "),"PK manual requires reason");
+                    reject(()=>engine.EnterTime(h.Id,h.Version,order[0],0,12345,"错误"),"PK rejects elapsed time");
+                    engine.EnterOrder(h.Id,h.Version,order,"录像缺失");
+                    check(engine.Get(order[0]).Revisions.Last().Note.Contains("录像缺失"),"PK manual order stores reason");
+                }
+                else engine.ConfirmOrder(h.Id,h.Version,"clip",order);
                 check(engine.Get(order[0]).ElapsedUs==null && RaceEngine.RankOf(engine.Get(order[0]),engine.Runs)==(match.IsSmallFinal?5:1) &&
                     match.Order[0]==engine.Get(order[0]).Athlete.Id,"click order saved without time");
             }

@@ -25,7 +25,12 @@ try{
  assert.equal((await get()).status,304)
  assert.equal((await send(data)).status,204)
  assert.equal((await get()).headers.get('x-timing-stale'),'0')
+ const pending=fetch(url,{headers:{'If-None-Match':res.headers.get('etag'),'X-Live-Wait':'1'},signal:AbortSignal.timeout(3000)})
+ await new Promise(resolve=>setTimeout(resolve,100))
  assert.equal((await send({...data,name:'第二轮'})).status,204)
+ const pushed=await pending
+ assert.equal(pushed.headers.get('x-live-wait'),'1')
+ assert.equal((await pushed.json()).name,'第二轮')
  assert.equal((await get()).status,200)
  console.log('PASS authorization, schema, assets, stale, ETag, reconnect, update')
 }finally{server.close()}

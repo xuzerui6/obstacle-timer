@@ -162,3 +162,30 @@ nav button.on{color:var(--blue);font-weight:800}
 .relayPass{text-align:center;background:#e8f7f2;color:#006046;padding:12px;font-weight:650}
 @media(min-width:700px){.pkColumn{flex-basis:145px}}
 @media(max-width:340px){.pkGrid{gap:24px}.pkRunner span{font-size:10px}.board .pkRunner{padding:4px}}
+
+/* Public PK heat sheet */
+.raceModes{display:flex;align-items:center;gap:0;margin:0 0 10px}
+.raceModes button{min-height:34px;border:1px solid #ccd6eb;background:white;color:#162e63;padding:5px 12px;font-size:13px;font-weight:700}
+.raceModes button:first-child{border-radius:30px;margin-right:auto}
+.raceModes button:first-child:before{content:"●";font-size:10px;margin-right:5px;color:#27c994}
+.raceModes button:nth-child(2){border-radius:30px 0 0 30px}
+.raceModes button:last-child{border-radius:0 30px 30px 0}
+.raceModes button[aria-pressed=true]{color:white;background:#12265d;border-color:#12265d}
+.raceModes+.pkSteps{position:relative;background:white;gap:6px;border:1px solid #dce4f2;padding:0 6px}
+.raceModes+.pkSteps button{padding:6px;border-radius:0;border-bottom:3px solid transparent}
+.raceModes+.pkSteps button[aria-pressed=true]{color:#1539aa;background:white;border-color:#2854ee}
+.raceHeat{border-radius:9px;border-color:#dae1ef}
+.raceHeat h2{padding:7px 10px;color:#15275b;background:#e8eef9;font-size:14px}
+.raceHeat.upcoming h2 small{font-weight:750;color:#155f4c}
+.raceLine{width:100%;display:grid;grid-template-columns:30px 40px minmax(0,1fr) 27% 50px;align-items:center;text-align:center;padding:4px 6px;font-size:13px;color:#132860;min-height:44px;overflow-wrap:anywhere}
+.raceLine+.raceLine{border-top:1px solid #e3e9f5}
+.raceLine>:nth-child(3){text-align:left;padding-left:5px}
+.raceLine em{font-weight:800;color:#254dcc}
+.raceLine span{font-size:11px;line-height:1.4}
+.raceLine small{font-size:11px}
+.raceLine .qualified{color:#006044;background:#e0f5ec;border-radius:4px;font-weight:700;padding:3px 0}
+.raceLine[aria-pressed=true]{background:#e6eeff;box-shadow:inset 3px 0 #2854ee}
+.raceHead{background:#12265d;color:white;min-height:27px;font-size:11px}
+.lane{justify-self:center;border-radius:5px;min-width:28px;padding:2px 4px;color:white;background:#526589;font-size:12px}
+.lane1{background:#d62737}.lane2{background:#137c41}.lane3{background:#165ec2}.lane4{background:#f9cd22;color:#12265d}
+@media(max-width:360px){.raceModes button{padding:5px 9px}.raceLine{grid-template-columns:26px 34px minmax(0,1fr) 24% 44px;padding:4px 3px}}
