@@ -66,6 +66,8 @@ internal static class Program
             if(n is 3 or 6 or 11 or 14)
             {
                 var canvas=(Canvas)Descendants<ScrollViewer>(view).First(s=>s.Content is Canvas).Content;
+                Check(canvas.Children.OfType<System.Windows.Shapes.Rectangle>().All(box=>Canvas.GetTop(box)+box.Height<=canvas.Height),
+                    "all heat cards fit inside the chart "+n+"/"+choice);
                 var teamLabels=canvas.Children.OfType<TextBlock>().Where(t=>t.ToolTip?.ToString()?.Contains("冬季运动训练中心")==true).ToArray();
                 Check(teamLabels.Length>0 && teamLabels.All(t=>t.TextWrapping==TextWrapping.NoWrap &&
                     t.TextTrimming==TextTrimming.CharacterEllipsis && t.ActualHeight<=24),"long unit names stay on one line with full tooltip "+n);
@@ -122,6 +124,22 @@ internal static class Program
             window.Display("东北亚站模拟赛",d,people,[],qualification);
             Check(Count("第"+size+"名")==0 && Count("第"+(size-1)+"名")==3 && Count("001")==0,"bracket uses tied qualification place instead of bib or seed");
             Check(Count("选手"+size)==2 && Count("选手1")==1 && Count("当前组")==1,"upset winner shown in next round before sibling heat");
+            Check(Count("#001")==1 && Count("当前轮    1 / "+size/4)==1,"vest bib and active round progress");
+            if(size==16 && small)
+            {
+                while(d.Next?.Size==16) d.Advance(d.Next.Ids.Reverse().ToArray());
+                window.Display("东北亚站模拟赛",d,people,[],qualification);
+                Pump();
+                Check(Count("当前轮    0 / 2")==1 && Count("已结束    4 / 4")==1,"round change shown");
+                var transform=chart.LayoutTransform;
+                chart.LayoutTransform=Transform.Identity;
+                chart.Measure(new Size(chart.Width,chart.Height));chart.Arrange(new Rect(0,0,chart.Width,chart.Height));chart.UpdateLayout();
+                var preview=new RenderTargetBitmap((int)chart.Width,(int)chart.Height,96,96,PixelFormats.Pbgra32);
+                preview.Render(chart);
+                var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(preview));
+                using(var shot=File.Create(Path.Combine(output,"active16.png"))) encoder.Save(shot);
+                chart.LayoutTransform=transform;
+            }
             while (d.Next!=null) d.Advance(d.Next.Ids.Reverse().ToArray());
             window.Display("东北亚站模拟赛",d,people,[]);
             Check(Count("已确认")==size/2-(small?0:1) && Count("当前组")==0 &&
