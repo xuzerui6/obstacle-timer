@@ -85,6 +85,7 @@ private enum NativeCapturePhase: Equatable {
         return value.isFinite && value >= 0 && value <= 1 ? value : 0.5
     }()
     @Published var bib = ""
+    private var desktopTake = false
     private var record: CaptureRecord?
     private var alignment: NativeAlignmentArchive?
     private var generator: AVAssetImageGenerator?
@@ -113,6 +114,27 @@ private enum NativeCapturePhase: Equatable {
         link.$connected.removeDuplicates().filter { $0 }.sink { [weak self] _ in
             Task { await self?.uploader.recover() }
         }.store(in: &observations)
+        link.onCameraCommand = { [weak self] action, heat, captureID in
+            guard let self else { return "相机不可用" }
+            switch action {
+            case "start":
+                guard UIApplication.shared.applicationState == .active, !self.layoutPreview,
+                      !self.showScanner, !self.showExport, !self.showPairText else { return "请将相机保持在前台" }
+                guard !self.captureInProgress else { return "已有录像进行中" }
+                if let reason = self.startBlock { return reason }
+                if self.reviewing { self.prepareNext() }
+                self.start()
+                guard self.captureInProgress else { return self.status }
+                self.desktopTake = true
+                return nil
+            case "stop":
+                guard self.canStop, self.activeSession == self.link.sessionID, self.activeHeat == heat,
+                      self.activeFolder?.lastPathComponent == captureID else { return "当前录像已变化" }
+                self.stop()
+                return nil
+            default: return "不支持的相机操作"
+            }
+        }
         link.onPreviewSignal = { [weak self] message in self?.preview.receive(message) }
         link.$connected.dropFirst().filter { !$0 }.sink { [weak self] _ in self?.preview.close() }.store(in: &observations)
         $finishLine.sink { [weak self] value in self?.preview.finishLine = value }.store(in: &observations)
@@ -311,6 +333,7 @@ private enum NativeCapturePhase: Equatable {
     }
     private func clearCapture() {
         endBackgroundSave()
+        desktopTake = false
         activeFolder = nil; activeHeat = nil; activeSession = ""
         phase = .idle; uploader.activeRecordingFolder = nil; uploader.paused = false
     }
@@ -383,7 +406,7 @@ private enum NativeCapturePhase: Equatable {
             let archive = try alignmentFile.map { try JSONDecoder().decode(NativeAlignmentArchive.self, from: Data(contentsOf: $0)) }
             try JSONEncoder().encode(result).write(to: file, options: .atomic)
             exports = [record.video, record.folder.appendingPathComponent("frames.json"), record.folder.appendingPathComponent("capture-session.json"), file] + (alignmentFile.map { [$0] } ?? [])
-            openReview(record, alignment: archive)
+            if !desktopTake { openReview(record, alignment: archive) }
             status = captureFailure.map { $0 + "；已保存原片和逐帧索引" } ?? "原片和逐帧索引已保存；请选择撞线帧查看Timy3对应时间。"
             if let reason = archive?.invalidReason { status += "；" + reason }
             lifecycle.change(folder: record.folder, heatId: activeHeat, session: activeSession, state: "saved", note: "手机原片与帧索引已保存；电脑接收单独确认")
