@@ -3,6 +3,13 @@ import Foundation
 @main struct AlignmentBatch1 {
     static func main() throws {
         let now: Int64 = 40_000_000
+        let burst = (0..<800).map { i -> NativeSyncSample in
+            let t = now - Int64(800 - i) * 40_000
+            return NativeSyncSample(id: "burst-\(i)", proof: "test", t1: t, t2: t + 400, t3: t + 400, t4: t + 800)
+        }
+        let input = NativeClockMap.fitInput(burst, now: now)
+        precondition(input.count <= 120 && input.first?.id == "burst-0" && input.last?.id == "burst-799")
+        precondition(NativeClockMap.make(session: "dense", samples: input, now: now, epoch: "test")?.usable == true)
         let session = "session-1"
         let samples = (0..<5).map { index in
             NativeSyncSample(id: "proof-\(index)", proof: "synthetic", t1: now - 3_000, t2: now - 2_000,
