@@ -29,12 +29,39 @@ public partial class MainWindow
         finally{cameraBusy=false;Refresh();}
     }
 
+    private (string Session,string Heat,string Clip)? pendingReplay;
+
+    private void FollowRecording(Heat? heat,bool active,TimingHub.CaptureStatus? take)
+    {
+        // Only follow a take observed on this desk. Opening an old heat or returning
+        // manually to the camera must not replay an already confirmed recording.
+        if(!active || heat==null || !FinishVisible || fieldStatus==null ||
+           heat.SessionId!=fieldStatus.SessionId || take?.CaptureId is not {Length:>0} clip)
+        {
+            pendingReplay=null;
+            return;
+        }
+        var key=(heat.SessionId,heat.Id,clip);
+        if(take.State is "starting" or "recording" or "stopping" or "stop-requested" ||
+           take.State=="saved" && take.Upload?.State!="confirmed")
+        {
+            pendingReplay=key;
+            return;
+        }
+        if(take.State=="unknown")return;
+        bool open=pendingReplay==key && take.State=="saved" && take.Upload?.State=="confirmed";
+        pendingReplay=null;
+        if(open && !PhoneMonitor.IsReview)
+            _=PhoneMonitor.ShowModeAsync("review",heat.Id,clip);
+    }
+
     private void RefreshCamera(Heat? heat,bool visible)
     {
         var take=fieldStatus?.ActiveCapture;
         bool show=visible && !archiveViewer && !hub.DesktopPreview && VideoRace(heat) &&
             heat!.Id==fieldStatus?.ActiveHeatId && heat.State!=HeatState.Closed;
         bool integrated=visible && !archiveViewer && VideoRace(heat) && !hub.DesktopPreview;
+        FollowRecording(heat,show,take);
         SaveFinishFrame.Visibility=integrated?Visibility.Visible:Visibility.Collapsed;
         SaveFinishFrame.IsEnabled=integrated && PhoneMonitor.IsReview && PhoneMonitor.ViewedRecordingId!=null;
         DeskReview.Content=integrated?(heat!.OrderOnly?"回放判名次":"回放判成绩"):"录像回放";

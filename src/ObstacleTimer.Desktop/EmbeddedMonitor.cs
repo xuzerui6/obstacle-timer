@@ -142,14 +142,14 @@ public sealed class EmbeddedMonitor : UserControl, IDisposable
         if(frame.ValueKind!=JsonValueKind.Object)throw new InvalidOperationException("请暂停并定位本组录像后再保存截图");
         return (Convert.FromBase64String(frame.GetProperty("jpeg").GetString()!),frame.GetProperty("pts").GetInt64());
     }
-    private string desiredMode="live";private string? desiredHeat;
+    private string desiredMode="live";private string? desiredHeat,desiredClip;
     public async Task<bool> PickMemberAsync(string heat, string run)
     {
         if(browser?.CoreWebView2 == null || !active) return false;
         string args = JsonSerializer.Serialize(heat) + "," + JsonSerializer.Serialize(run);
         return await browser.ExecuteScriptAsync($"window.obstacleMonitor?.pickMember({args})") == "true";
     }
-    public async Task ShowModeAsync(string mode,string? heat){desiredMode=mode;desiredHeat=heat;await OpenAsync();await ApplyModeAsync();}
+    public async Task ShowModeAsync(string mode,string? heat,string? clip=null){desiredMode=mode;desiredHeat=heat;desiredClip=clip;await OpenAsync();await ApplyModeAsync();}
     private async Task ApplyModeAsync()
     {
         if (browser?.CoreWebView2 == null) return;
@@ -157,7 +157,7 @@ public sealed class EmbeddedMonitor : UserControl, IDisposable
         string heat = JsonSerializer.Serialize(desiredHeat ?? "");
         try
         {
-            await browser.ExecuteScriptAsync($"window.obstacleMonitor?.setRoster?.({rosterJson}); window.obstacleMonitor?.setDesk?.({JsonSerializer.Serialize(timingDesk)}); window.obstacleMonitor?.setPreviewPaused?.({JsonSerializer.Serialize(previewPaused)}); window.obstacleMonitor?.setMode({mode}); if ({mode} === 'review') window.obstacleMonitor?.setHeat({heat});");
+            await browser.ExecuteScriptAsync($"window.obstacleMonitor?.setRoster?.({rosterJson}); window.obstacleMonitor?.setDesk?.({JsonSerializer.Serialize(timingDesk)}); window.obstacleMonitor?.setPreviewPaused?.({JsonSerializer.Serialize(previewPaused)}); window.obstacleMonitor?.setMode({mode}); if ({mode} === 'review') window.obstacleMonitor?.setHeat({heat},{JsonSerializer.Serialize(desiredClip)});");
         }
         catch { }
     }

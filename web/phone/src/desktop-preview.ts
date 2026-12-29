@@ -92,7 +92,7 @@ function displayReplay(row:any){
  renderRoster();
  if(displayedSeconds!=null&&!original.seeking&&timing)showOriginalTime(displayedSeconds);
 }
-let monitorMode='live',hostActive=true,libraryLimit=50,libraryHeat='';
+let monitorMode='live',hostActive=true,libraryLimit=50,libraryHeat='',requestedClip='';
 const zeroButton=document.querySelector<HTMLButtonElement>('#set-video-zero')!,zeroStatus=document.querySelector('#video-zero-status')!,zeroHistory=document.querySelector('#video-zero-history')!,relativeClock=document.querySelector('#video-relative-time')!;
 const acceptOtherZero=document.querySelector<HTMLButtonElement>('#accept-other-zero')!;
 type ZeroRequest={requestId:string,framePtsUs:number,expectedVersion:number};
@@ -728,9 +728,12 @@ async function refreshRecordings(){
    const receipt=row.upload?`${uploadLabels[row.upload.state]??uploadLabels.unknown} · 回执 ${row.upload.confirmedFiles.length}/${row.upload.requiredFiles}${row.upload.queue?` · ${({queued:'排队',uploading:'上传中',paused:'已暂停'} as Record<string,string>)[row.upload.queue]??'队列未知'}`:''}`:row.videoComplete?'录像已收到':'等待录像回执';
    label.textContent=`${row.name}${row.replayHeatId?' · 历史录像（只读）':''} · ${new Date(row.createdUtc).toLocaleString()} · ${receipt}`;item.append(label);
    if(row.videoComplete&&row.url){const button=document.createElement('button');button.textContent='回放录像';button.onclick=()=>void openOriginal(row).catch(e=>{document.querySelector('#draft-status')!.textContent=`打开录像未完成：${e.message}`;});item.append(button);}if(!row.heatId&&!row.replayHeatId&&row.videoComplete){const link=document.createElement('button');link.textContent='选择组次';link.onclick=()=>void associateRecording(row);item.append(link);}recordings.append(item);}
-  if(libraryHeat&&monitorMode==='review'&&matches.length===1&&matches[0].videoComplete&&matches[0].url&&
-     matches[0].recordingId!==recordingId&&originalOpens.accepts(opening))await openOriginal(matches[0]);
-  if(!recordingId&&!draftRestoring){const last=await readDraft('__last').catch(()=>undefined);const row=matches.find((r:any)=>r.recordingId===last?.recordingId);if(row&&!row.replayHeatId&&!recordingId&&archiveRequests.accepts(request)&&originalOpens.accepts(opening))void openOriginal(row).catch(()=>{});}
+  const chosen=requestedClip?matches.find((r:any)=>r.recordingId===requestedClip):matches.length===1?matches[0]:undefined;
+  if(libraryHeat&&monitorMode==='review'&&chosen?.videoComplete&&chosen.url&&originalOpens.accepts(opening)){
+   requestedClip='';
+   if(chosen.recordingId!==recordingId)await openOriginal(chosen);
+  }
+  if(!requestedClip&&!recordingId&&!draftRestoring&&(monitorMode==='review'||!document.body.classList.contains('timing-desk'))){const last=await readDraft('__last').catch(()=>undefined);const row=matches.find((r:any)=>r.recordingId===last?.recordingId);if(row&&!row.replayHeatId&&!recordingId&&archiveRequests.accepts(request)&&originalOpens.accepts(opening))void openOriginal(row).catch(()=>{});}
  }catch{if(archiveRequests.accepts(request))recordingStatus.textContent='录像列表暂时无法更新，正在重试';}
 }
 let peerSince=0,lastVideoFrame=0,rtcFrameCallback:number|undefined,previewPaused=false;
@@ -932,7 +935,7 @@ function beginLive(){
 }
 function closeLive(){nativeActive=false;nativeImage.hidden=true;video.hidden=false;
  document.querySelector<HTMLCanvasElement>('#hfr-preview')!.hidden=true;closeHighFrameRate?.();closeHighFrameRate=undefined;highFrameActive=false;clearTimeout(retry);const old=ws;ws=undefined;old?.close();clearPeer();}
-function setMonitorMode(mode:string){if(mode!==monitorMode){selectionGeneration++;original.pause();}monitorMode=mode==='review'?'review':'live';
+function setMonitorMode(mode:string){if(mode==='live'){requestedClip='';originalOpens.next();}if(mode!==monitorMode){selectionGeneration++;original.pause();}monitorMode=mode==='review'?'review':'live';
  document.body.classList.toggle('review-mode',monitorMode==='review');
  clipMenu.hidden=monitorMode!=='review';
  document.querySelector<HTMLButtonElement>('#switch-live')!.hidden=clipMenu.hidden;
@@ -1063,7 +1066,8 @@ async function loadHeatFilter(){
   if(libraryHeat&&!heatFilter.value)await selectLibraryHeat('');
  }catch{recordingStatus.textContent='组次筛选暂不可用，录像仍可回放';}
 }
-async function selectLibraryHeat(id:string){
+async function selectLibraryHeat(id:string,clip?:string){
+ requestedClip=clip||'';
  if(document.body.classList.contains('timing-desk')){
   expandDeskHistory(false);
   document.body.classList.remove('desk-choose-clip');

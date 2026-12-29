@@ -120,7 +120,7 @@ public partial class MainWindow
         {
             if (heat.RecordingLive) return "录像中 · 末位过线后停录";
             if (!heat.RecordingStopped) return "首位过线前开启录像";
-            return scheduled ? "点回放判名次，按过线顺序点击选手。" : "选择选手和撞线帧，保存名次。";
+            return scheduled ? "按过线顺序点击选手。" : "选择选手和撞线帧，保存名次。";
         }
 
         if (heat?.OrderOnly == true && FinishVisible && !archiveViewer)
