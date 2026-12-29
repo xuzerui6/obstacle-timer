@@ -408,6 +408,7 @@
      </Border>
      <Grid Grid.Column="1"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
       <DockPanel Margin="0,0,0,4">
+       <Button x:Name="CameraAction" DockPanel.Dock="Right" Visibility="Collapsed" Content="开始录像" Click="CameraClick" Foreground="White" Background="#135CAA" Style="{StaticResource WorkspaceSecondaryButton}"/>
        <Button x:Name="DeskReconnect" DockPanel.Dock="Right" Content="重连画面" Click="ReloadMonitor" Style="{StaticResource WorkspaceSecondaryButton}"/>
        <Button DockPanel.Dock="Right" Content="录像回放" Click="OpenRecordingReview" Style="{StaticResource WorkspaceSecondaryButton}"/>
        <Button DockPanel.Dock="Right" Content="实时画面" Click="OpenLivePreview" Style="{StaticResource WorkspaceSecondaryButton}"/>

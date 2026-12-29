@@ -384,6 +384,7 @@ public partial class MainWindow : Window
     {
         var previousUpload=fieldStatus?.ActiveCapture?.Upload?.State;
         fieldStatus = state;
+        if(!refreshing)RefreshCamera(Current,FinishVisible);
         if(!refreshing && previousUpload!=state.ActiveCapture?.Upload?.State) RefreshWorkspaceOverview();
         ShowPhoneAlert(state);
             if (!archiveViewer && !finishDetails && state.ActiveCapture is {State:"saved", Upload.State:"confirmed", CaptureId:{} clip} &&

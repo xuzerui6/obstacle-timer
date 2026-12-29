@@ -12,6 +12,41 @@ public partial class MainWindow
     private bool FinishVisible => FinishDesk?.Visibility == Visibility.Visible && FieldTab?.IsSelected == true;
     private static bool VideoRace(Heat? h) => h?.Phase is HeatPhase.Knockout or HeatPhase.MixedTeam;
 
+    private bool cameraBusy;
+    private async void CameraClick(object sender,RoutedEventArgs e)
+    {
+        if(cameraBusy || Current is not {} heat || CameraAction.Tag is not ValueTuple<string,string?> target ||
+           target.Item1!=heat.Id || archiveViewer)return;
+        cameraBusy=true;
+        CameraAction.IsEnabled=false;
+        try
+        {
+            MessageLabel.Text="";
+            if(target.Item2==null)await PhoneMonitor.ShowModeAsync("live",heat.Id);
+            await hub.ControlCameraAsync(heat.Id,target.Item2);
+        }
+        catch(Exception ex){MessageLabel.Text=ex.Message;}
+        finally{cameraBusy=false;Refresh();}
+    }
+
+    private void RefreshCamera(Heat? heat,bool visible)
+    {
+        var take=fieldStatus?.ActiveCapture;
+        bool show=visible && !archiveViewer && !hub.DesktopPreview && VideoRace(heat) &&
+            heat!.Id==fieldStatus?.ActiveHeatId && heat.State!=HeatState.Closed;
+        CameraAction.Visibility=show?Visibility.Visible:Visibility.Collapsed;
+        if(!show || heat==null)return;
+        bool stop=take?.State is "recording" or "starting";
+        bool saved=take?.Upload?.State=="confirmed";
+        CameraAction.Content=take?.State switch {
+            "recording"=>"停止录像", "starting"=>"正在开录", "stopping" or "stop-requested"=>"正在保存",
+            "saved"=>saved?"已接收":"原片回传中", "failed"=>"重新录像", _=>"开始录像"};
+        CameraAction.Background=(System.Windows.Media.Brush)Application.Current.FindResource(stop?"StatusError":"StatusOk");
+        CameraAction.Tag=(heat.Id,stop?take?.CaptureId:null);
+        CameraAction.IsEnabled=!cameraBusy && hub.CameraReady(heat.Id) &&
+            (take?.State is "recording" or "failed" || take?.State=="unknown" && !heat.RecordingLive && !heat.RecordingStopped);
+    }
+
     private void ActivateViewer()
     {
         bool active = FinishVisible && !hub.DesktopPreview;
@@ -115,6 +150,7 @@ public partial class MainWindow
         bool visible = manualViewer || video && !finishDetails;
         FinishSwitch.Visibility = video || manualViewer ? Visibility.Visible : Visibility.Collapsed;
         FinishSwitch.Content = archiveViewer ? "返回历史" : !video ? "返回计时" : visible ? "名单与信号" : "返回判读";
+        RefreshCamera(heat,visible);
         FinishDesk.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         if (visible)
         {

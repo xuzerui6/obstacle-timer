@@ -451,6 +451,7 @@ public sealed partial class TimingHub : IAsyncDisposable
                     }
                     else if (type == "recordingStatus")
                         Mutate("recordingStatus", () => { Engine.RecordingUpdate(data.Deserialize<RecordingStatus>(Wire.Json)!, device); return true; });
+                    else if (type == "cameraReply") ReceiveCameraReply(data, device, peer);
                     else if (type == "nativeStatus") ReceiveNativeStatus(data, device, peer, receivedUs);
                     else if(type=="visionStatus")ReceiveVisionDiagnostic(data,device);
                     else if(type=="previewSignal")await ForwardPreview(data,device);
