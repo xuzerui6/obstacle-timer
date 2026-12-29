@@ -334,10 +334,15 @@ function updateFinishButton(){
  button.title=ref.reason||ref.label+' (G)';
 }
 let orderedRuns:string[]=[], orderKey='',orderSaving=false;
+function updateOrderProgress(){
+ const eligible=workspaceData.members.filter((r:any)=>!['Dns','Dnf','Dsq'].includes(r.status)).length;
+ document.querySelector('#heat-evidence')!.textContent='已选 '+orderedRuns.length+' / '+eligible+' 人';
+}
 function scheduledRoster(){
  const data=workspaceData;
  const key=recordingId+'-'+data.heatId+'-'+data.heatVersion;
  if(orderKey!==key){orderedRuns=[];orderKey=key;}
+ updateOrderProgress();
  const incomplete=()=>orderedRuns.length<2||orderedRuns.length+penalties.length!==data.members.length;
  const penalties=data.members.filter((r:any)=>['Dns','Dnf','Dsq'].includes(r.status)).map((r:any)=>r.runId);
  const add=(label:string,action:()=>void,disabled=false)=>{
@@ -348,10 +353,16 @@ function scheduledRoster(){
  for(const [i,r] of data.members.entries()){
   const rank=orderedRuns.indexOf(r.runId)+1;
   const penalty=penalties.includes(r.runId);
-  const button=add(r.bib+' · '+r.name+(penalty?'　'+r.status.toUpperCase():'')+(rank?'　 第 '+rank+' 名'+(data.advancing&&rank<=2?' · 拟晋级':''):''),()=>{
+  const button=add(r.bib+' · '+r.name+(penalty?'　'+r.status.toUpperCase():''),()=>{
    if(!orderedRuns.includes(r.runId))orderedRuns.push(r.runId);
    renderRoster();
   },rank>0||penalty);
+  if(rank){
+   const place=document.createElement('span');
+   place.className='pk-place';
+   place.textContent='第 '+rank+' 名'+(data.advancing&&rank<=2?' · 拟晋级':'');
+   button.append(place);
+  }
   button.dataset.runId=r.runId;
   button.style.borderLeft='6px solid '+['#dc3741','#119654','#3367dc','#eac324'][i];
   button.style.opacity='1';
@@ -359,7 +370,6 @@ function scheduledRoster(){
  }
  add('撤销',()=>{orderedRuns.pop();renderRoster();},!orderedRuns.length);
  add('重选',()=>{orderedRuns=[];renderRoster();},!orderedRuns.length);
- const message=document.createElement('p');
  const id=recordingId;
  add(orderSaving?'保存中…':data.advancing?'确认名次并晋级':'确认名次并继续',async()=>{
   if(orderSaving||id!==recordingId||data!==workspaceData||incomplete())return;
@@ -382,8 +392,7 @@ function scheduledRoster(){
    }
   }finally{orderSaving=false;}
  },incomplete()).classList.add('primary');
- message.textContent='按过线顺序点击有效完赛选手，确认后进入下一组。';
- roster.append(message);
+
 }
 function renderRoster(){
  updateFinishButton();
@@ -1015,7 +1024,8 @@ function renderAdoption(){
  if(groupReview){
   const todo=workspaceData.reviewList.filter((row:any)=>row.state==='待判').length;
   const unconfirmed=workspaceData.reviewList.filter((row:any)=>row.state==='待采用').length;
-  document.querySelector('#heat-evidence')!.textContent=`待判 ${todo} 人 · 待确认 ${unconfirmed} 人`;
+  if(workspaceData.scheduled)updateOrderProgress();
+  else document.querySelector('#heat-evidence')!.textContent=`待判 ${todo} 人 · 待确认 ${unconfirmed} 人`;
  }
  const body=document.querySelector('#manual-results')!;
  body.replaceChildren();
@@ -1141,6 +1151,10 @@ function layoutOriginal(seconds:number){
  appliedRotation=displayRotation(frameRotation(timing?.frames,pts),originalRotation);
  const size=rotatedSize(w,h,appliedRotation),stage=document.querySelector<HTMLElement>('#video-stage')!,surface=document.querySelector<HTMLElement>('#original-surface')!;
  stage.style.overflow=originalZoom>1?'auto':'hidden';
+ // Fit the unzoomed picture before allocating the remaining width to judging.
+ const fit=originalZoom===1 && stage.clientHeight ? Math.ceil(stage.clientHeight*size.width/size.height)+'px':'100%';
+ const picture=stage.parentElement!;
+ if(picture.style.getPropertyValue('--pk-fit')!==fit)picture.style.setProperty('--pk-fit',fit);
  const scale=Math.min(stage.clientWidth/size.width,stage.clientHeight/size.height)*originalZoom;
  surface.style.width=`${size.width*scale}px`;surface.style.height=`${size.height*scale}px`;
  original.style.width=`${w*scale}px`;original.style.height=`${h*scale}px`;original.style.transform=`translate(-50%,-50%) rotate(${appliedRotation}deg)`;original.dataset.rotation=String(appliedRotation);
