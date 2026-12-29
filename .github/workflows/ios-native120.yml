@@ -39,6 +39,34 @@ jobs:
         run: |
           swiftc mobile/ios/FinishCamera/MediaFrameIndex.swift mobile/ios/FinishCamera/NativeVideoEncoder.swift scripts/native120-tests/encoder/main.swift -o artifacts/native120-encoder-tests
           artifacts/native120-encoder-tests artifacts/native120/hfr-fixture
+      - name: Build unsigned iPhone app
+        run: |
+          xcodebuild -project mobile/ios/Native120Probe.xcodeproj -scheme Native120Probe -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath artifacts/ios-120 CODE_SIGNING_ALLOWED=NO build
+      - name: Package unsigned IPA for local signing
+        run: |
+          mkdir -p artifacts/native120/Payload
+          cp -R artifacts/ios-120/Build/Products/Release-iphoneos/Native120Probe.app artifacts/native120/Payload/
+          cd artifacts/native120
+          ditto -c -k --keepParent Payload Native120Probe-unsigned.ipa
+          shasum -a 256 Native120Probe-unsigned.ipa > SHA256.txt
+          printf '%s\n' 'UNSIGNED: sign using the same identity and update without uninstalling.' 'v0.5.17 build27: Verify WebRTC standby preview and 120fps recording separately.' 'Keep the app open and the existing Apple USB Ethernet link available. iOS trust, unlock and local-network permission remain user-controlled. USB cannot force-launch a terminated camera app.' 'Automatic reconnect preserves originals and marks interrupted clock evidence; it never moves an active recording to a different computer. Existing scores and fixed zero frames remain unchanged.' 'Real 120fps capture, physical plug/replug and a 10ms timing bound require separate device verification.' > READ-BEFORE-INSTALL.txt
+      - name: Preserve release symbols for crash diagnosis
+        run: |
+          DSYM=artifacts/ios-120/Build/Products/Release-iphoneos/Native120Probe.app.dSYM
+          xcrun dwarfdump --uuid "$DSYM"
+          xcrun llvm-objdump --macho --disassemble --demangle artifacts/ios-120/Build/Products/Release-iphoneos/Native120Probe.app/Native120Probe > artifacts/native120/disassembly.txt
+          ditto -c -k --keepParent "$DSYM" artifacts/native120/Native120Probe-symbols.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Native120Probe-unsigned
+          path: |
+            artifacts/native120/Native120Probe-unsigned.ipa
+            artifacts/native120/SHA256.txt
+            artifacts/native120/READ-BEFORE-INSTALL.txt
+            artifacts/native120/hfr-fixture/**
+            artifacts/native120/disassembly.txt
+            artifacts/native120/Native120Probe-symbols.zip
+          retention-days: 14
       - name: Verify adaptive portrait landscape and fullscreen UI
         # A cold simulator can take over 8 minutes before the first UI test starts.
         timeout-minutes: 20
@@ -58,32 +86,4 @@ jobs:
           path: |
             artifacts/native120-layout.xcresult
             artifacts/native120-layout-screenshots/**
-          retention-days: 14
-      - name: Build unsigned iPhone app
-        run: |
-          xcodebuild -project mobile/ios/Native120Probe.xcodeproj -scheme Native120Probe -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath artifacts/ios-120 CODE_SIGNING_ALLOWED=NO build
-      - name: Package unsigned IPA for local signing
-        run: |
-          mkdir -p artifacts/native120/Payload
-          cp -R artifacts/ios-120/Build/Products/Release-iphoneos/Native120Probe.app artifacts/native120/Payload/
-          cd artifacts/native120
-          ditto -c -k --keepParent Payload Native120Probe-unsigned.ipa
-          shasum -a 256 Native120Probe-unsigned.ipa > SHA256.txt
-          printf '%s\n' 'UNSIGNED: sign using the same identity and update without uninstalling.' 'v0.5.16 build26: Verify first-frame cadence and camera drop diagnostics on device.' 'Keep the app open and the existing Apple USB Ethernet link available. iOS trust, unlock and local-network permission remain user-controlled. USB cannot force-launch a terminated camera app.' 'Automatic reconnect preserves originals and marks interrupted clock evidence; it never moves an active recording to a different computer. Existing scores and fixed zero frames remain unchanged.' 'Real 120fps capture, physical plug/replug and a 10ms timing bound require separate device verification.' > READ-BEFORE-INSTALL.txt
-      - name: Preserve release symbols for crash diagnosis
-        run: |
-          DSYM=artifacts/ios-120/Build/Products/Release-iphoneos/Native120Probe.app.dSYM
-          xcrun dwarfdump --uuid "$DSYM"
-          xcrun llvm-objdump --macho --disassemble --demangle artifacts/ios-120/Build/Products/Release-iphoneos/Native120Probe.app/Native120Probe > artifacts/native120/disassembly.txt
-          ditto -c -k --keepParent "$DSYM" artifacts/native120/Native120Probe-symbols.zip
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Native120Probe-unsigned
-          path: |
-            artifacts/native120/Native120Probe-unsigned.ipa
-            artifacts/native120/SHA256.txt
-            artifacts/native120/READ-BEFORE-INSTALL.txt
-            artifacts/native120/hfr-fixture/**
-            artifacts/native120/disassembly.txt
-            artifacts/native120/Native120Probe-symbols.zip
           retention-days: 14

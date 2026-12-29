@@ -98,6 +98,14 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     let session = AVCaptureSession()
     private let queue = DispatchQueue(label: "finish.camera.capture", qos: .userInitiated)
     private var previewEnabled = false
+    // Own the sink on the capture queue. No network or encoder waits on this queue.
+    typealias PreviewSink = (CVPixelBuffer, Int, Int64) -> Void
+    private var previewSink: PreviewSink?
+    private var lastPreviewUs: Int64 = 0
+    private weak var standbyOutput: AVCaptureVideoDataOutput?
+    func setPreviewSink(_ sink: PreviewSink?) {
+        queue.async { self.previewSink = sink; self.lastPreviewUs = 0 }
+    }
     private var captureGeneration = 0
     private var encoder: NativeVideoEncoder?
     private var pendingEncodes = 0
@@ -213,7 +221,15 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                 return
             }
             self.session.addInput(input)
-            if self.session.canSetSessionPreset(.hd1920x1080) { self.session.sessionPreset = .hd1920x1080 }
+            if self.session.canSetSessionPreset(.hd1280x720) { self.session.sessionPreset = .hd1280x720 }
+            let output = AVCaptureVideoDataOutput()
+            output.alwaysDiscardsLateVideoFrames = true
+            output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange]
+            if self.session.canAddOutput(output) {
+                self.session.addOutput(output)
+                self.standbyOutput = output
+                output.setSampleBufferDelegate(self, queue: self.queue)
+            }
             self.session.commitConfiguration()
             self.standby = true
             self.session.startRunning()
@@ -344,8 +360,13 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         DispatchQueue.main.async { self.recording = false; self.onError?(reason) }
     }
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
-        guard writing, let mode = mode, let writer = writer, CMSampleBufferDataIsReady(sampleBuffer), let image = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        guard CMSampleBufferDataIsReady(sampleBuffer), let image = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         let arrivalUs = monoUs()
+        if output === standbyOutput {
+            if standby && !writing { offerPreview(image, connection, arrivalUs) }
+            return
+        }
+        guard writing, let mode = mode, let writer = writer else { return }
         observeCamera(mode, connection: connection)
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         guard let ptsUs = MediaFrameIndex.microseconds(pts) else { reportFailure("相机帧时间戳无效，已保留原片"); return }
@@ -391,6 +412,13 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                 }
             }
         if code != noErr { pendingEncodes -= 1; dropped += 1 }
+        else if pendingEncodes <= 2 { offerPreview(image, connection, arrivalUs) }
+    }
+    private func offerPreview(_ image: CVPixelBuffer, _ connection: AVCaptureConnection, _ now: Int64) {
+        guard let sink = previewSink, now - lastPreviewUs >= 32_000 else { return }
+        lastPreviewUs = now
+        let degrees = NativeVideoEncoder.displayRotation(capture: connection.videoOrientation.rawValue, display: displayOrientation.rawValue)
+        sink(image, degrees, now)
     }
     private func appendEncoded(_ sample: CMSampleBuffer, clientUs: Int64, mode: CaptureMode, writer: AVAssetWriter, rotation: Int, line: Double) {
         guard !muxFailed else { return }
@@ -432,6 +460,7 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         DispatchQueue.main.async { onCadence(acquisition, written) }
     }
     func captureOutput(_ output: AVCaptureOutput, didDrop sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        guard writing, output !== standbyOutput else { return }
         dropped += 1; cameraDrops += 1
         let reason = CMGetAttachment(sampleBuffer, key: kCMSampleBufferAttachmentKey_DroppedFrameReason,
                                      attachmentModeOut: nil) as? String ?? "unknown"

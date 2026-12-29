@@ -77,6 +77,11 @@ struct NativeQueueEntry: Codable, Equatable {
     private var usbTransport: URLSession?
     private var lastUsbCheckUs: Int64 = 0
     private var credentials: NativeCredentials?
+    var onPreviewSignal: (([String: Any]) -> Void)?
+    func sendPreview(_ data: [String: Any]) {
+        guard let ws = socket, let bytes = try? JSONSerialization.data(withJSONObject: ["type":"previewSignal", "data":data]) else { return }
+        ws.send(.string(String(decoding: bytes, as: UTF8.self))) { _ in }
+    }
     private var socket: URLSessionWebSocketTask?
     private var receiving: Task<Void, Never>?, maintenance: Task<Void, Never>?, burst: Task<Void, Never>?
     private var polling: Task<Void, Never>?, evidenceTimer: Task<Void, Never>?
@@ -339,6 +344,8 @@ struct NativeQueueEntry: Codable, Equatable {
         let data = try JSONSerialization.data(withJSONObject: body)
         defer { updateReadiness(now: monoUs()) }
         switch envelope.type {
+        case "previewSignal":
+            if let signal = body as? [String: Any] { onPreviewSignal?(signal) }
         case "state":
             let state = try decoder.decode(NativeState.self, from: data)
             if let usb = credentials?.usb, usb.sessionId != state.sessionId {

@@ -31,6 +31,7 @@ private enum NativeCapturePhase: Equatable {
         return layer.isPreviewing
     }
     let link = NativeTimyLink()
+    private lazy var preview = NativeRTCPreview(capture: capture) { [weak self] signal in self?.link.sendPreview(signal) }
     lazy var uploader = NativeOriginalUploader(link: link)
     lazy var lifecycle = NativeCaptureLifecycle(link: link)
     @Published var replayBasis = "尚未固定片段0秒；回放先显示历史映射预览（估算）"
@@ -112,8 +113,9 @@ private enum NativeCapturePhase: Equatable {
         link.$connected.removeDuplicates().filter { $0 }.sink { [weak self] _ in
             Task { await self?.uploader.recover() }
         }.store(in: &observations)
-        link.$previewWanted.sink { [weak self] in self?.capture.setPreviewEnabled($0) }.store(in: &observations)
-        capture.onStream = { [weak self] bytes, key in Task { @MainActor in self?.link.publishStream(bytes, key: key) } }
+        link.onPreviewSignal = { [weak self] message in self?.preview.receive(message) }
+        link.$connected.dropFirst().filter { !$0 }.sink { [weak self] _ in self?.preview.close() }.store(in: &observations)
+        $finishLine.sink { [weak self] value in self?.preview.finishLine = value }.store(in: &observations)
         link.$stopCaptureIds.sink { [weak self] ids in
             guard let self, let folder = self.activeFolder, ids.contains(folder.lastPathComponent), self.canStop else { return }
             self.stop()
@@ -492,7 +494,8 @@ struct Native120Screen: View {
     private var standbyDevice: AVCaptureDevice? {
         guard scenePhase == .active, !model.layoutPreview, !model.captureInProgress,
               !model.showScanner, !model.showExport, !model.reviewing else { return nil }
-        return model.selectedMode?.device
+        guard !model.preparing, AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { return nil }
+        return model.selectedMode?.device ?? AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
     }
     // Start on first appearance as well as device changes. A running session
     // alone is not proof that the attached preview layer is displaying frames.
