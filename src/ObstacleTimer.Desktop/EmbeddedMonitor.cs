@@ -14,7 +14,7 @@ namespace ObstacleTimer.Desktop;
 public sealed class EmbeddedMonitor : UserControl, IDisposable
 {
     private readonly Grid layout=new();
-    private readonly DockPanel summary = new() { LastChildFill = true, Background = Brushes.DarkSlateGray, Visibility = Visibility.Collapsed };
+    private readonly DockPanel summary = new() { LastChildFill = true, Background = new SolidColorBrush(Color.FromRgb(16,46,80)), Visibility = Visibility.Collapsed };
     private readonly TextBlock summaryText = new()
     {
         Foreground = Brushes.White, TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis,

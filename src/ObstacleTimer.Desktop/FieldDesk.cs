@@ -133,7 +133,7 @@ public partial class MainWindow
             var a=roster.GetValueOrDefault(starts[i]);
             bool next=lines.Count==0;
             lines.Add(new((i%perRound+1).ToString(),a?.Bib??"—",a?.Name??"名单缺失",a?.Team??"—",
-                next?"下一位":"待出发",next?"#0053B5":"#445D76"));
+                next?"下一位":"待出发",next?"#075BB7":"#475F78"));
         }
         UpdateRows(StartOrder,lines.ToArray());
         string key=$"{d?.Name}/{index}/{heat?.Id}";
@@ -167,18 +167,18 @@ public partial class MainWindow
             .Select(f=>new SignalLine(h.Id,f.Id,h.Name,TimeOfDay(f.Impulse.DeviceTimeUs),
                 f.Ignored?"已标记误触":f.Issue.Length>0?"待核验":"待匹配",
                 f.Ignored?"保留原始记录，不计入成绩":f.Issue.Length>0?f.Issue:"尚未关联成绩，请核对终点信号",
-                f.Ignored?"#A12620":"#854400"))).ToArray();
+                f.Ignored?"#B12736":"#914700"))).ToArray();
         var raw=hub.UnlinkedTimingSignals();
         int pending=signals.Count(x=>x.Status!="已标记误触");
         int ignored=signals.Length-pending;
         signals=signals.Concat(raw.Select(x=>new SignalLine("",x.EventId,"全场未关联",
-            TimeOfDay(x.DeviceTimeUs),x.Channel+" 未关联","未计入成绩，仅供查验","#854400"))).ToArray();
+            TimeOfDay(x.DeviceTimeUs),x.Channel+" 未关联","未计入成绩，仅供查验","#914700"))).ToArray();
         var selected=DeskSignals.SelectedItem as SignalLine;
         if(UpdateRows(DeskSignals,signals))
             DeskSignals.SelectedItem=signals.FirstOrDefault(x=>selected!=null&&x.Id==selected.Id&&x.HeatId==selected.HeatId);
         SignalHeight.Height=new GridLength(signals.Length==0?78:signals.Length==1?112:138);
         SignalCount.Text=$"误触 {ignored}     待处理 {pending}     全场未关联 {raw.Length}";
-        SignalCount.Foreground=signals.Length==0?Brushes.SlateGray:Brushes.Firebrick;
+        SignalCount.Foreground=signals.Length==0?(System.Windows.Media.Brush)Application.Current.FindResource("StatusIdle"):(System.Windows.Media.Brush)Application.Current.FindResource("StatusError");
         SignalsEmpty.Visibility=signals.Length==0?Visibility.Visible:Visibility.Collapsed;
         DeskSignals.Visibility=signals.Length==0?Visibility.Collapsed:Visibility.Visible;
     }

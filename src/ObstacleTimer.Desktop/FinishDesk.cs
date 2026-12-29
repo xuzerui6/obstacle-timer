@@ -85,13 +85,13 @@ public partial class MainWindow
         string notice = heat.State == HeatState.Closed ? "本组已结束" : "";
         if (division!=null && match!=null)
             notice = RoundSummary(division,match).Notice;
-        RoundNotice.Background=System.Windows.Media.Brushes.DarkGreen;
+        RoundNotice.Background=(System.Windows.Media.Brush)Application.Current.FindResource("StatusOk");
         RoundNoticeText.Text = notice;
         RoundNotice.Visibility = notice.Length>0 ? Visibility.Visible : Visibility.Collapsed;
         FinishTitle.Text = heat.State==HeatState.Closed ? "已确认名次" :
             heat.RecordingLive ? "●  录像中" : !heat.RecordingStopped ? "等待开录" :
             fieldStatus?.ActiveCapture?.Upload?.State=="confirmed" ? "待判名次" : "等待原片";
-        FinishTitle.Foreground = heat.RecordingLive ? System.Windows.Media.Brushes.Firebrick :
+        FinishTitle.Foreground = heat.RecordingLive ? (System.Windows.Media.Brush)Application.Current.FindResource("StatusError") :
             (System.Windows.Media.Brush)FindResource("WorkspaceInstrument");
     }
 
@@ -130,7 +130,7 @@ public partial class MainWindow
                 RoundNotice.Visibility=unstable ? Visibility.Visible : Visibility.Collapsed;
                 if(unstable)
                 {
-                    RoundNotice.Background=System.Windows.Media.Brushes.DarkRed;
+                    RoundNotice.Background=(System.Windows.Media.Brush)Application.Current.FindResource("StatusError");
                     RoundNoticeText.Text="对时未就绪";
                     int stops=heat!.Finishes.Count(f=>!f.Ignored);
                     FinishTitle.Text=$"Timy3 终点 {stops} / {heat.RunIds.Count}";

@@ -251,8 +251,8 @@ public partial class MainWindow : Window
             static void DeviceState(TextBlock label, string value, bool connected)
             {
                 SetWorkspaceText(label, value);
-                label.Foreground = connected && value != "模拟" ? System.Windows.Media.Brushes.SeaGreen :
-                    value is "未连接" or "未知" or "模拟" ? System.Windows.Media.Brushes.SlateGray : System.Windows.Media.Brushes.SaddleBrown;
+                label.Foreground = connected && value != "模拟" ? (System.Windows.Media.Brush)Application.Current.FindResource("StatusOk") :
+                    value is "未连接" or "未知" or "模拟" ? (System.Windows.Media.Brush)Application.Current.FindResource("StatusIdle") : (System.Windows.Media.Brush)Application.Current.FindResource("StatusPending");
             }
             DeviceState(UsbStatus, hub.Simulation || hub.DesktopPreview ? "模拟" : state.TimyOnline ? "已连接" : "未连接", state.TimyOnline);
             DeviceState(PhoneUsbAutoStatus, state.PhoneOnline ? "已连接" : state.LostPhone && hub.UsbConnectionHint == "未连接" ? "已断开" : hub.UsbConnectionHint, state.PhoneOnline);
@@ -368,7 +368,7 @@ public partial class MainWindow : Window
         }
         var upload=take?.Upload;
         bool failed=take?.State=="failed";
-        PhoneAlert.Background=offline || failed ? System.Windows.Media.Brushes.Firebrick : System.Windows.Media.Brushes.DarkGoldenrod;
+        PhoneAlert.Background=offline || failed ? (System.Windows.Media.Brush)Application.Current.FindResource("StatusError") : (System.Windows.Media.Brush)Application.Current.FindResource("StatusPending");
         PhoneAlertTitle.Text=offline ? "终点手机已断开" : failed ? "录像需要核查" : "手机已重连 · 录像待确认";
         PhoneAlertDetail.Text=offline ? "请检查 USB 线，解锁手机并保持录像 App 在前台。正在录像时请勿退出 App。"
             : failed ? "请在手机检查原片和补传状态，保留原片。"
@@ -684,11 +684,11 @@ public partial class MainWindow : Window
         {
             var athlete=hub.AddAthlete(BibInput.Text,NameInput.Text,TeamInput.Text);
             AthleteEntryStatus.Text=$"{athlete.Bib}号 · {athlete.Name} 已添加";
-            AthleteEntryStatus.Foreground=System.Windows.Media.Brushes.DarkGreen;
+            AthleteEntryStatus.Foreground=(System.Windows.Media.Brush)Application.Current.FindResource("StatusOk");
             NameInput.Clear();int next=1;var used=hub.Snapshot().GetProperty("athletes").Deserialize<List<Athlete>>(Wire.Json)!.Select(a=>a.Bib).ToHashSet();
             while(used.Contains(next.ToString()))next++;BibInput.Text=next.ToString();NameInput.Focus();
         }
-        catch(Exception error){AthleteEntryStatus.Text=error.Message;AthleteEntryStatus.Foreground=System.Windows.Media.Brushes.DarkRed;throw;}
+        catch(Exception error){AthleteEntryStatus.Text=error.Message;AthleteEntryStatus.Foreground=(System.Windows.Media.Brush)Application.Current.FindResource("StatusError");throw;}
     });
     private void PrepareGroup(object s, RoutedEventArgs e) => Act(() => { selectedHeat = hub.PrepareHeat(picks.Where(p => p.Selected).Select(p => p.Athlete.Id).ToArray(), HeatName.Text,
         new TimingProfile(((PrecisionChoice)PrecisionList.SelectedItem).Unit, ((RoundingChoice)RoundingList.SelectedItem).Mode, ProfileConfirmed.IsChecked == true),
@@ -809,9 +809,9 @@ public partial class MainWindow : Window
         var cloud=hub.Cloud;
         var state=cloud?.Status ?? cloudIdle;
         CloudSummary.Text="微信观赛 · "+state;
-        CloudSummary.Foreground=state=="已同步" ? System.Windows.Media.Brushes.SeaGreen :
+        CloudSummary.Foreground=state=="已同步" ? (System.Windows.Media.Brush)Application.Current.FindResource("StatusOk") :
             state is "未开启" or "已暂停" or "同步中" or "正在连接" or "恢复中" ?
-            System.Windows.Media.Brushes.SlateGray : System.Windows.Media.Brushes.Firebrick;
+            (System.Windows.Media.Brush)Application.Current.FindResource("StatusIdle") : (System.Windows.Media.Brush)Application.Current.FindResource("StatusError");
         CloudDetail.Text=cloud?.LastAck is {} time ? $"上次成功 {time.LocalDateTime:HH:mm:ss}" :
             cloud!=null ? "等待首次上传" : "二维码";
         CloudStatusButton.ToolTip=cloud==null ? "微信扫码观赛" : "观赛二维码 · 同步管理";

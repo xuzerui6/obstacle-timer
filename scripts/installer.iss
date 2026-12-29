@@ -1,6 +1,6 @@
-#define MyAppVersion "0.7.29"
+#define MyAppVersion "0.7.30"
 #ifndef AppSource
-  #define AppSource "..\artifacts\windows-0.7.29"
+  #define AppSource "..\artifacts\windows-0.7.30"
 #endif
 [Setup]
 AppId={{AF1EF518-75A5-4A64-A41A-15B41565016D}
@@ -10,7 +10,7 @@ AppPublisher=Obstacle Timer
 DefaultDirName={localappdata}\Programs\ObstacleTimer
 DefaultGroupName=Obstacle Timer
 OutputDir=..\artifacts
-OutputBaseFilename=ObstacleTimer-Setup-0.7.29-win-x64
+OutputBaseFilename=ObstacleTimer-Setup-0.7.30-win-x64
 Compression=lzma2
 SolidCompression=yes
 PrivilegesRequired=lowest
@@ -18,7 +18,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
 SetupIconFile=..\src\ObstacleTimer.Desktop\ObstacleTimer.ico
-VersionInfoVersion=0.7.29.0
+VersionInfoVersion=0.7.30.0
 UninstallDisplayIcon={app}\ObstacleTimer.exe
 CloseApplications=no
 RestartApplications=no

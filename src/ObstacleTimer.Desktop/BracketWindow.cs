@@ -57,7 +57,7 @@ public partial class MainWindow
 public sealed class BracketWindow : Window
 {
     private const double Card = 284, Gap = 34, Step = 142, Head = 94, Pad = 18;
-    private const string Navy = "#12243C", Blue = "#164FC3", Green = "#087454", Muted = "#526783";
+    private const string Navy = "#102E50", Blue = "#075BB7", Green = "#006849", Muted = "#475F78";
     private static readonly string[] Colors = ["#DA3546","#159568","#2863D4","#E2AC0B"];
     private static readonly string[] Vests = ["红","绿","蓝","黄"];
     private readonly Canvas chart = new()
@@ -80,9 +80,9 @@ public sealed class BracketWindow : Window
     private readonly DataGrid standingsGrid = new()
     {
         AutoGenerateColumns=true, Background=Brushes.White, RowBackground=Brushes.White, Foreground=Brush(Navy),
-        HorizontalGridLinesBrush=Brush("#DEE6F1"), IsReadOnly=true, CanUserSortColumns=false, CanUserReorderColumns=false,
+        HorizontalGridLinesBrush=Brush("#E2EAF2"), IsReadOnly=true, CanUserSortColumns=false, CanUserReorderColumns=false,
         HeadersVisibility=DataGridHeadersVisibility.Column, GridLinesVisibility=DataGridGridLinesVisibility.Horizontal,
-        AlternatingRowBackground=Brush("#F3F7FC"), RowHeight=34, ColumnHeaderHeight=36,
+        AlternatingRowBackground=Brush("#F5F8FC"), RowHeight=34, ColumnHeaderHeight=36,
         ColumnWidth=new DataGridLength(1,DataGridLengthUnitType.Star), MinColumnWidth=105,
         FontSize=14, Margin=new Thickness(14)
     };
@@ -97,7 +97,7 @@ public sealed class BracketWindow : Window
         Width = Math.Min(1400,SystemParameters.WorkArea.Width);
         Height = Math.Min(940,SystemParameters.WorkArea.Height);
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Background = Brush("#F1F5FB");
+        Background = Brush("#EEF3F8");
         Foreground = Brush(Navy);
         FontFamily = new FontFamily("Microsoft YaHei UI");
         UseLayoutRounding = true;
@@ -109,7 +109,7 @@ public sealed class BracketWindow : Window
         {
             var button = new Button { Content = label, Padding = new Thickness(12,6,12,6),
                 Margin = new Thickness(0,2,6,2), Background = Brushes.White, Foreground = Brush(Navy),
-                BorderBrush = Brush("#CDD8E7"), BorderThickness = new Thickness(1) };
+                BorderBrush = Brush("#CBDAE8"), BorderThickness = new Thickness(1) };
             button.Click += (_,_) => action();
             tools.Children.Add(button);
             return button;
@@ -135,7 +135,7 @@ public sealed class BracketWindow : Window
         {
             var dialog = new Window { Owner=this, Title=divisionName+" · 最终排名", Content=standingsGrid,
                 Width=Math.Min(1120,SystemParameters.WorkArea.Width), Height=Math.Min(800,SystemParameters.WorkArea.Height),
-                WindowStartupLocation=WindowStartupLocation.CenterOwner, Background=Brush("#F1F5FB") };
+                WindowStartupLocation=WindowStartupLocation.CenterOwner, Background=Brush("#EEF3F8") };
             dialog.KeyDown += (_,e) => { if (e.Key==Key.Escape) dialog.Close(); };
             dialog.Closed += (_,_) => dialog.Content=null;
             dialog.ShowDialog();
@@ -249,7 +249,7 @@ public sealed class BracketWindow : Window
         }
         void Person(double x,double y,string? id,string hint,string mark,bool advance,int vest=-1)
         {
-            Box(x+2,y,Card-4,28,advance?"#E2F6ED":"#FFFFFF");
+            Box(x+2,y,Card-4,28,advance?"#E0F5EC":"#FFFFFF");
             if(vest>=0)Box(x+8,y+7,8,14,Colors[vest],null,2);
             if(id==null){Label(hint,x+23,y+4,240,Muted);return;}
             var a=people[id];
@@ -357,7 +357,7 @@ public sealed class BracketWindow : Window
         {
             Label("● 当前组",chart.Width-Pad-256,40,80,Blue,true);
             Label(smallFinal?"● 晋级 / 大决赛":"● 晋级",chart.Width-Pad-179,40,108,Green,true);
-            if(smallFinal) Label("● 小决赛",chart.Width-Pad-68,40,68,"#A94B05",true);
+            if(smallFinal) Label("● 小决赛",chart.Width-Pad-68,40,68,"#914700",true);
         }
         double Center(int level,int index) => Head + ((index+0.5)*(1<<level))*Step;
         Match? Find(int size,int index) => d.Matches.FirstOrDefault(m=>m.Size==size && m.Number==index+1);
@@ -380,7 +380,7 @@ public sealed class BracketWindow : Window
                 bool done = match?.Order.Length>0;
                 bool current = match!=null && match==active;
                 bool small = twoFinals && i==0;
-                const string bronze = "#A94B05";
+                const string bronze = "#914700";
                 double center = twoFinals ? middle + (small ? finalGap : -finalGap) : Center(level,i);
                 if (size==8 && smallFinal)
                 {
@@ -401,7 +401,7 @@ public sealed class BracketWindow : Window
                 }
                 double top = center-63;
                 if(current) activeCenter=new Point(x+Card/2,center);
-                Box(x,top,Card,126,current?Blue:"#F6F8FC",current?Blue:"#CBD6E6",6);
+                Box(x,top,Card,126,current?Blue:"#F5F8FC",current?Blue:"#CBDAE8",6);
                 Label(twoFinals?(small?"小决赛":"大决赛"):size==4?"决赛":$"第 {i+1} 组",x+10,top+4,66,current?"#FFFFFF":Navy,true);
                 Label(done?"已确认":current?"当前组":match!=null?"待比赛":"待晋级",x+83,top+4,110,
                     done?Green:current?"#FFFFFF":Muted,true);
@@ -418,7 +418,7 @@ public sealed class BracketWindow : Window
                         small && level==1 && template[row/2][2+row%2]>entrants;
                     if(vacant)
                     {
-                        Box(x+2,y,Card-4,23,"#F6F8FC");
+                        Box(x+2,y,Card-4,23,"#F5F8FC");
                         Label("空位",x+48,y+2,180,Muted);
                         continue;
                     }
@@ -438,7 +438,7 @@ public sealed class BracketWindow : Window
                     }
                     bool advanced = done && size>4 && row<2;
                     bool consolation = done && size==8 && smallFinal && row>=2;
-                    Box(x+2,y,Card-4,23,advanced?"#E2F6ED":consolation?"#FFF1E2":"#FFFFFF");
+                    Box(x+2,y,Card-4,23,advanced?"#E0F5EC":consolation?"#FFF0DA":"#FFFFFF");
                     if (match!=null || level==0)
                     {
                         Box(x+6,y+2,38,19,Colors[vest],null,3);

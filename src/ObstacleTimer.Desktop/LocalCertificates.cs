@@ -75,7 +75,7 @@ public sealed class LocalCertificates : IDisposable
         host = IPAddress.TryParse(host, out var address) ? address.ToString() : "localhost";
         return """
         <!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-        <title>连接终点相机</title><style>body{margin:0;background:#0b141c;color:#eff6f8;font:16px/1.8 system-ui,sans-serif}main{max-width:560px;margin:36px auto;padding:24px}h1{font-size:28px}h2{font-size:19px;margin-top:28px}p{color:#a9bbc9}a{display:inline-block;padding:12px 18px;border-radius:8px;background:#c0f069;color:#122114;text-decoration:none;margin:6px 4px 6px 0}small{color:#e6c788}details{border-top:1px solid #314552;padding:16px 0}</style>
+        <title>连接终点相机</title><style>body{margin:0;background:#0D2036;color:#F2F7FF;font:16px/1.8 system-ui,sans-serif}main{max-width:560px;margin:36px auto;padding:24px}h1{font-size:28px}h2{font-size:19px;margin-top:28px}p{color:#C5D9EF}a{display:inline-block;padding:12px 18px;border-radius:8px;background:#FFCF45;color:#102E50;text-decoration:none;margin:6px 4px 6px 0}small{color:#FFD593}details{border-top:1px solid #466784;padding:16px 0}</style>
         <main><h1>连接终点相机</h1><p>手机不需要安装 App。首次连接这台电脑，需要信任本机 HTTPS 证书，浏览器才可使用摄像头。</p>
         <h2>1. 安装这台电脑的证书</h2><a href="/camera-ca.mobileconfig">苹果：下载证书描述文件</a><a href="/camera-ca.cer">安卓：下载 CA 证书</a>
         <details open><summary>苹果设置步骤</summary><p>下载后，在「设置 → 通用 → VPN 与设备管理」安装描述文件；再到「设置 → 通用 → 关于本机 → 证书信任设置」，为 Obstacle Timer Local Camera CA 开启完全信任。</p></details>

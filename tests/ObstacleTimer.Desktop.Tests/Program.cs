@@ -630,6 +630,20 @@ internal static class Program
         var refresh=typeof(MainWindow).GetMethod("Refresh",BindingFlags.NonPublic|BindingFlags.Instance)!;
         void Refresh(){refresh.Invoke(window,null);Pump();}
         try{
+            static double Luminance(Brush brush)
+            {
+                var c=((SolidColorBrush)brush).Color;
+                static double Linear(double channel) => channel<=0.04045 ? channel/12.92 : Math.Pow((channel+0.055)/1.055,2.4);
+                return 0.2126*Linear(c.R/255d)+0.7152*Linear(c.G/255d)+0.0722*Linear(c.B/255d);
+            }
+            Brush Palette(string name) => (Brush)window.FindResource(name);
+            void Contrast(Brush light, Brush dark, string name) =>
+                Check((Luminance(light)+0.05)/(Luminance(dark)+0.05)>=4.5,"text contrast "+name);
+            foreach(string key in new[]{"StatusOk","StatusPending","StatusError","StatusIdle","WorkspaceMuted","WorkspaceInk"})
+                Contrast(Palette("WorkspacePaper"),Palette(key),key);
+            Contrast(Brushes.White,Palette("WorkspaceBlue"),"primary action");
+            Contrast(Palette("RaceGold"),Palette("WorkspaceInstrument"),"running time");
+            Contrast(Palette("TimingConfirmedSurface"),Palette("TimingConfirmedInk"),"confirmed time");
             Check(app.GetType()==typeof(Application)&&ReferenceEquals(app.MainWindow,window),"native regression startup never creates a production server, USB bridge or real-data window");
             Check(LiveRaceClock.Format(62_345_678)=="01:02.34"&&LiveRaceClock.Format(3_723_450_000)=="01:02:03.45","live clock formats hundredths and hours without wrapping");
             Check(new LiveRaceClock().Read(h,"different-session",clockNow).Text=="—","restart does not invent live elapsed from a previous clock session");

@@ -84,7 +84,7 @@ public partial class MainWindow
     private CompetitionInformation? PromptForNewCompetition()
     {
         var editor = new CompetitionEditor();
-        var validation = new TextBlock { Foreground = System.Windows.Media.Brushes.DarkRed, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
+        var validation = new TextBlock { Foreground = (System.Windows.Media.Brush)Application.Current.FindResource("StatusError"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
         var cancel = new Button { Content = "取消", IsCancel = true, Style = (Style)FindResource("WorkspaceSecondaryButton") };
         var save = new Button { Content = "创建并打开", IsDefault = true };
         var footer = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
