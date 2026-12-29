@@ -1,7 +1,7 @@
 'use strict'
 const remote=location.protocol==='https:'
 const $ = id => document.getElementById(id)
-const tabs = ['现场','出发名单','成绩','晋级树']
+const tabs = ['现场','出发名单','成绩','对阵图']
 const icons = ['M4 4v16h16 M8 15l4-6 4 3 5-9','M8 5h13M8 12h13M8 19h13M8 5h13M3 5h1M3 12h1M3 19h1','M3 20h18V10h-6V4H9v10H3zM9 14v6','M2 4h6v7h8V4h6M2 20h6v-9m8 0v9h6']
 const node = (tag, text, cls) => {
   const e = document.createElement(tag)
@@ -104,7 +104,7 @@ function bracket(f,page){
     return
   }
   const panels=f.matches
-  if(!panels.length){page.append(node('section','确认晋级名单后显示对阵','empty'));return}
+  if(!panels.length){page.append(node('section','确认晋级名单后显示对阵图','empty'));return}
   const size=Number(panels[0].title.match(/^(32|16|8)进/)?.[1])
   const qhr=panels[0].title.startsWith('QHR')
   const rounds=[]
@@ -142,7 +142,7 @@ function bracket(f,page){
     roundChoice=heatChoice=highlighted=undefined
     $('query').value=''
   })
-  toggle('对阵树',!heatView,()=>{heatView=false;roundChoice=undefined})
+  toggle('轮次对阵',!heatView,()=>{heatView=false;roundChoice=undefined})
   toggle('分组成绩',heatView,()=>{heatView=true;heatChoice=undefined})
   page.append(modes)
   const controls=node('div',null,'pkSteps')
@@ -353,7 +353,7 @@ function render(){
     if(choices.length && (tab===2||choices.length>1||choices[0]!==f)){
       const links=node('div',null,'pkChoices')
       for(const item of choices){
-        const b=node('button',item.matches.length?item.name+' · PK 树':item.name)
+        const b=node('button',item.matches.length?item.name+' · PK 对阵图':item.name)
         b.classList.toggle('chosen',item===f&&tab===3)
         b.onclick=()=>{pinned=true;selected=item.name;$('division').value=selected;openTab(3)}
         links.append(b)
@@ -388,7 +388,7 @@ function render(){
       const [match,next]=f.matches.filter(m=>!m.title.endsWith('已确认'))
       summary.append(node('div',match?'当前对阵　'+match.title:'全部对阵已确认','line now'))
       if(next)summary.append(node('div','下一组　'+next.title.split(' · ').slice(0,-1).join(' · ')+'　'+next.rows.map(x=>x[1]+'号').join(' '),'line'))
-      const jump=node('button','查看 PK 晋级树 ›','more')
+      const jump=node('button','查看 PK 对阵图 ›','more')
       jump.onclick=()=>openTab(3)
       summary.append(jump)
     }else if(f.starts[0]?.title.startsWith('资格赛')){
@@ -415,7 +415,7 @@ function render(){
   }else{
     const panels=[null,f.starts,f.results][tab]
     if(!panels.length){
-      page.append(node('section',f.name.includes('混合团体')?'团体计时赛请在成绩页查看入围及总排名':'确认晋级名单后显示对阵','empty'))
+      page.append(node('section',f.name.includes('混合团体')?'团体计时赛请在成绩页查看入围及总排名':'确认晋级名单后显示对阵图','empty'))
       return
     }
     const grid=node('div')
