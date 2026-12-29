@@ -71,7 +71,10 @@ public partial class MainWindow
         DeskReview.Style=(Style)FindResource(integrated && DeskReview.IsEnabled && !PhoneMonitor.IsReview?"WorkspacePrimaryButton":"WorkspaceSecondaryButton");
         DeskReview.FontWeight=integrated && PhoneMonitor.IsReview?FontWeights.Bold:FontWeights.Normal;
         DeskLive.FontWeight=integrated && !PhoneMonitor.IsReview?FontWeights.Bold:FontWeights.Normal;
-        CameraAction.Visibility=show?Visibility.Visible:Visibility.Collapsed;
+        bool retry=show && heat is {Mixed:not null,Start:null,RecordingStopped:true,RecordingLive:false,RecordingSaveConfirmed:true}
+            && take?.Upload?.State=="confirmed";
+        RetryCapture.Visibility=retry?Visibility.Visible:Visibility.Collapsed;
+        CameraAction.Visibility=show && !retry?Visibility.Visible:Visibility.Collapsed;
         if(!show || heat==null)return;
         bool stop=take?.State is "recording" or "starting";
         bool saved=take?.Upload?.State=="confirmed";

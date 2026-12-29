@@ -1,7 +1,8 @@
 import Foundation
 
 struct FrameRateReport: Codable {
-    let targetFPS = 120
+    let targetFPS: Int
+    let meetsTargetCaptureCheck: Bool
     let frames: Int
     let dropped: Int?
     let durationUs: Int64
@@ -13,7 +14,8 @@ struct FrameRateReport: Codable {
     let meets120CaptureCheck: Bool
     let timingAccuracyVerified = false
 
-    init(pts: [Int64], dropped: Int?) {
+    init(pts: [Int64], dropped: Int?, targetFPS: Int = 120) {
+        self.targetFPS = targetFPS
         frames = pts.count; self.dropped = dropped
         let differences = zip(pts.dropFirst(), pts).map { $0.subtractingReportingOverflow($1) }
         let gaps = differences.map(\.partialValue)
@@ -24,9 +26,13 @@ struct FrameRateReport: Codable {
         let sorted = gaps.sorted()
         p95GapUs = orderedPTS ? sorted[Int(ceil(Double(sorted.count) * 0.95)) - 1] : nil
         maximumGapUs = orderedPTS ? sorted.last : nil
-        enoughFrames = frames >= 1200
-        meets120CaptureCheck = enoughFrames && orderedPTS && dropped == 0 &&
-            averageFPS.map { abs($0 - 120) <= 2.4 } == true &&
-            p95GapUs.map { $0 <= 9500 } == true && maximumGapUs.map { $0 <= 10000 } == true
+        let supported = targetFPS == 100 || targetFPS == 120
+        enoughFrames = supported && frames >= targetFPS * 10
+        let target = Double(targetFPS)
+        meetsTargetCaptureCheck = enoughFrames && orderedPTS && dropped == 0 &&
+            averageFPS.map { abs($0 - target) <= target * 0.02 } == true &&
+            p95GapUs.map { $0 <= (targetFPS == 100 ? 11_400 : 9_500) } == true &&
+            maximumGapUs.map { $0 <= (targetFPS == 100 ? 12_000 : 10_000) } == true
+        meets120CaptureCheck = targetFPS == 120 && meetsTargetCaptureCheck
     }
 }

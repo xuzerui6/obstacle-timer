@@ -171,7 +171,13 @@ public sealed partial class TimingHub
             lock(gate)if(!store.HasEvidence("native-"+id,"frames",id))return Results.StatusCode(409);
             var clock=ReadNativeClock(id);bool hasAlignment;lock(gate)hasAlignment=store.HasEvidence("native-"+id,"alignment",id);
             c.Response.Headers.CacheControl="no-store";
-            JsonElement? alignment=null;lock(gate)if(hasAlignment)alignment=clock.Index.Alignment;
+            JsonElement? alignment=null;
+            lock(gate)if(hasAlignment)
+            {
+                // Match zero verification. Only fill a missing start for the linked heat.
+                var heat=Engine.Heats.FirstOrDefault(h=>h.Id==item.HeatId && !h.Deleted);
+                alignment=AlignmentWithStart(clock.Index.Alignment,heat?.Start);
+            }
             return Results.Json(new{frames=clock.Index.Frames,alignment,evidenceHash=clock.EvidenceHash},Wire.Json);
         });
     }

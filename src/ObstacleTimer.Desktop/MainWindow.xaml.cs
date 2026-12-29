@@ -685,10 +685,13 @@ public partial class MainWindow : Window
     {
         var h = RequireHeat();
         var names = string.Join("、", runs.Where(r=>r.HeatId==h.Id).Select(r=>$"{r.Athlete.Bib} {r.Athlete.Name}"));
-        var text = $"{h.Name}\n{names}\n\n保留本组原录像、计时记录和已有成绩，原组转为只读。仅本场重新计时，团体排名和直播改用新组，其他场次保持不变。\n\n确认准备重跑？";
+        var version=h.Version;
+        bool retry=sender==RetryCapture;
+        if(retry && (h.Start!=null || h.Id!=fieldStatus?.ActiveHeatId))return;
+        var text = retry ? $"{h.Name}\n{names}\n\n尚未起跑。保留原片，按原名单准备重新录像？" : $"{h.Name}\n{names}\n\n保留本组原录像、计时记录和已有成绩，原组转为只读。仅本场重新计时，团体排名和直播改用新组，其他场次保持不变。\n\n确认准备重跑？";
         if (MessageBox.Show(this, text, "混合团体 · 本组重跑", MessageBoxButton.YesNo,
             MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
-        selectedHeat = hub.RepeatMixed(h.Id, h.Version);
+        selectedHeat = hub.RepeatMixed(h.Id, version);
     });
     private void CloseGroup(object s, RoutedEventArgs e) => Act(() => {
         var h=RequireHeat();if(h.State==HeatState.Closed){MessageLabel.Text="本组已经结束";return;}

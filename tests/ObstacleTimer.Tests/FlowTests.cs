@@ -348,7 +348,13 @@ internal static class FlowTests
             reject(()=>mixed.ReopenHeat(qualifier.Id,qualifier.Version,"test"),"locked preliminary after advancement");
             reject(()=>mixed.RepeatMixed(qualifier.Id,qualifier.Version),"locked preliminary cannot be rerun");
             var oldHeat=mixed.Engine.ActiveHeat!;
-            reject(()=>mixed.RepeatMixed(oldHeat.Id,oldHeat.Version),"must start before rerun");
+            reject(()=>mixed.RepeatMixed(oldHeat.Id,oldHeat.Version),"reject empty pre-start retry");
+            oldHeat=mixed.Engine.ActiveHeat!;
+            oldHeat.RecordingStopped=true;
+            oldHeat.RecordingSaveConfirmed=true;
+            var retryId=mixed.RepeatMixed(oldHeat.Id,oldHeat.Version);
+            check(mixed.Engine.ActiveHeat?.Id==retryId && mixed.Engine.GetHeat(oldHeat.Id).ReplacedByHeatId==retryId &&
+                !mixed.Engine.ActiveHeat.RecordingStopped,"saved pre-start clip retained with fresh active heat");
             oldHeat=mixed.Engine.ActiveHeat!;
             oldHeat.Start=TimyParser.Parse("0001 C0 12:00:00.0000 00","device","wire",1000)!;
             oldHeat.State=HeatState.Running;
@@ -387,12 +393,12 @@ internal static class FlowTests
         try
         {
             var engine=loaded.Engine;
-            var archive=engine.Heats.Single(h=>h.ReplacedByHeatId!=null);
+            var archive=engine.Heats.Single(h=>h.ReplacedByHeatId!=null && h.RecordingId=="original-clip");
             check(archive.RecordingId=="original-clip" && archive.Finishes.Count==1 &&
                 engine.GetHeat(archive.ReplacedByHeatId!).ReplacesHeatId==archive.Id &&
                 engine.Members(archive).First().ElapsedUs==3210000L,"original score, STOP and recording survive restart");
             reject(()=>loaded.ReopenHeat(archive.Id,archive.Version,"test"),"archived group stays read-only");
-            check(engine.Heats.Count(h=>h.Mixed!=null)==7 && MixedRace.Results(engine.Teams.ToArray(),engine.Heats,engine.Runs)[0].Entry.Man=="m4","mixed ranking survives restart");
+            check(engine.Heats.Count(h=>h.Mixed!=null)==8 && MixedRace.Results(engine.Teams.ToArray(),engine.Heats,engine.Runs)[0].Entry.Man=="m4","mixed ranking survives restart");
         }
         finally{loaded.DisposeAsync().AsTask().GetAwaiter().GetResult();}
         check(ScoreDisplay.Seconds(19768999)=="19.76" && ScoreDisplay.Team("19.700001")=="19.70" && ScoreDisplay.Team("DNS")=="DNS","display hundredths only");

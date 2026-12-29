@@ -115,8 +115,9 @@ public sealed partial class RaceEngine
     public Heat RepeatMixed(string id, int version)
     {
         var old = EditableHeat(id, version);
-        if (old.Phase != HeatPhase.MixedTeam || old.Mixed is not {} slot || old.Start == null)
-            throw new DomainException("仅已起跑的混合团体组次可以重跑");
+        if (old.Phase != HeatPhase.MixedTeam || old.Mixed is not {} slot ||
+            old.Start == null && (old != ActiveHeat || !old.RecordingSaveConfirmed))
+            throw new DomainException("混合团体未起跑时请先保存本组录像");
         if (ActiveHeat is {} active && active != old)
             throw new DomainException("请先处理当前采集组，再安排其他组重跑");
         if (old.RecordingLive || !old.RecordingStopped)

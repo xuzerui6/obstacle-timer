@@ -10,7 +10,7 @@ import {displayRotation,frameRotation,rotatedSize,drawUpright} from './video-ori
 import {deviceTimeText} from './native-playback-time.mjs';
 import {matchesFinishBasis} from './finish-basis.mjs';
 import {submitZero,resolveZeroConflict} from './zero-save.mjs';
-import {frameAt,stepFrame,presentedFrame,framePresentation,photocellLocation,finishReference} from './judging-frames.mjs';
+import {adjacentFrameGap,frameAt,stepFrame,presentedFrame,framePresentation,photocellLocation,finishReference} from './judging-frames.mjs';
 import {replayDisplayTime} from './replay-display.mjs';
 import {linePosition,imageFitRect,recordedLine,drawFinishLine} from './finish-line.mjs';
 import {setupReplayFullscreen} from './replay-fullscreen.mjs';
@@ -236,7 +236,9 @@ async function prepareBasis(target:ReturnType<typeof reviewTarget>){
  }
  if(zeroIssue||pendingZero||zeroChoice||zeroEvidenceChanged||
     !matchesFinishBasis(videoZero,target,workspaceData.startEventId)){
-  zeroIssue=zeroIssue||'此帧对时未通过，请检查起跑信号或手动固定可靠基准。';
+  const reason=videoZero?.recordingId===target.recordingId && videoZero?.framePtsUs===target.framePtsUs &&
+   !videoZero?.syncBounds && videoZero?.reason;
+  zeroIssue=zeroIssue||(reason?`此帧对时未通过 · ${reason.split(' · ').at(-1)}`:'此帧对时未通过，请检查起跑信号或手动固定可靠基准。');
   showZero();return false;
  }
  return true;
@@ -663,7 +665,12 @@ document.querySelector('#reload-timing')!.addEventListener('click',()=>{if(!reco
 function showOriginalTime(seconds:number){
  const index=timing?.frames?.framePtsUs;
  const number=index?.length?frameAt(index,Math.round(seconds*1e6))+1:0;
- document.querySelector('#desk-frame')!.textContent=(number?'第 '+number+' 帧  ·  ':'')+seconds.toFixed(3)+' 秒';
+ const gap=adjacentFrameGap(index,number-1,timing?.frames?.fps);
+ const frameInfo=document.querySelector<HTMLElement>('#desk-frame')!;
+ const positionText=(number?'第 '+number+' 帧  ·  ':'')+seconds.toFixed(3)+' 秒';
+ frameInfo.textContent=gap?'#'+number+' · '+gap:positionText;
+ frameInfo.title=gap?positionText+' · 请核对相邻画面':'';
+ frameInfo.style.color=gap?'#b42318':'';
  layoutOriginal(seconds);
  const a=timing?.alignment,target=replayNavigation;
  const valid=target?.start&&a&&a.sessionId===target.sessionId&&(!a.start||a.start.eventId===target.start.eventId);
@@ -709,7 +716,7 @@ let nativeURL='',nativeBusy=false,nativeActive=false,lastNative=0,archiveSignatu
 async function nativeFrame(){
  if(nativeBusy||peer||previewPaused||document.hidden||highFrameActive||!hostActive||monitorMode!=='live')return;nativeBusy=true;
  try{const response=await fetch('/api/native-view/preview',{cache:'no-store',signal:AbortSignal.timeout(2000)});
-  if(response.status===200&&!peer&&!previewPaused&&hostActive&&monitorMode==='live'&&!highFrameActive){const blob=await response.blob();const url=URL.createObjectURL(blob);if(nativeURL)URL.revokeObjectURL(nativeURL);nativeURL=url;nativeImage.src=url;nativeImage.hidden=false;video.hidden=true;nativeActive=true;lastNative=performance.now();status.textContent='原生手机实时画面已连接 · 预览不参与计时';cadence.textContent='原生监看最高5fps · 优先保留120fps录像';capture.textContent='停录后完整录像自动校验同步';}
+  if(response.status===200&&!peer&&!previewPaused&&hostActive&&monitorMode==='live'&&!highFrameActive){const blob=await response.blob();const url=URL.createObjectURL(blob);if(nativeURL)URL.revokeObjectURL(nativeURL);nativeURL=url;nativeImage.src=url;nativeImage.hidden=false;video.hidden=true;nativeActive=true;lastNative=performance.now();status.textContent='原生手机实时画面已连接 · 预览不参与计时';cadence.textContent='原生监看最高5fps · 优先保留高帧率原片';capture.textContent='停录后完整录像自动校验同步';}
   else if(nativeActive&&performance.now()-lastNative>2000){nativeImage.hidden=true;video.hidden=false;nativeActive=false;status.textContent='原生监看画面中断；录像状态见下方';}
  }catch{/* Existing browser WebRTC preview remains usable on older hosts. */}finally{nativeBusy=false;}
 }
