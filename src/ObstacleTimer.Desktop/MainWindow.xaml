@@ -109,10 +109,8 @@
     <Grid.ColumnDefinitions>
      <ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" />
     </Grid.ColumnDefinitions>
-    <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
-     <TextBlock Text="现场信号" Foreground="{StaticResource WorkspaceInstrumentMuted}" FontSize="11" />
-     <TextBlock x:Name="FieldStatusText" ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
-    </StackPanel>
+    <TextBlock x:Name="FieldStatusText" Text="现场信号" VerticalAlignment="Center" HorizontalAlignment="Left"
+               FontSize="14" FontWeight="SemiBold" Margin="0,0,12,0" />
     <StackPanel Grid.Column="1" VerticalAlignment="Center" MinWidth="112" Margin="0,0,12,0">
      <TextBlock Text="Timy3 设备时钟" Foreground="{StaticResource WorkspaceInstrumentMuted}" FontSize="11"
                 ToolTip="{Binding Text, ElementName=DeviceClockStatus}" />

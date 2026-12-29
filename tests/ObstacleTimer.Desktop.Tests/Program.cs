@@ -924,9 +924,9 @@ internal static class Program
             Check(Find<Button>("ReviewTodoButton").Content.ToString()=="待判 2 ／ 待采用 0"&&
                 fieldSummary.ToolTip is string details&&details.Contains("队列 未知")&&!Find<Button>("ArmButton").IsEnabled,
                 "same desktop summary reports the running group's pending counts, unknown queue and start block");
-            Check(fieldSummary.TextWrapping==TextWrapping.NoWrap&&fieldSummary.TextTrimming==TextTrimming.CharacterEllipsis&&
-                !fieldSummary.Text.Contains('\n')&&fieldSummary.Text.Contains("采集组 现场回归")&&fieldSummary.Text.Contains("已起跑"),
-                "field summary fits a single line with the active group and start state");
+            Check(fieldSummary.Text=="现场信号" && fieldSummary.ToolTip is string hover &&
+                hover.Contains("采集组 现场回归") && hover.Contains("已起跑"),
+                "signal heading stays concise and group and start state remain available on hover");
             Check(note.Text=="正在输入的裁判原因"&&note.CaretIndex==4,"heartbeat never resets typed judge reason or caret");
             Check(Find<Button>("AssignFinishButton").IsEnabled&&!Find<Button>("UndoFinishButton").IsEnabled,"finish actions reflect unbound selection");
             var injection=Task.Run(()=>{
@@ -963,7 +963,7 @@ internal static class Program
             members.SelectedIndex=1;Refresh();
             Check(Find<Button>("RestoreButton").IsEnabled&&!Find<Button>("AssignFinishButton").IsEnabled,
                 "closed DNF runner requires explicit restoration before matching");
-            Check(Find<TextBlock>("FieldStatusText").Text.Contains("等待手机保存确认"),"stop request is visibly distinct from phone save acknowledgment");
+            Check(fieldSummary.Text=="现场信号" && fieldSummary.ToolTip is string pendingSave && pendingSave.Contains("等待手机保存确认"),"signal tooltip distinguishes a stop request from phone save acknowledgment");
             Check(window.Title.Contains(Find<TextBlock>("CurrentCompetitionLabel").Text),"Windows title shows the current competition");
             var monitor=Find<EmbeddedMonitor>("PhoneMonitor");
             var fullscreen=typeof(EmbeddedMonitor).GetMethod("SetPresentationFullscreen",BindingFlags.NonPublic|BindingFlags.Instance)!;
