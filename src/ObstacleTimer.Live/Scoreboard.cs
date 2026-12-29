@@ -12,7 +12,7 @@ public record Panel(string Title, string[] Columns, List<string[]> Rows);
 
 public static class Scoreboard
 {
-    public static Board Read(SqliteConnection db, bool showNames=false)
+    public static Board Read(SqliteConnection db, bool showNames=false,bool showTeams=false)
     {
         // Copy one committed snapshot, release the read transaction before ranking and formatting.
         using var tx = db.BeginTransaction(deferred:true);
@@ -42,20 +42,26 @@ public static class Scoreboard
         T Decode<T>(string value) => JsonSerializer.Deserialize<T>(value,Wire.Json)!;
         return Project(string.IsNullOrWhiteSpace(name)?"未命名赛事":name, sport,
             people.Select(Decode<Athlete>), heats.Select(Decode<Heat>), runs.Select(Decode<RaceRun>),
-            Decode<Division[]>(divisions ?? "[]"),Decode<MixedEntry[]>(mixed ?? "[]"),showNames);
+            Decode<Division[]>(divisions ?? "[]"),Decode<MixedEntry[]>(mixed ?? "[]"),showNames,showTeams);
     }
 
     public static Board Project(string name,string sport,IEnumerable<Athlete> people,IEnumerable<Heat> source,
-        IEnumerable<RaceRun> records,Division[] divisions,MixedEntry[] teams,bool showNames=false)
+        IEnumerable<RaceRun> records,Division[] divisions,MixedEntry[] teams,bool showNames=false,bool showTeams=false)
     {
         var heats = source.Where(h=>!h.Deleted).ToDictionary(h=>h.Id);
         var runs = records.Where(r=>r.HeatId!=null && heats.ContainsKey(r.HeatId) && !r.HeatDeleted).ToArray();
         var byHeat = runs.ToLookup(r=>r.HeatId!);
         // Only the public label changes. Internal ranking and seeding still use athlete IDs.
         // Older viewers append 号 to this label and split mixed pairs on " / ".
-        string Label(Athlete a) => showNames && !string.IsNullOrWhiteSpace(a.Name)
-            ? a.Name.Trim().Replace('/', '／').Replace('\n',' ').Replace('\r',' ')+" "+a.Bib
-            : a.Bib;
+        static string Clean(string? text) => (text??"").Trim().Replace('/', '／').Replace('\n',' ').Replace('\r',' ').Replace('\t',' ');
+        string Label(Athlete a)
+        {
+            if (!showNames) return a.Bib;
+            var name = Clean(a.Name);
+            var team = showTeams ? Clean(a.Team) : "";
+            var person = team.Length==0 ? name : $"{name}（{team}）";
+            return person.Length==0 ? a.Bib : $"{person} {a.Bib}";
+        }
         var bibs = people.ToDictionary(a=>a.Id,Label);
         string Bib(string id) => bibs.GetValueOrDefault(id,"—");
         var flights = new List<Flight>();

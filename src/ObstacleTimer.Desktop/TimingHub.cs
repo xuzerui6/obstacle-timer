@@ -1,3 +1,4 @@
+using Disclosure = ObstacleTimer.Live.LiveHost.Disclosure;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
@@ -686,10 +687,11 @@ public sealed partial class TimingHub : IAsyncDisposable
             if(stopping)throw new InvalidOperationException("赛事正在关闭");
             if(Cloud!=null)return;
             var host=board!.Result;
-            var previous=host.ShowNames;
-            host.ShowNames=names??Publication.ShowNames;
+            var previous=host.PublicFields;
+            host.PublicFields=(names??Publication.ShowTeams) ? Disclosure.NamesAndTeams :
+                names==null && Publication.ShowNames ? Disclosure.Names : Disclosure.Numbers;
             try { Cloud=new(local,key,publication:Publication,showNames:names); }
-            catch { host.ShowNames=previous; throw; }
+            catch { host.PublicFields=previous; throw; }
         }
     }
     public void ShowCloudNames(bool value)
@@ -698,14 +700,14 @@ public sealed partial class TimingHub : IAsyncDisposable
         {
             if(stopping || Cloud==null)throw new InvalidOperationException("同步未开启");
             Publication.SetShowNames(value);
-            board!.Result.ShowNames=value;
+            board!.Result.PublicFields=value ? Disclosure.NamesAndTeams : Disclosure.Numbers;
             Cloud.Retry();
         }
     }
     public Task StopCloud()
     {
         Publication.SetEnabled(false);
-        if(board?.IsCompletedSuccessfully==true)board.Result.ShowNames=false;
+        if(board?.IsCompletedSuccessfully==true)board.Result.PublicFields=Disclosure.Numbers;
         return DisconnectCloud();
     }
     private async Task DisconnectCloud()

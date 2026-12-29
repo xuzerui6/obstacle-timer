@@ -206,3 +206,9 @@ td b,.big,.line strong{font-variant-numeric:tabular-nums}
 section h2{border-left:4px solid var(--blue)}
 section.raceHeat{border-radius:4px}
 @media(hover:hover){nav button:hover,.toolbar button:hover{background:#deecff}}
+
+.board .identity,.board .identity .person{display:block;min-width:0;white-space:normal;overflow-wrap:anywhere;line-height:1.4;font-size:13px;font-weight:650;color:inherit}
+.board .identity small{display:block;margin-top:2px;font-size:11px;color:inherit;opacity:.8;font-weight:500}
+.board .person+.person{border-top:1px solid #ccdcec;padding-top:4px;margin-top:4px}
+.board .scroll .identity{min-width:5em}
+.board .line .identity{flex:1}

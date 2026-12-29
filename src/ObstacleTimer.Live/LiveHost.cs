@@ -16,8 +16,9 @@ public sealed class LiveHost : IAsyncDisposable
     readonly SemaphoreSlim refresh = new(1,1);
     readonly string path = "/results/"+Wire.Id()+"/";
     long version=-1;
-    public volatile bool ShowNames;
-    bool cachedNames;
+    public enum Disclosure { Numbers, Names, NamesAndTeams }
+    public volatile Disclosure PublicFields;
+    Disclosure cachedFields;
     string? data;
     string etag="";
     public string Url => app.Urls.Single().TrimEnd('/')+path;
@@ -69,12 +70,12 @@ public sealed class LiveHost : IAsyncDisposable
             using var change=db.CreateCommand();
             change.CommandText="PRAGMA data_version";
             var current=(long)change.ExecuteScalar()!;
-            var names=ShowNames;
-            if(version!=current || names!=cachedNames)
+            var fields=ctx.Request.Query["local"]=="1" ? Disclosure.NamesAndTeams : PublicFields;
+            if(version!=current || fields!=cachedFields)
             {
-                var fresh=JsonSerializer.Serialize(Scoreboard.Read(db,names),Wire.Json);
+                var fresh=JsonSerializer.Serialize(Scoreboard.Read(db,fields!=Disclosure.Numbers,fields==Disclosure.NamesAndTeams),Wire.Json);
                 if(data!=fresh){data=fresh;etag="\""+Wire.Id()+"\"";}
-                cachedNames=names;
+                cachedFields=fields;
                 version=current;
             }
             ctx.Response.Headers.ETag=etag;

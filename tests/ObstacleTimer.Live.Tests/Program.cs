@@ -106,14 +106,22 @@ using(var store=new Store(dir)){
         Save();
     }
     var completed=await Read();
-    host.ShowNames=true;
+    host.PublicFields=LiveHost.Disclosure.Names;
     var publicText=await client.GetStringAsync(url);
     var named=JsonSerializer.Deserialize<Board>(publicText,Wire.Json)!.Flights.Single();
     Check(named.Matches.SelectMany(p=>p.Rows).All(r=>r[1].StartsWith("PRIVATE_NAME ")) &&
         named.Starts[0].Rows[0][1]=="PRIVATE_NAME 1" &&
         named.Results[0].Rows.All(r=>r[1].StartsWith("PRIVATE_NAME ")) &&
         !publicText.Contains("PRIVATE_UNIT") && !publicText.Contains("PRIVATE_NOTE"),"names opt-in, numbers retained, other fields excluded");
-    host.ShowNames=false;
+    host.PublicFields=LiveHost.Disclosure.NamesAndTeams;
+    var fullText=await client.GetStringAsync(url);
+    var fullBoard=JsonSerializer.Deserialize<Board>(fullText,Wire.Json)!.Flights.Single();
+    Check(fullBoard.Starts.Concat(fullBoard.Results).Concat(fullBoard.Matches).SelectMany(p=>p.Rows)
+        .All(r=>r[1].StartsWith("PRIVATE_NAME（PRIVATE_UNIT） ")) && !fullText.Contains("PRIVATE_NOTE"),
+        "authorized names and teams in starts, results and PK");
+    host.PublicFields=LiveHost.Disclosure.Numbers;
+    Check(await client.GetStringAsync(url+"?local=1")==fullText && !(await client.GetStringAsync(url)).Contains("PRIVATE_UNIT"),
+        "local details never change public disclosure");
     Check(!(await client.GetStringAsync(url)).Contains("PRIVATE_NAME"),"hide names without score changes");
     Check(completed.Results[0].Rows.Count==5 && completed.Matches.Count==2,"QHR to final");
     Check(completed.Matches.All(m=>m.Rows.All(row=>row.Length==3&&!row.Any(x=>x.Contains('.')))),"PK no times");
@@ -148,7 +156,7 @@ await using(var hub=new TimingHub(dir,desktopPreview:true)){
 
 var paused=new Publication(dir,config);
 paused.SetShowNames(true);
-Check(new Publication(dir,config).ShowNames,"same event remembers display choice");
+Check(new Publication(dir,config).ShowTeams,"same event remembers display choice");
 paused.SetEnabled(false);
 var reopen=new Publication(dir,config);
 Check(!reopen.Enabled && !reopen.ShowNames && reopen.Id==state.Id,"pause persists without rotating link");

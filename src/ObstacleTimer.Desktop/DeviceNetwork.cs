@@ -29,6 +29,29 @@ public partial class MainWindow
         }
     }
 
+    static bool? ChoosePublicFields(Window owner, bool editing=false)
+    {
+        var panel = new StackPanel { Margin = new Thickness(20) };
+        var dialog = new Window { Owner=owner, Title=editing ? "更改公开范围" : "启动公网成绩",
+            WindowStartupLocation=WindowStartupLocation.CenterOwner, ResizeMode=ResizeMode.NoResize,
+            SizeToContent=SizeToContent.Height, Width=460, Content=panel };
+        panel.Children.Add(new TextBlock { Text="持链接者可查看赛事、组别、成绩和对阵。公开姓名和单位前，请确认已获授权，尤其是未成年选手。",
+            TextWrapping=TextWrapping.Wrap });
+        panel.Children.Add(new TextBlock { Text="重开本场赛事会自动续传。暂停后公网保留最后一次成绩。",
+            Margin=new Thickness(0,8,0,16), TextWrapping=TextWrapping.Wrap });
+        bool? choice=null;
+        foreach (var full in new[]{true,false})
+        {
+            var action = new Button { Content=full ? "已获授权，发布号码、姓名和单位" : "仅发布号码",
+                Margin=new Thickness(0,0,0,8), MinHeight=36 };
+            action.Click+=(_,_)=>{ choice=full; dialog.DialogResult=true; };
+            panel.Children.Add(action);
+        }
+        panel.Children.Add(new Button { Content="取消", IsCancel=true, HorizontalAlignment=HorizontalAlignment.Right });
+        dialog.ShowDialog();
+        return choice;
+    }
+
     bool keyReady;
     void EditKey(object sender, RoutedEventArgs e) => ConfigureKey();
 
@@ -48,7 +71,7 @@ public partial class MainWindow
         var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         row.Children.Add(new Button { Content = "取消", IsCancel = true, Margin = new Thickness(0,0,8,0) });
         row.Children.Add(save);
-        panel.Children.Add(new TextBlock { Text = "仅当前 Windows 用户可解密。保存不会发布成绩。" });
+        panel.Children.Add(new TextBlock { Text = "请向观赛服务管理员获取 64 位密钥。仅限当前账户使用。" });
         panel.Children.Add(input);
         panel.Children.Add(row);
         dialog.Loaded += (_,_) => input.Focus();

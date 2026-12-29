@@ -845,11 +845,8 @@ public partial class MainWindow : Window
                 bool? publishNames=null;
                 if(!currentHub.Publication.Enabled)
                 {
-                    if(MessageBox.Show(this,
-                        "确认启动公网成绩？持链接者可查看赛事、组别、号码、进度、已确认成绩和对阵。默认隐藏姓名。\n\n"+
-                        "重开本场赛事时自动续传。暂停后公网保留最后一次成绩。",
-                        "启动公网成绩",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
-                    publishNames=false;
+                    publishNames=ChoosePublicFields(this);
+                    if(publishNames==null)return;
                 }
                 await currentHub.StartCloud(key,publishNames);
             }
@@ -873,16 +870,16 @@ public partial class MainWindow : Window
                     try{File.WriteAllBytes(picker.FileName,LiveQr(cloud));}
                     catch(Exception ex){MessageBox.Show(dialog,ex.Message);}
             };
-            var names=new CheckBox{Content="公开选手姓名（保留号码）",IsChecked=currentHub.Publication.ShowNames,Margin=new Thickness(0,8,0,8)};
+            string FieldLabel() => "公开范围 · " + (currentHub.Publication.ShowTeams ? "号码、姓名、单位" :
+                currentHub.Publication.ShowNames ? "号码、姓名" : "仅号码");
+            var names=new Button{Content=FieldLabel(),Margin=new Thickness(0,8,0,8)};
             names.Click+=(_,_)=>{
                 try
                 {
-                    var show=names.IsChecked==true;
-                    if(show && MessageBox.Show(dialog,"持有链接的人都能看到本赛事选手姓名，包括未成年选手。重新打开赛事会沿用此设置，暂停同步会保留云端最后一份成绩。请确认已获准公开姓名。","公开选手姓名",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
-                    currentHub.ShowCloudNames(show);
+                    if(ChoosePublicFields(dialog,true) is bool show) currentHub.ShowCloudNames(show);
                 }
                 catch(Exception ex){MessageBox.Show(dialog,ex.Message);}
-                finally{names.IsChecked=currentHub.Publication.ShowNames;}
+                finally{names.Content=FieldLabel();}
             };
             panel.Children.Add(names);
             panel.Children.Add(status);panel.Children.Add(code);panel.Children.Add(link);panel.Children.Add(save);panel.Children.Add(retry);panel.Children.Add(stop);

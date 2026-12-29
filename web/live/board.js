@@ -17,6 +17,20 @@ function followed(){
 const current = () => board?.flights.find(f=>f.name===selected)
 const query = () => $('query').value.trim()
 const number = (panel,row) => panel.columns.flatMap((key,i)=>key.includes('号')?row[i].split(' / '):[])
+function identity(value,withBib=true){
+  const block=node('span',null,'identity')
+  for(const person of value.split(' / ')){
+    const split=person.lastIndexOf(' ')
+    const bib=person.slice(split+1)
+    const details=split<0?'':person.slice(0,split)
+    const match=details.match(/^(.*)（([^（）]+)）$/u)
+    const name=match?match[1]:details
+    const line=node('span',withBib?[bib,name].filter(Boolean).join('  '):name||'—','person')
+    if(match)line.append(node('small',match[2]))
+    block.append(line)
+  }
+  return block
+}
 function table(panel, tracing=false){
   const section=node('section')
   section.append(node('h2',panel.title))
@@ -24,7 +38,7 @@ function table(panel, tracing=false){
   if(panel.columns.includes('总用时')&&panel.columns.includes('男子'))wrap.classList.add('times')
   const t=node('table')
   const header=t.createTHead().insertRow()
-  panel.columns.forEach(c=>header.append(node('th',c)))
+  panel.columns.forEach(c=>header.append(node('th',c==='号码'?'号码 / 运动员':c)))
   const body=t.createTBody()
   for (const row of panel.rows){
     const ids=number(panel,row)
@@ -35,11 +49,13 @@ function table(panel, tracing=false){
       const cell=tr.insertCell()
       cell.dataset.label=panel.columns[i]
       if(panel.columns[i]==='号码' && (tracing || current()?.matches.some(p=>p.rows.some(r=>r[1]===value)))){
-        const b=node('button',value,'bib')
+        const b=node('button',null,'bib')
+        b.append(identity(value))
         b.setAttribute('aria-pressed',String(highlighted===value))
         b.onclick=()=>{highlighted=value;roundChoice=undefined;tab=3;$('query').value='';render();window.scrollTo(0,0)}
         cell.append(b)
-      }else if(['已晋级','晋级','已入围','已确认'].includes(value))cell.append(node('span',value,'tag'))
+      }else if(panel.columns[i].includes('号'))cell.append(identity(value))
+      else if(['已晋级','晋级','已入围','已确认'].includes(value))cell.append(node('span',value,'tag'))
       else cell.textContent=value
     })
   }
@@ -77,7 +93,7 @@ function bracket(f,page){
       for(const [rank,pair,,,time,status] of rows){
         if(query()&&!pair.split(' / ').some(b=>b.includes(query())))continue
         const row=node('div',null,'relayRow')
-        row.append(node('b',rank),node('strong',pair),node('span',time),node('small',status))
+        row.append(node('b',rank),identity(pair),node('span',time),node('small',status))
         draw.append(row)
       }
     }
@@ -233,7 +249,7 @@ function bracket(f,page){
             done&&rank==='1'&&p===big?'冠军':status
           row.setAttribute('aria-pressed',String(!!track&&matches(id)))
           row.append(node('em',rank),node('b',id.slice(split+1),'lane lane'+(lane||0)),
-            node('strong',split<0?'—':id.slice(0,split)),node('span',path.join(' → ')||'—'),
+            identity(id,false),node('span',path.join(' → ')||'—'),
             node('small',label,['冠军','晋级','直通','大决赛'].includes(label)?'qualified':''))
           row.onclick=()=>{highlighted=highlighted===id?undefined:id;$('query').value='';render()}
           section.append(row)
@@ -379,7 +395,7 @@ function render(){
       const queue=f.starts.flatMap(s=>s.rows.filter(r=>['待出发','已出发','待判读'].includes(r[2])).map(r=>[s.title,r]))
       queue.slice(0,2).forEach(([title,r],i)=>{
         const line=node('div',null,'line'+(i?'':' now'))
-        line.append(node('small',i?'下一位':'当前位'),node('b',r[1]+' 号'),node('small',title),node('strong',r[2]))
+        line.append(node('small',i?'下一位':'当前位'),identity(r[1]),node('small',title),node('strong',r[2]))
         summary.append(line)
       })
     }else summary.append(node('div',f.stage,'line now'))
@@ -449,7 +465,7 @@ async function sync(){
   const controller=request=new AbortController()
   const limit=setTimeout(()=>controller.abort(),remote&&etag?21000:4500)
   try{
-    const response=await fetch('snapshot',{cache:'no-store',signal:controller.signal,headers:{...(etag?{'If-None-Match':etag}:{}),...(remote?{'X-Live-Wait':'1'}:{})}})
+    const response=await fetch(remote?'snapshot':'snapshot?local=1',{cache:'no-store',signal:controller.signal,headers:{...(etag?{'If-None-Match':etag}:{}),...(remote?{'X-Live-Wait':'1'}:{})}})
     if(response.status!==304){
       if(!response.ok)throw Error()
       update(await response.json())
