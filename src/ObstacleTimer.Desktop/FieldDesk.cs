@@ -60,14 +60,6 @@ public partial class MainWindow
         bool rotating = FlowControls.Visibility == Visibility.Visible && PauseRotation.Visibility == Visibility.Visible;
         bool finish = FinishVisible;
         bool compact = (desk || finish) && !timingToolsOpen;
-        // The current PK replay already has an interactive roster. Retain the
-        // native roster in live mode, on mismatched clips and after confirmation.
-        if (finish && !archiveViewer && Current is { OrderOnly: true } pk)
-        {
-            bool sameClip = PhoneMonitor.ViewedRecordingId is {Length: >0} id &&
-                id == fieldStatus?.ViewedCapture?.CaptureId && fieldStatus.ViewedHeatId == pk.Id;
-            FinishRail.Visibility = sameClip && pk.State != HeatState.Closed ? Visibility.Collapsed : Visibility.Visible;
-        }
         bool compactPk = finish && compact && !archiveViewer && Current?.OrderOnly == true;
         LocalOnly.Visibility = finish && !archiveViewer && (timingToolsOpen || hub.LocalRecordingOnly)
             ? Visibility.Visible : Visibility.Collapsed;

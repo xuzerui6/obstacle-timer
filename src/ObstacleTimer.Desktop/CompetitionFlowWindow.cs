@@ -11,7 +11,7 @@ public partial class MainWindow
 {
     private Division[] flights=[];
     private Division? Flight => flights.FirstOrDefault(d=>d.Name==FieldFlight.SelectedItem as string);
-    private string? activeFlightHeat, replayedHeat;
+    private string? activeFlightHeat;
     private bool syncingFlight;
     private int quota=16;
     private bool smallFinal;

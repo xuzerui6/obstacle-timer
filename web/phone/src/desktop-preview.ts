@@ -432,6 +432,10 @@ function renderRoster(){
  for(const row of workspaceData?judgingRoster(workspaceData):[]){
   const button=document.createElement('button'),status=document.createElement('small');
   button.type='button';button.dataset.runId=row.runId;button.dataset.state=row.state;
+  if(document.body.classList.contains('timing-desk')){
+   const index=workspaceData.members.findIndex((m:any)=>m.runId===row.runId);
+   if(index>=0&&index<4)button.style.borderLeft='4px solid '+['#dc3741','#119654','#3367dc','#eac324'][index];
+  }
   button.setAttribute('aria-pressed',String(row.runId===selected));
   const time=workspaceData.results.find((result:any)=>result.runId===row.runId)?.display;
   status.textContent=row.newReview?'有新判读待确认':row.state==='已采用'&&time!=null?`已采用 · ${time} 秒`:row.state;
@@ -513,6 +517,11 @@ function captureManual(request:ReturnType<typeof manualRequest>){
 }
 
 function revealReceipts(){
+ if(document.body.classList.contains('timing-desk')){
+  const area=document.querySelector<HTMLElement>('.judging-roster');
+  if(area)area.scrollTop=area.scrollHeight;
+  return;
+ }
  // Fullscreen already pins both receipts inside the operation area.
  if(!document.querySelector('#replay-player')!.classList.contains('is-fullscreen'))
   document.querySelector('#judge-receipts')!.scrollIntoView({block:'nearest'});
@@ -647,6 +656,9 @@ async function loadTiming(id:string,version:number){
 }
 document.querySelector('#reload-timing')!.addEventListener('click',()=>{if(!recordingId||zeroBusy||savingManual||adopting)return;timing=undefined;void loadTiming(recordingId,originalVersion);void loadZeros(recordingId,originalVersion);});
 function showOriginalTime(seconds:number){
+ const index=timing?.frames?.framePtsUs;
+ const number=index?.length?frameAt(index,Math.round(seconds*1e6))+1:0;
+ document.querySelector('#desk-frame')!.textContent=(number?'第 '+number+' 帧  ·  ':'')+seconds.toFixed(3)+' 秒';
  layoutOriginal(seconds);
  const a=timing?.alignment,target=replayNavigation;
  const valid=target?.start&&a&&a.sessionId===target.sessionId&&(!a.start||a.start.eventId===target.start.eventId);
@@ -680,7 +692,7 @@ async function openOriginal(row:any){
  original.src=row.url;original.hidden=false;review.hidden=false;originalClock.textContent='正在读取该录像的时间记录…';document.querySelector('#replay-time-hud')!.textContent=originalClock.textContent;
  await Promise.all([loadManual(recordingId),loadZeros(recordingId,version),loadTiming(recordingId,version)]);
  if(version!==originalVersion)return;draftRestoring=false;draftRestore=undefined;scheduleDraft();
- if(adoptionStatus.textContent)revealReceipts();else original.scrollIntoView({behavior:'smooth',block:'center'});
+ if(adoptionStatus.textContent)revealReceipts();else if(!document.body.classList.contains('timing-desk'))original.scrollIntoView({behavior:'smooth',block:'center'});
 }
 
 const video=document.querySelector<HTMLVideoElement>('#preview')!,status=document.querySelector('#status')!,cadence=document.querySelector('#cadence')!,capture=document.querySelector('#capture')!;
@@ -701,6 +713,7 @@ async function refreshRecordings(){
  try{const response=await fetch(`/api/native-view/recordings?reviewLibrary=1&limit=${libraryLimit}&heatId=${encodeURIComponent(libraryHeat)}`,{cache:'no-store',signal:AbortSignal.timeout(3000)});if(!response.ok)throw Error();const rows=await response.json();const issues=await fetch('/api/native-view/manifest-issues',{cache:'no-store',signal:AbortSignal.timeout(3000)}).then(r=>r.ok?r.json():[]).catch(()=>[]);if(!archiveRequests.accepts(request))return;const signature=JSON.stringify([rows,issues]);if(signature===archiveSignature)return;archiveSignature=signature;
   const matches=rows.filter((r:any)=>!libraryHeat||(r.heatId||r.replayHeatId)===libraryHeat);
   library.classList.toggle('needs-attention',issues.length>0||rows.some((r:any)=>!r.videoComplete||!(r.heatId||r.replayHeatId)));
+  if(document.body.classList.contains('timing-desk'))document.body.classList.toggle('desk-choose-clip',matches.length!==1||!matches[0]?.videoComplete);
   const playing=matches.find((r:any)=>r.recordingId===recordingId);
   if(playing)displayReplay(playing);
   recordingStatus.textContent=libraryHeat?'本组 '+matches.length+' 段录像'+(rows.length>matches.length?'，另有未关联录像':''):rows.length?`共${rows.length}段录像，选择一段开始回放`:'还没有收到录像。手机停录后会自动传到这里。';recordings.replaceChildren();document.querySelector<HTMLButtonElement>('#load-more')!.hidden=rows.length<libraryLimit;
@@ -914,7 +927,7 @@ function beginLive(){
 }
 function closeLive(){nativeActive=false;nativeImage.hidden=true;video.hidden=false;
  document.querySelector<HTMLCanvasElement>('#hfr-preview')!.hidden=true;closeHighFrameRate?.();closeHighFrameRate=undefined;highFrameActive=false;clearTimeout(retry);const old=ws;ws=undefined;old?.close();clearPeer();}
-function setMonitorMode(mode:string){if(mode!==monitorMode)selectionGeneration++;monitorMode=mode==='review'?'review':'live';
+function setMonitorMode(mode:string){if(mode!==monitorMode){selectionGeneration++;original.pause();}monitorMode=mode==='review'?'review':'live';
  document.body.classList.toggle('review-mode',monitorMode==='review');
  clipMenu.hidden=monitorMode!=='review';
  document.querySelector<HTMLButtonElement>('#switch-live')!.hidden=clipMenu.hidden;
@@ -931,6 +944,54 @@ document.querySelector('#zero-frame')!.addEventListener('click',()=>seekTo((vide
 const replayFullscreen=setupReplayFullscreen(document.querySelector('#replay-player'),document.querySelector('#original-fullscreen'),()=>requestAnimationFrame(()=>layoutOriginal(displayedSeconds??original.currentTime)));
 // Only the integrated timing desk supplies its own live/replay controls.
 const livePanel=document.querySelector<HTMLElement>('#live-panel')!;
+type DeskRow={Identity:string,Detail:string,Ink:string};
+const deskMore=document.querySelector<HTMLButtonElement>('#desk-more')!;
+function expandDeskHistory(open:boolean){
+ reviewPanel.classList.toggle('desk-history',open);
+ deskMore.setAttribute('aria-expanded',String(open));
+ deskMore.textContent=open?'收起记录':'更多记录';
+}
+deskMore.onclick=()=>expandDeskHistory(!reviewPanel.classList.contains('desk-history'));
+const deskList=document.createElement('aside');
+deskList.id='desk-list';
+livePanel.append(deskList);
+const teamScores=document.createElement('section');
+teamScores.id='desk-teams';
+document.querySelector('.judging-roster')!.append(teamScores);
+function deskCards(title:string,rows:DeskRow[]){
+ const group=document.createElement('section'),heading=document.createElement('strong');
+ heading.textContent=title;group.append(heading);
+ for(const row of rows){
+  const card=document.createElement('div'),name=document.createElement('strong'),result=document.createElement('small');
+  name.textContent=row.Identity;result.textContent=row.Detail;
+  if(row.Ink)card.style.borderLeft='4px solid '+row.Ink;
+  card.append(name,result);group.append(card);
+ }
+ return group;
+}
+(window as any).obstacleMonitor.setRoster=(data:{heat:string,members:DeskRow[],totals:DeskRow[]}|null)=>{
+ if(!data)return;
+ deskList.replaceChildren(deskCards('本组选手',data.members));
+ teamScores.replaceChildren();
+ if(data.totals.length){
+  deskList.append(deskCards('团体成绩',data.totals));
+  teamScores.append(deskCards('团体成绩',data.totals));
+ }
+};
+(window as any).obstacleMonitor.frame=(heat:string)=>{
+ if(monitorMode!=='review'||!heat||playingHeat!==heat||original.seeking||original.readyState<2||
+    reviewPanel.classList.contains('different-heat'))return null;
+ original.pause();
+ const pts=currentPresentedPts();
+ if(pts==null)return null;
+ const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');
+ if(!ctx)return null;
+ layoutOriginal(pts/1e6);
+ drawUpright(canvas,ctx,original,appliedRotation);
+ drawFinishLine(canvas,ctx,reviewLine);
+ const jpeg=canvas.toDataURL('image/jpeg',.96).split(',')[1];
+ return jpeg?{jpeg,pts}:null;
+};
 const pictureOptions=document.createElement('details');
 pictureOptions.className='desk-options';
 pictureOptions.innerHTML='<summary>画面设置</summary>';
@@ -997,6 +1058,11 @@ async function loadHeatFilter(){
  }catch{recordingStatus.textContent='组次筛选暂不可用，录像仍可回放';}
 }
 async function selectLibraryHeat(id:string){
+ if(document.body.classList.contains('timing-desk')){
+  expandDeskHistory(false);
+  document.body.classList.remove('desk-choose-clip');
+  window.scrollTo(0,0);
+ }
  expandClips(false);
  if(!id||playingHeat!==id){clipMenu.textContent='选择录像';clipMenu.title='';}
  libraryHeat=id;libraryLimit=50;archiveSignature='';heatFilter.value=id;

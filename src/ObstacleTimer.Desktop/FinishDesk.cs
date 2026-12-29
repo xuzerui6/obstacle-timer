@@ -34,6 +34,14 @@ public partial class MainWindow
         var take=fieldStatus?.ActiveCapture;
         bool show=visible && !archiveViewer && !hub.DesktopPreview && VideoRace(heat) &&
             heat!.Id==fieldStatus?.ActiveHeatId && heat.State!=HeatState.Closed;
+        bool integrated=visible && !archiveViewer && VideoRace(heat) && !hub.DesktopPreview;
+        SaveFinishFrame.Visibility=integrated?Visibility.Visible:Visibility.Collapsed;
+        SaveFinishFrame.IsEnabled=integrated && PhoneMonitor.IsReview && PhoneMonitor.ViewedRecordingId!=null;
+        DeskReview.Content=integrated?"本组回放":"录像回放";
+        DeskReview.IsEnabled=!integrated || !show || take?.Upload?.State=="confirmed" || heat!.RecordingStopped && take?.State!="saved";
+        DeskLive.IsEnabled=!integrated || PhoneMonitor.IsReview;
+        DeskReview.FontWeight=integrated && PhoneMonitor.IsReview?FontWeights.Bold:FontWeights.Normal;
+        DeskLive.FontWeight=integrated && !PhoneMonitor.IsReview?FontWeights.Bold:FontWeights.Normal;
         CameraAction.Visibility=show?Visibility.Visible:Visibility.Collapsed;
         if(!show || heat==null)return;
         bool stop=take?.State is "recording" or "starting";
@@ -45,6 +53,24 @@ public partial class MainWindow
         CameraAction.Tag=(heat.Id,stop?take?.CaptureId:null);
         CameraAction.IsEnabled=!cameraBusy && hub.CameraReady(heat.Id) &&
             (take?.State is "recording" or "failed" || take?.State=="unknown" && !heat.RecordingLive && !heat.RecordingStopped);
+    }
+
+    private async void SaveFinishFrameClick(object sender,RoutedEventArgs e)
+    {
+        if(Current is not {} heat || !FinishVisible || archiveViewer)return;
+        try
+        {
+            var (jpeg,pts)=await PhoneMonitor.FrameAsync(heat.Id);
+            var name=string.Concat(heat.Name.Split(System.IO.Path.GetInvalidFileNameChars()));
+            var dialog=new Microsoft.Win32.SaveFileDialog {
+                Title="保存终点截图", DefaultExt=".jpg", Filter="JPEG 图片|*.jpg",
+                FileName=$"{name}_终点_{pts}us_{DateTime.Now:yyyyMMdd_HHmmss}.jpg"
+            };
+            if(dialog.ShowDialog(this)!=true)return;
+            await System.IO.File.WriteAllBytesAsync(dialog.FileName,jpeg);
+            MessageLabel.Text="截图已保存 · "+System.IO.Path.GetFileName(dialog.FileName);
+        }
+        catch(Exception ex){MessageLabel.Text=ex.Message;}
     }
 
     private void ActivateViewer()
@@ -156,7 +182,7 @@ public partial class MainWindow
         {
             FieldPanels.Visibility = RaceDesk.Visibility = DeskToggle.Visibility = Visibility.Collapsed;
             bool pk = heat?.OrderOnly == true;
-            FinishRail.Visibility = video && !archiveViewer ? Visibility.Visible : Visibility.Collapsed;
+            FinishRail.Visibility = video && !archiveViewer && hub.DesktopPreview ? Visibility.Visible : Visibility.Collapsed;
             FinishTitle.Text = archiveViewer ? "历史录像复核" : video ? "终点判读 · " + heat!.Name : "手机画面与回放";
             FinishHeading.Text = pk ? "本组选手" : "本组运动员";
             if (pk && !archiveViewer) RefreshRound(heat!);
@@ -208,6 +234,7 @@ public partial class MainWindow
                 }
                 TeamTotalsHeading.Visibility = totals.Length>0 ? Visibility.Visible : Visibility.Collapsed;
                 UpdateRows(FinishTeams,totals);
+                PhoneMonitor.SetRoster(heat.Id,lines,totals);
             }
         }
         UpdateTimingTools();
@@ -215,7 +242,7 @@ public partial class MainWindow
         ActivateViewer();
         if (changed && video && !hub.DesktopPreview)
         {
-            bool replay = heat!.RecordingStopped || heat.State == HeatState.Closed;
+            bool replay = heat!.State == HeatState.Closed;
             _ = PhoneMonitor.ShowModeAsync(replay ? "review" : "live", heat.Id);
         }
     }

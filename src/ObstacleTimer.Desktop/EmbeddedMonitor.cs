@@ -122,6 +122,26 @@ public sealed class EmbeddedMonitor : UserControl, IDisposable
         try { await browser.ExecuteScriptAsync($"window.obstacleMonitor?.setDesk?.({JsonSerializer.Serialize(enabled)})"); }
         catch(InvalidOperationException) { }
     }
+    public bool IsReview=>desiredMode=="review";
+    private string rosterJson="null";
+    public async void SetRoster(string heat,object members,object totals)
+    {
+        string json=JsonSerializer.Serialize(new{heat,members,totals});
+        if(json==rosterJson)return;
+        rosterJson=json;
+        if(browser?.CoreWebView2==null)return;
+        try{await browser.ExecuteScriptAsync($"window.obstacleMonitor?.setRoster?.({json})");}
+        catch(InvalidOperationException){}
+    }
+    public async Task<(byte[] Jpeg,long Pts)> FrameAsync(string heat)
+    {
+        if(!IsReview || browser?.CoreWebView2==null)throw new InvalidOperationException("请先打开本组回放");
+        var json=await browser.ExecuteScriptAsync($"window.obstacleMonitor?.frame?.({JsonSerializer.Serialize(heat)})");
+        using var doc=JsonDocument.Parse(json);
+        var frame=doc.RootElement;
+        if(frame.ValueKind!=JsonValueKind.Object)throw new InvalidOperationException("请暂停并定位本组录像后再保存截图");
+        return (Convert.FromBase64String(frame.GetProperty("jpeg").GetString()!),frame.GetProperty("pts").GetInt64());
+    }
     private string desiredMode="live";private string? desiredHeat;
     public async Task<bool> PickMemberAsync(string heat, string run)
     {
@@ -137,7 +157,7 @@ public sealed class EmbeddedMonitor : UserControl, IDisposable
         string heat = JsonSerializer.Serialize(desiredHeat ?? "");
         try
         {
-            await browser.ExecuteScriptAsync($"window.obstacleMonitor?.setDesk?.({JsonSerializer.Serialize(timingDesk)}); window.obstacleMonitor?.setPreviewPaused?.({JsonSerializer.Serialize(previewPaused)}); window.obstacleMonitor?.setMode({mode}); if ({mode} === 'review') window.obstacleMonitor?.setHeat({heat});");
+            await browser.ExecuteScriptAsync($"window.obstacleMonitor?.setRoster?.({rosterJson}); window.obstacleMonitor?.setDesk?.({JsonSerializer.Serialize(timingDesk)}); window.obstacleMonitor?.setPreviewPaused?.({JsonSerializer.Serialize(previewPaused)}); window.obstacleMonitor?.setMode({mode}); if ({mode} === 'review') window.obstacleMonitor?.setHeat({heat});");
         }
         catch { }
     }

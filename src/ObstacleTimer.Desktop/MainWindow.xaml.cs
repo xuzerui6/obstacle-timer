@@ -56,6 +56,7 @@ public partial class MainWindow : Window
         Refresh();
         if (hub.DesktopPreview) return;
         await PhoneMonitor.ShowModeAsync(mode, heatId);
+        RefreshCamera(Current,FinishVisible);
     }
     private async void ReloadMonitor(object sender,RoutedEventArgs e)
     {
@@ -387,18 +388,6 @@ public partial class MainWindow : Window
         if(!refreshing)RefreshCamera(Current,FinishVisible);
         if(!refreshing && previousUpload!=state.ActiveCapture?.Upload?.State) RefreshWorkspaceOverview();
         ShowPhoneAlert(state);
-            if (!archiveViewer && !finishDetails && state.ActiveCapture is {State:"saved", Upload.State:"confirmed", CaptureId:{} clip} &&
-                VideoRace(Current) && Current?.Id is string match && match==state.ActiveHeatId && replayedHeat!=clip)
-            {
-                replayedHeat=clip;
-                Dispatcher.InvokeAsync(async () =>
-                {
-                    if (Current?.Id==match && !archiveViewer && !finishDetails)
-                        await PhoneMonitor.ShowModeAsync("review",match);
-                    else if (replayedHeat==clip) replayedHeat=null;
-                });
-            }
-
         string connections = hub.DesktopPreview ? "Timy3 模拟 · 手机未连接" : hub.Simulation ? $"Timy3 模拟 · 手机 {(state.PhoneOnline ? "在线" : "离线")}" :
             $"Timy3 {(state.TimyOnline ? "在线" : "离线")} · 手机 {(state.PhoneOnline ? "在线" : "离线")}";
         string active = state.ActiveHeatId == null ? "采集组 无" : $"采集组 {state.ActiveHeatName}";

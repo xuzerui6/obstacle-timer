@@ -408,10 +408,11 @@
      </Border>
      <Grid Grid.Column="1"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
       <DockPanel Margin="0,0,0,4">
-       <Button x:Name="CameraAction" DockPanel.Dock="Right" Visibility="Collapsed" Content="开始录像" Click="CameraClick" Foreground="White" Background="#135CAA" Style="{StaticResource WorkspaceSecondaryButton}"/>
+       <Button x:Name="SaveFinishFrame" DockPanel.Dock="Right" Visibility="Collapsed" Content="保存截图" Click="SaveFinishFrameClick" Style="{StaticResource WorkspaceSecondaryButton}"/>
+       <Button x:Name="CameraAction" MinWidth="100" DockPanel.Dock="Right" Visibility="Collapsed" Content="开始录像" Click="CameraClick" Foreground="White" Background="#135CAA" Style="{StaticResource WorkspaceSecondaryButton}"/>
        <Button x:Name="DeskReconnect" DockPanel.Dock="Right" Content="重连画面" Click="ReloadMonitor" Style="{StaticResource WorkspaceSecondaryButton}"/>
-       <Button DockPanel.Dock="Right" Content="录像回放" Click="OpenRecordingReview" Style="{StaticResource WorkspaceSecondaryButton}"/>
-       <Button DockPanel.Dock="Right" Content="实时画面" Click="OpenLivePreview" Style="{StaticResource WorkspaceSecondaryButton}"/>
+       <Button x:Name="DeskReview" DockPanel.Dock="Right" Content="录像回放" Click="OpenRecordingReview" Style="{StaticResource WorkspaceSecondaryButton}"/>
+       <Button x:Name="DeskLive" DockPanel.Dock="Right" Content="实时画面" Click="OpenLivePreview" Style="{StaticResource WorkspaceSecondaryButton}"/>
        <Border x:Name="RoundNotice" DockPanel.Dock="Left" Visibility="Collapsed" Background="#006849" Padding="10,5" Margin="0,0,10,0" CornerRadius="4">
         <TextBlock x:Name="RoundNoticeText" FontWeight="Bold" FontSize="15" Foreground="White" AutomationProperties.LiveSetting="Assertive"/>
        </Border>

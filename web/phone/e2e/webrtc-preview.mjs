@@ -77,12 +77,28 @@ try {
   console.log('PASS '+label)
  }
  await frames('camera after viewer, 720p source WebRTC before recording')
+ const side=await page.evaluate(()=>{
+  const desk=window.obstacleMonitor
+  desk.setDesk(true)
+  desk.setRoster({heat:'demo',members:[{Identity:'#1 测试',Detail:'待判',Ink:'#dc3741'}],totals:[]})
+  return document.querySelector('#desk-list').getBoundingClientRect().left
+ })
+ assert.ok(side>0)
+ assert.equal(await page.locator('#desk-list strong').last().textContent(),'#1 测试')
  await page.evaluate(()=>window.obstacleMonitor.setPreviewPaused(true))
  await page.waitForFunction(()=>!document.querySelector('#preview').srcObject)
  await page.evaluate(()=>window.obstacleMonitor.setPreviewPaused(false))
  await frames('resume after paused monitoring')
  await page.evaluate(()=>window.obstacleMonitor.setMode('review'))
  await page.waitForFunction(()=>!document.querySelector('#preview').srcObject)
+ const review=await page.evaluate(()=>({
+  left:document.querySelector('.judging-roster').getBoundingClientRect().left,
+  top:window.scrollY, frame:window.obstacleMonitor.frame('different')
+ }))
+ assert.ok(Math.abs(side-review.left)<3,JSON.stringify({side,review}))
+ assert.equal(review.top,0)
+ assert.equal(review.frame,null)
+ console.log('PASS same roster column, stable viewport and guarded screenshot')
  await page.evaluate(()=>window.obstacleMonitor.setMode('live'))
  await frames('resume after review')
  await sender.evaluate(()=>window.signal.close())
