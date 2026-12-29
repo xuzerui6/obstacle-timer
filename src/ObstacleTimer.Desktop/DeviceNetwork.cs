@@ -129,8 +129,8 @@ public partial class MainWindow
                 return response.IsSuccessStatusCode;
             }), Probe(PublicStatus, "公网服务", () => CloudPublisher.Reachable()));
         }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, "检测失败"); }
-        finally { NetworkButton.IsEnabled = true; }
+        catch (Exception ex) { await Dispatcher.InvokeAsync(() => MessageBox.Show(this, ex.Message, "检测失败")); }
+        finally { await Dispatcher.InvokeAsync(() => NetworkButton.IsEnabled = true); }
     }
 
     static async Task Probe(TextBlock label, string name, Func<Task<bool>> test)
@@ -140,7 +140,10 @@ public partial class MainWindow
         try { ok = await test(); result = ok ? "已连通" : "响应异常"; }
         catch (OperationCanceledException) { result = "连接超时"; }
         catch (Exception) { result = "无法连接"; }
-        label.Text = name + " · " + result;
-        label.SetResourceReference(TextBlock.ForegroundProperty, ok ? "StatusOk" : "StatusError");
+        await label.Dispatcher.InvokeAsync(() =>
+        {
+            label.Text = name + " · " + result;
+            label.SetResourceReference(TextBlock.ForegroundProperty, ok ? "StatusOk" : "StatusError");
+        });
     }
 }
