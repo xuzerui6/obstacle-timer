@@ -690,9 +690,9 @@ let closeHighFrameRate:(()=>void)|undefined;
 function openHfr(){if(closeHighFrameRate)return;closeHighFrameRate=startHighFrameRate({onMetadata:(header:any)=>{phoneLine=linePosition(header.finishLine);if(liveLineOverride==null&&liveLine!==phoneLine){liveLine=phoneLine;layoutLiveLine();}},rotationOverride:()=>liveRotation,latency:document.querySelector('#live-latency'),canvas:document.querySelector('#hfr-preview'),status,cadence,onActive:(active:boolean)=>{highFrameActive=active;if(active){nativeImage.hidden=true;video.hidden=true;}}});}
 let nativeURL='',nativeBusy=false,nativeActive=false,lastNative=0,archiveSignature='';
 async function nativeFrame(){
- if(nativeBusy||document.hidden||highFrameActive||!hostActive||monitorMode!=='live')return;nativeBusy=true;
+ if(nativeBusy||peer||previewPaused||document.hidden||highFrameActive||!hostActive||monitorMode!=='live')return;nativeBusy=true;
  try{const response=await fetch('/api/native-view/preview',{cache:'no-store',signal:AbortSignal.timeout(2000)});
-  if(response.status===200&&!highFrameActive){const blob=await response.blob();const url=URL.createObjectURL(blob);if(nativeURL)URL.revokeObjectURL(nativeURL);nativeURL=url;nativeImage.src=url;nativeImage.hidden=false;video.hidden=true;nativeActive=true;lastNative=performance.now();status.textContent='原生手机实时画面已连接 · 预览不参与计时';cadence.textContent='原生监看最高5fps · 优先保留120fps录像';capture.textContent='停录后完整录像自动校验同步';}
+  if(response.status===200&&!peer&&!previewPaused&&hostActive&&monitorMode==='live'&&!highFrameActive){const blob=await response.blob();const url=URL.createObjectURL(blob);if(nativeURL)URL.revokeObjectURL(nativeURL);nativeURL=url;nativeImage.src=url;nativeImage.hidden=false;video.hidden=true;nativeActive=true;lastNative=performance.now();status.textContent='原生手机实时画面已连接 · 预览不参与计时';cadence.textContent='原生监看最高5fps · 优先保留120fps录像';capture.textContent='停录后完整录像自动校验同步';}
   else if(nativeActive&&performance.now()-lastNative>2000){nativeImage.hidden=true;video.hidden=false;nativeActive=false;status.textContent='原生监看画面中断；录像状态见下方';}
  }catch{/* Existing browser WebRTC preview remains usable on older hosts. */}finally{nativeBusy=false;}
 }
@@ -715,20 +715,42 @@ async function refreshRecordings(){
   if(!recordingId&&!draftRestoring){const last=await readDraft('__last').catch(()=>undefined);const row=matches.find((r:any)=>r.recordingId===last?.recordingId);if(row&&!row.replayHeatId&&!recordingId&&archiveRequests.accepts(request)&&originalOpens.accepts(opening))void openOriginal(row).catch(()=>{});}
  }catch{if(archiveRequests.accepts(request))recordingStatus.textContent='录像列表暂时无法更新，正在重试';}
 }
+let peerSince=0,lastVideoFrame=0,rtcFrameCallback:number|undefined,previewPaused=false;
 let ws:WebSocket|undefined,peer:RTCPeerConnection|undefined,viewerId='',generation='',queued:{generation:string;candidate:RTCIceCandidateInit}[]=[],last={frames:0,time:0},retry:ReturnType<typeof setTimeout>|undefined,revision=0;
 function send(data:any){if(ws?.readyState===WebSocket.OPEN)ws.send(JSON.stringify(data));}
-function clearPeer(){revision++;peer?.close();peer=undefined;video.srcObject=null;generation='';queued=[];last={frames:0,time:0};cadence.textContent='接收帧率：等待画面';capture.textContent='手机采集：等待相机';}
+function clearPeer(){
+ revision++;
+ if(rtcFrameCallback!=null)video.cancelVideoFrameCallback(rtcFrameCallback);
+ rtcFrameCallback=undefined;lastVideoFrame=peerSince=0;
+ const old=peer;peer=undefined;old?.close();video.srcObject=null;generation='';queued=[];last={frames:0,time:0};cadence.textContent='接收帧率：等待画面';capture.textContent='手机采集：等待相机';}
 async function receive(data:any){
  if(data.kind==='hello'){viewerId=data.viewerId;send({kind:'watch'});return;}
- if(data.kind==='status'){if(!nativeActive){status.textContent=data.status;if(data.closed)clearPeer();}return;}
+ if(data.kind==='status'){if(!nativeActive&&!highFrameActive){status.textContent=data.status;if(data.closed)clearPeer();}return;}
  if(data.viewerId!==viewerId)return;
  if(data.kind==='offer'){
   // Keep candidates that arrived before the offer, but never from another generation.
   const early=queued.filter(c=>c.generation===data.generation);clearPeer();generation=data.generation;queued=early;
-  const current=new RTCPeerConnection({iceServers:[]});peer=current;const ticket=revision;
+  const current=new RTCPeerConnection({iceServers:[]});peer=current;const ticket=revision;peerSince=performance.now();
+  status.textContent='正在建立视频连接…';
   current.onicecandidate=e=>{if(peer===current&&e.candidate)send({kind:'candidate',generation,candidate:e.candidate.toJSON()});};
-  current.ontrack=e=>{if(peer!==current)return;video.srcObject=e.streams[0]??new MediaStream([e.track]);void video.play().catch(()=>{status.textContent='点画面开始播放';});};
-  current.onconnectionstatechange=()=>{if(peer!==current)return;status.textContent=current.connectionState==='connected'?'实时画面已连接 · 预览不参与计时':`画面连接：${current.connectionState}`;};
+  current.ontrack=e=>{
+   if(peer!==current||e.track.kind!=='video')return;
+   nativeActive=false;nativeImage.hidden=true;video.hidden=false;
+   video.srcObject=e.streams[0]??new MediaStream([e.track]);
+   const paint=()=>{
+    if(peer!==current)return;
+    if(!lastVideoFrame){status.textContent='实时画面已连接';layoutLiveLine();}
+    lastVideoFrame=performance.now();
+    rtcFrameCallback=video.requestVideoFrameCallback(paint);
+   };
+   rtcFrameCallback=video.requestVideoFrameCallback(paint);
+   void video.play().catch(()=>{if(peer===current)status.textContent='点画面开始播放';});
+  };
+  current.onconnectionstatechange=()=>{
+   if(peer!==current)return;
+   if(current.connectionState==='failed'||current.connectionState==='disconnected')status.textContent='画面中断，正在重连';
+   else if(!lastVideoFrame&&current.connectionState==='connected')status.textContent='已连接，等待相机画面';
+  };
   await current.setRemoteDescription(data.description);if(peer!==current||revision!==ticket)return;
   for(const c of queued){if(peer!==current)return;await current.addIceCandidate(c.candidate);}queued=[];
   await current.setLocalDescription(await current.createAnswer());if(peer!==current)return;
@@ -736,10 +758,14 @@ async function receive(data:any){
  }else if(data.kind==='candidate'){
   if(peer?.remoteDescription&&generation===data.generation)await peer.addIceCandidate(data.candidate);
   else if(queued.length<64)queued.push({generation:data.generation,candidate:data.candidate});
+ }else if(data.kind==='capture'&&data.transport==='webrtc'&&generation===data.generation){
+  phoneLine=linePosition(data.finishLine);
+  if(liveLineOverride==null){liveLine=phoneLine;layoutLiveLine();}
+  capture.textContent='WebRTC · 预览目标 30 fps';
  }else if(data.kind==='capture')capture.textContent=`手机相机报告 ${data.fps??'未知'} fps · 目标 ${data.target??120} fps · 录像帧率录完核验`;
 }
 function connect(){
- if(!hostActive||monitorMode!=='live')return;
+ if(previewPaused||!hostActive||monitorMode!=='live')return;
  clearTimeout(retry);const old=ws;ws=undefined;old?.close();clearPeer();viewerId='';
  if(!['127.0.0.1','localhost','[::1]'].includes(location.hostname)){status.textContent='请在计时电脑点击“手机实时画面”打开本机监看';return;}
  const socket=new WebSocket(`${location.protocol==='https:'?'wss:':'ws:'}//${location.host}/api/live-view/ws`);ws=socket;
@@ -747,7 +773,7 @@ function connect(){
  socket.onclose=()=>{if(ws!==socket)return;clearPeer();status.textContent='电脑监看连接已断开，正在重试';retry=setTimeout(connect,3000);};
  socket.onerror=()=>{if(ws===socket)status.textContent='本机预览连接失败';};
 }
-document.querySelector('#reconnect')!.addEventListener('click',()=>{setMonitorMode('live');connect();});video.addEventListener('click',()=>void video.play());
+document.querySelector('#reconnect')!.addEventListener('click',()=>{closeLive();setMonitorMode('live');});video.addEventListener('click',()=>void video.play());
 original.addEventListener('loadedmetadata',()=>{layoutOriginal(original.currentTime);restoreZeroPosition();position.max=String(Number.isFinite(original.duration)?original.duration:1);updateManualButton();});original.addEventListener('loadeddata',updateManualButton);original.addEventListener('error',()=>{manualStatus.textContent='录像无法解码，请重开录像并检查同步是否完整';updateManualButton();});
 original.addEventListener('play',updateManualButton);original.addEventListener('pause',updateManualButton);
 original.addEventListener('seeking',()=>{displayedSeconds=undefined;updateManualButton();originalClock.textContent='正在定位画面与Timy3时间…';document.querySelector('#replay-time-hud')!.textContent=originalClock.textContent;});
@@ -861,24 +887,46 @@ document.querySelector<HTMLSelectElement>('#playback-rate')!.addEventListener('c
  const rate=Number((event.target as HTMLSelectElement).value);
  original.defaultPlaybackRate=rate;original.playbackRate=rate;
 });
-setInterval(()=>{if(!hostActive||monitorMode!=='live'||highFrameActive)return;if(!peer||['failed','disconnected','closed'].includes(peer.connectionState)){send({kind:'watch'});return;}void peer.getStats().then(stats=>{for(const r of stats.values())if(r.type==='inbound-rtp'&&r.kind==='video'){
+setInterval(()=>{
+ if(!hostActive||monitorMode!=='live'||highFrameActive||previewPaused||document.hidden)return;
+ const current=peer;
+ if(!current){if(!nativeActive)send({kind:'watch'});return;}
+ const age=performance.now()-(lastVideoFrame||peerSince);
+ if(current.connectionState==='failed'||age>(lastVideoFrame?6500:12000)){
+  status.textContent='未收到画面，正在重连';
+  clearPeer();send({kind:'watch'});return;
+ }
+ if(lastVideoFrame&&age>2500)status.textContent='等待相机恢复';
+ else if(lastVideoFrame&&age<1000)status.textContent='实时画面已连接';
+ void current.getStats().then(stats=>{if(peer!==current)return;for(const r of stats.values())if(r.type==='inbound-rtp'&&r.kind==='video'){
  const frames=r.framesDecoded??0,time=r.timestamp;const fps=last.time>0?(frames-last.frames)*1000/(time-last.time):undefined;last={frames,time};
  cadence.textContent=`接收解码 ${fps==null?'采样中':fps.toFixed(1)+' fps'} · 丢帧 ${r.framesDropped??0}`;
  }}).catch(()=>{});},2000);
 setInterval(()=>void nativeFrame(),200);setInterval(()=>void refreshRecordings(),2000);
-window.addEventListener('pagehide',()=>{selectionGeneration++;void flushDraft().catch(()=>{});closeHighFrameRate?.();clearTimeout(retry);if(nativeURL)URL.revokeObjectURL(nativeURL);const old=ws;ws=undefined;old?.close();clearPeer();});openHfr();connect();void refreshRecordings();void loadHeatFilter();setInterval(()=>void refreshLifecycle(),2000);setInterval(()=>void loadHeatFilter(),5000);setInterval(()=>{if(recordingId&&!savingManual&&!adopting&&!zeroBusy&&!draftRestoring&&!locatingPhotocell)void loadManual(recordingId,true);},3000);
+window.addEventListener('pagehide',()=>{selectionGeneration++;void flushDraft().catch(()=>{});closeHighFrameRate?.();clearTimeout(retry);if(nativeURL)URL.revokeObjectURL(nativeURL);const old=ws;ws=undefined;old?.close();clearPeer();});beginLive();void refreshRecordings();void loadHeatFilter();setInterval(()=>void refreshLifecycle(),2000);setInterval(()=>void loadHeatFilter(),5000);setInterval(()=>{if(recordingId&&!savingManual&&!adopting&&!zeroBusy&&!draftRestoring&&!locatingPhotocell)void loadManual(recordingId,true);},3000);
 
 function scheduleDraft(){if(draftRestoring||!recordingId)return;clearTimeout(draftTimer);draftTimer=setTimeout(()=>void flushDraft().catch(()=>{}),350);}
 async function flushDraft(){clearTimeout(draftTimer);if(!recordingId||draftRestoring)return;const snapshot={heatId:workspaceData?.heatId,seconds:displayedSeconds??original.currentTime,runner:manualRunner.value,note:manualNote.value,mode:monitorMode,rotation:originalRotation,zoom:originalZoom,finishLine:reviewLineOverride};try{await saveDraft(recordingId,snapshot);document.querySelector('#draft-status')!.textContent='回放位置、号码与备注草稿已保留';}catch(error){document.querySelector('#draft-status')!.textContent=`草稿尚未确认保留：${(error as Error).message}；请勿关闭页面`;throw error;}}
-function closeLive(){closeHighFrameRate?.();closeHighFrameRate=undefined;highFrameActive=false;clearTimeout(retry);const old=ws;ws=undefined;old?.close();clearPeer();}
+function beginLive(){
+ if(previewPaused){status.textContent='监看已暂停';return;}
+ openHfr();
+ if(!ws||ws.readyState>=WebSocket.CLOSING)connect();
+}
+function closeLive(){nativeActive=false;nativeImage.hidden=true;video.hidden=false;
+ document.querySelector<HTMLCanvasElement>('#hfr-preview')!.hidden=true;closeHighFrameRate?.();closeHighFrameRate=undefined;highFrameActive=false;clearTimeout(retry);const old=ws;ws=undefined;old?.close();clearPeer();}
 function setMonitorMode(mode:string){if(mode!==monitorMode)selectionGeneration++;monitorMode=mode==='review'?'review':'live';
  document.body.classList.toggle('review-mode',monitorMode==='review');
  clipMenu.hidden=monitorMode!=='review';
  document.querySelector<HTMLButtonElement>('#switch-live')!.hidden=clipMenu.hidden;
  if(clipMenu.hidden)expandClips(false);
- (window as any).chrome?.webview?.postMessage({type:'viewedRecording',recordingId:monitorMode==='review'?recordingId||null:null});document.querySelector<HTMLElement>('#live-panel')!.hidden=monitorMode!=='live';document.querySelector<HTMLElement>('#review-panel')!.hidden=monitorMode!=='review';document.querySelector('h1')!.textContent=monitorMode==='live'?'手机实时画面':'录像回放';document.querySelector('#show-live')!.setAttribute('aria-pressed',String(monitorMode==='live'));document.querySelector('#show-review')!.setAttribute('aria-pressed',String(monitorMode==='review'));if(monitorMode==='live'&&hostActive){openHfr();connect();}else closeLive();scheduleDraft();}
+ (window as any).chrome?.webview?.postMessage({type:'viewedRecording',recordingId:monitorMode==='review'?recordingId||null:null});document.querySelector<HTMLElement>('#live-panel')!.hidden=monitorMode!=='live';document.querySelector<HTMLElement>('#review-panel')!.hidden=monitorMode!=='review';document.querySelector('h1')!.textContent=monitorMode==='live'?'手机实时画面':'录像回放';document.querySelector('#show-live')!.setAttribute('aria-pressed',String(monitorMode==='live'));document.querySelector('#show-review')!.setAttribute('aria-pressed',String(monitorMode==='review'));if(monitorMode==='live'&&hostActive){beginLive();}else closeLive();scheduleDraft();}
 document.querySelector('#show-live')!.addEventListener('click',()=>setMonitorMode('live'));document.querySelector('#show-review')!.addEventListener('click',()=>setMonitorMode('review'));
-(window as any).obstacleMonitor={setMode:setMonitorMode,pause:()=>{if(hostActive)selectionGeneration++;hostActive=false;closeLive();original.pause();return flushDraft();},resume:()=>{hostActive=true;if(monitorMode==='live'){openHfr();connect();}},saveDraft:flushDraft,checkpoint:()=>{(window as any).__draftCheckpoint=0;void flushDraft().then(()=>(window as any).__draftCheckpoint=1,()=>(window as any).__draftCheckpoint=-1);},setHeat:selectLibraryHeat};
+(window as any).obstacleMonitor={setMode:setMonitorMode,setPreviewPaused:(paused:boolean)=>{
+ if(previewPaused===paused)return;
+ previewPaused=paused;
+ if(paused){closeLive();status.textContent='监看已暂停';}
+ else if(hostActive&&monitorMode==='live')beginLive();
+},pause:()=>{if(hostActive)selectionGeneration++;hostActive=false;closeLive();original.pause();return flushDraft();},resume:()=>{hostActive=true;if(monitorMode==='live'){beginLive();}},saveDraft:flushDraft,checkpoint:()=>{(window as any).__draftCheckpoint=0;void flushDraft().then(()=>(window as any).__draftCheckpoint=1,()=>(window as any).__draftCheckpoint=-1);},setHeat:selectLibraryHeat};
 document.querySelector('#zero-frame')!.addEventListener('click',()=>seekTo((videoZero?.framePtsUs??0)/1e6));
 const replayFullscreen=setupReplayFullscreen(document.querySelector('#replay-player'),document.querySelector('#original-fullscreen'),()=>requestAnimationFrame(()=>layoutOriginal(displayedSeconds??original.currentTime)));
 // Only the integrated timing desk supplies its own live/replay controls.
@@ -1160,7 +1208,7 @@ function layoutOriginal(seconds:number){
  original.style.width=`${w*scale}px`;original.style.height=`${h*scale}px`;original.style.transform=`translate(-50%,-50%) rotate(${appliedRotation}deg)`;original.dataset.rotation=String(appliedRotation);
  reviewLine=reviewLineOverride??recordedLine(timing?.frames,pts);const line=document.querySelector<HTMLElement>('#original-finish-line')!;line.style.left=`${reviewLine*100}%`;updateLineControls('original',reviewLine);
 }
-document.querySelector<HTMLSelectElement>('#live-rotation')!.addEventListener('change',e=>{liveRotation=(e.target as HTMLSelectElement).value;});
+document.querySelector<HTMLSelectElement>('#live-rotation')!.addEventListener('change',e=>{liveRotation=(e.target as HTMLSelectElement).value;layoutLiveLine();});
 document.querySelector<HTMLSelectElement>('#original-rotation')!.addEventListener('change',e=>{originalRotation=(e.target as HTMLSelectElement).value;layoutOriginal(displayedSeconds??original.currentTime);scheduleDraft();});
 new ResizeObserver(()=>layoutOriginal(displayedSeconds??original.currentTime)).observe(document.querySelector('#video-stage')!);
 document.querySelector('#original-play')!.addEventListener('click',()=>{if(original.paused)void original.play().catch(e=>{manualStatus.textContent=`播放未开启：${e.message}`;});else original.pause();});
@@ -1179,7 +1227,14 @@ function layoutLiveLine(){
  const stage=document.querySelector<HTMLElement>('.stage')!,canvas=document.querySelector<HTMLCanvasElement>('#hfr-preview')!;
  const w=!canvas.hidden?canvas.width:!nativeImage.hidden?nativeImage.naturalWidth:video.videoWidth;
  const h=!canvas.hidden?canvas.height:!nativeImage.hidden?nativeImage.naturalHeight:video.videoHeight;
- const rect=imageFitRect(stage.clientWidth,stage.clientHeight,w,h),line=document.querySelector<HTMLElement>('#live-finish-line')!;
+ const degrees=liveRotation==='auto'?0:Number(liveRotation);
+ const swap=canvas.hidden&&nativeImage.hidden&&degrees%180!==0;
+ if(canvas.hidden&&nativeImage.hidden){
+  video.style.transform='rotate('+degrees+'deg)';
+  video.style.width=swap?stage.clientHeight+'px':'100%';
+  video.style.height=swap?stage.clientWidth+'px':'100%';
+ }
+ const rect=imageFitRect(stage.clientWidth,stage.clientHeight,swap?h:w,swap?w:h),line=document.querySelector<HTMLElement>('#live-finish-line')!;
  line.style.left=`${rect.left+rect.width*liveLine}px`;line.style.top=`${rect.top}px`;line.style.height=`${rect.height}px`;updateLineControls('live',liveLine);
 }
 function setLine(kind:string,value:number){value=linePosition(Math.max(0,Math.min(1,value)));if(kind==='live'){liveLineOverride=value;liveLine=value;layoutLiveLine();}else{reviewLineOverride=value;layoutOriginal(displayedSeconds??original.currentTime);scheduleDraft();}}

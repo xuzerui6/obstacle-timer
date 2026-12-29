@@ -98,6 +98,7 @@ public partial class MainWindow
     private void ToggleLocalOnly(object sender, RoutedEventArgs args)
     {
         hub.LocalRecordingOnly = LocalOnly.IsChecked == true;
+        PhoneMonitor.SetPreviewPaused(hub.LocalRecordingOnly);
         UpdateTimingTools();
     }
 
@@ -110,7 +111,7 @@ public partial class MainWindow
             finishDetails = manualViewer = archiveViewer = timingToolsOpen = false;
         }
         bool video = VideoRace(heat);
-        if (!video) { LocalOnly.IsChecked = false; hub.LocalRecordingOnly = false; }
+        if (!video) { LocalOnly.IsChecked = false; hub.LocalRecordingOnly = false; PhoneMonitor.SetPreviewPaused(false); }
         bool visible = manualViewer || video && !finishDetails;
         FinishSwitch.Visibility = video || manualViewer ? Visibility.Visible : Visibility.Collapsed;
         FinishSwitch.Content = archiveViewer ? "返回历史" : !video ? "返回计时" : visible ? "名单与信号" : "返回判读";
