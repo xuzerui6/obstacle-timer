@@ -22,9 +22,9 @@ public sealed class HeatManagementWindow : Window
     public TextBox GroupName { get; } = new() { MinWidth = 180, MaxLength = 80, ToolTip = "填写数字如3，或自定义名称如女子预赛" };
     public CheckBox DeletedOnly { get; } = new() { Content = "已删除组次", VerticalAlignment = VerticalAlignment.Center };
     public Button Rename { get; } = new() { Content = "保存组号/组名" };
-    public Button Delete { get; } = new() { Content = "删除本组", Background = Brushes.DarkSlateGray, Foreground = Brushes.White };
+    public Button Delete { get; } = new() { Content = "删除本组", Background = (System.Windows.Media.Brush)Application.Current.FindResource("StatusError"), Foreground = Brushes.White };
     public Button Restore { get; } = new() { Content = "恢复本组" };
-    public TextBlock Status { get; } = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0), Foreground = Brushes.LightGreen };
+    public TextBlock Status { get; } = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0), Foreground = (System.Windows.Media.Brush)Application.Current.FindResource("StatusOk") };
     private Heat? Selected => (Groups.SelectedItem as HeatPick)?.Heat;
 
     public HeatManagementWindow(TimingHub hub, string? selectedId, Action<string?> changed, Func<string, bool>? confirm = null)
@@ -33,7 +33,8 @@ public sealed class HeatManagementWindow : Window
         this.confirm = confirm ?? (text => MessageBox.Show(this, text, "删除组次", MessageBoxButton.YesNo,
             MessageBoxImage.Question) == MessageBoxResult.Yes);
         Title = "管理组次"; Width = 700; Height = 520; MinWidth = 540; MinHeight = 380;
-        Background = new SolidColorBrush(Color.FromRgb(11, 20, 28)); Foreground = Brushes.White;
+
+        Style = (Style)Application.Current.FindResource(typeof(Window));
         FontFamily = new FontFamily("Microsoft YaHei UI"); FontSize = 13;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         var layout = new Grid { Margin = new Thickness(14) };
@@ -70,8 +71,8 @@ public sealed class HeatManagementWindow : Window
             var marked=Groups.Items.OfType<HeatPick>().Where(p=>p.Checked).Select(p=>p.Heat).ToArray();
             var targets=marked.Length>0?marked:Selected is {} one?[one]:[];
             if(targets.Length==0||!this.confirm($"确定删除所选的 {targets.Length} 组吗？\n{string.Join("、",targets.Take(8).Select(h=>h.Name))}\n\n原始成绩、录像和历史保留30天，可在“已删除组次”中恢复；30天后自动永久清除。"))return;
-            try{hub.DeleteHeats(targets.Select(h=>new TimingHub.HeatSelection(h.Id,h.Version)).ToArray());changed(null);Refresh(null);Status.Text=$"{targets.Length}组已删除；可在已删除组次中恢复";Status.Foreground=Brushes.LightGreen;}
-            catch(Exception error){Status.Text=error.Message;Status.Foreground=Brushes.Orange;}
+            try{hub.DeleteHeats(targets.Select(h=>new TimingHub.HeatSelection(h.Id,h.Version)).ToArray());changed(null);Refresh(null);Status.Text=$"{targets.Length}组已删除；可在已删除组次中恢复";Status.Foreground=(System.Windows.Media.Brush)Application.Current.FindResource("StatusOk");}
+            catch(Exception error){Status.Text=error.Message;Status.Foreground=(System.Windows.Media.Brush)Application.Current.FindResource("StatusPending");}
         };
         Restore.Click += (_, _) => Apply(heat => hub.RestoreHeat(heat.Id, heat.Version, GroupName.Text), "本组已恢复，原成绩和原片保留");
         Refresh(selectedId);

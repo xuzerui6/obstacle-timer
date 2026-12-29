@@ -55,6 +55,7 @@ public sealed partial class TimingHub
                 if(heat?.Deleted==true)return Results.Json(new{error="本组已删除；原片保留，请先在管理组次中恢复"},Wire.Json,statusCode:410);
                 return Results.Json(new{recordingId=id,members=heat==null?[]:Engine.Members(heat).Select(r=>new{runId=r.Id,bib=r.Athlete.Bib,name=r.Athlete.Name,status=r.State.ToString()}).ToArray(),
                     reviews=store.NativeRows<NativeManualReview>("nativeManualReview",id).ToArray(),heatId=heat?.Id,heatVersion=heat?.Version,reviewList=ReviewListFor(heat),
+                    advancing=heat!=null && Engine.Divisions.Any(d=>d.Next is {Size:>4} m && m.HeatId==heat.Id),
                     scheduled=heat!=null && Engine.Divisions.Any(d=>d.Next?.HeatId==heat.Id),heatName=heat?.ReplacedByHeatId==null ? heat?.Name : heat.Name+"（重跑前 · 只读）",phase=heat?.Phase,orderOnly=heat?.OrderOnly==true,
                     startEventId=heat?.Start?.EventId,zeroId=store.NativeRows<NativeVideoZero>("nativeVideoZero",id).LastOrDefault()?.RequestId,
                     results=heat==null?[]:Engine.Members(heat).Select(r=>ManualRunView(r,heat,item)).ToArray()},Wire.Json);}

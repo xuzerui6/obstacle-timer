@@ -1,6 +1,6 @@
-#define MyAppVersion "0.7.20"
+#define MyAppVersion "0.7.33"
 #ifndef AppSource
-  #define AppSource "..\artifacts\windows-0.7.20"
+  #define AppSource "..\artifacts\windows-0.7.33"
 #endif
 [Setup]
 AppId={{AF1EF518-75A5-4A64-A41A-15B41565016D}
@@ -10,13 +10,15 @@ AppPublisher=Obstacle Timer
 DefaultDirName={localappdata}\Programs\ObstacleTimer
 DefaultGroupName=Obstacle Timer
 OutputDir=..\artifacts
-OutputBaseFilename=ObstacleTimer-Setup-0.7.20-win-x64
+OutputBaseFilename=ObstacleTimer-Setup-0.7.33-win-x64
 Compression=lzma2
 SolidCompression=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
+SetupIconFile=..\src\ObstacleTimer.Desktop\ObstacleTimer.ico
+VersionInfoVersion=0.7.33.0
 UninstallDisplayIcon={app}\ObstacleTimer.exe
 CloseApplications=no
 RestartApplications=no
@@ -88,7 +90,7 @@ var BackupPath: String;
 begin
   Result := '';
   if FileExists(ExpandConstant('{app}\ObstacleTimer.exe')) then begin
-    BackupPath := ExpandConstant('{localappdata}\ObstacleTimer\release-backups\') + GetDateTimeString('yyyymmdd-hhnnss', '', '');
+    BackupPath := ExpandConstant('{localappdata}\ObstacleTimer\release-backups\') + GetDateTimeString('yyyymmdd-hhnnss', '-', ':');
     if not BackupTree(ExpandConstant('{app}'), BackupPath) then
       Result := '无法创建旧程序回滚备份，升级已停止。请检查磁盘空间与访问权限。';
   end;
