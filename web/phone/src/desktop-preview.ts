@@ -122,6 +122,8 @@ function updateManualButton(){
  reviewPanel.classList.toggle('order-only',orderOnly);
  reviewFrameButton.disabled=savingManual||adopting||zeroBusy||original.readyState<1||!selectedReviewFrame();
  manualBlocked=manualBlockReason({recordingId,runner:manualRunner.value,seconds:displayedSeconds,seeking:original.seeking,paused:original.paused,ready:original.readyState>=2,width:original.videoWidth,height:original.videoHeight,pts:timing?.frames?.framePtsUs,saving:savingManual});
+ const awaitingRunner=!manualRunner.value && !!workspaceData?.members?.length;
+ if(awaitingRunner)manualBlocked='请选择选手';
  if(!manualBlocked){
   const pts=currentPresentedPts();
   if(pts==null)manualBlocked='当前呈现帧与保存时间不一致，请等待画面更新或重新定位。';
@@ -130,7 +132,7 @@ function updateManualButton(){
  oneKeyToggle.disabled=savingManual||adopting;
  manualSave.disabled=savingManual||adopting||zeroBusy||!retry&&!!manualBlocked;
  document.querySelector('#manual-blocker')!.textContent=retry&&!savingManual
-  ?`待重试原截图 · PTS ${retry.framePtsUs}μs`:manualBlocked;
+  ?`待重试原截图 · PTS ${retry.framePtsUs}μs`:awaitingRunner?'':manualBlocked;
  manualSave.title=retry?'重试发送原截图及其原始帧时间':manualBlocked;
  manualSave.textContent=savingManual?'保存中…':retry?'重试保存':orderOnly?'保存过线名次':'保存撞线画面';
  oneKeyButton.hidden=orderOnly||!oneKeyEnabled;
@@ -400,6 +402,8 @@ function renderRoster(){
  const focused=roster.contains(document.activeElement)?(document.activeElement as HTMLButtonElement).dataset.runId:undefined;
  roster.replaceChildren();
  reviewPanel.classList.toggle('scheduled-order',!!workspaceData?.scheduled);
+ const rosterHeading=document.querySelector<HTMLElement>('.judging-roster>strong');
+ if(rosterHeading)rosterHeading.textContent=workspaceData?.scheduled?'按过线顺序点选':workspaceData?.orderOnly?'过线名次':'本组判读名单';
  manualSave.hidden=!!workspaceData?.scheduled;
  if(workspaceData?.scheduled){scheduledRoster();return;}
  if(replayTitle){
@@ -442,6 +446,7 @@ function renderRoster(){
   if(workspaceData?.orderOnly){
    const result=workspaceData.results.find((r:any)=>r.runId===row.runId);
    const rank=result?.rank;
+   button.classList.toggle('placed',rank!=null);
    const tied=rank!=null&&workspaceData.results.some((r:any)=>r.runId!==row.runId&&r.rank===rank);
    status.textContent=rank==null?stateText(result?.state):((tied?'并列':'')+'第 '+rank+' 名');
   }
@@ -964,6 +969,7 @@ function deskCards(title:string,rows:DeskRow[]){
  for(const row of rows){
   const card=document.createElement('div'),name=document.createElement('strong'),result=document.createElement('small');
   name.textContent=row.Identity;result.textContent=row.Detail;
+  if(/^第 \d+ 名/.test(row.Detail))card.classList.add('placed');
   if(row.Ink)card.style.borderLeft='4px solid '+row.Ink;
   card.append(name,result);group.append(card);
  }

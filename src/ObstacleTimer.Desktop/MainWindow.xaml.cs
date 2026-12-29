@@ -480,7 +480,7 @@ public partial class MainWindow : Window
         bool pkSelected = (HeatPhaseList.SelectedItem as PhaseChoice)?.Phase == HeatPhase.Knockout;
         PrecisionList.IsEnabled = RoundingList.IsEnabled = ProfileConfirmed.IsEnabled = !pkSelected;
         PrepareButton.Content = pkSelected ? "准备本组" : "准备出发";
-        RepeatMixedButton.Visibility=h?.Mixed!=null && h.Start!=null ? Visibility.Visible : Visibility.Collapsed;
+        RepeatMixedButton.Visibility=h?.Mixed!=null && h.Start!=null && (!FinishVisible||timingToolsOpen) ? Visibility.Visible : Visibility.Collapsed;
         RepeatMixedButton.Content=h?.ReplacedByHeatId!=null ? "原组只读" : "本组重跑";
         RepeatMixedButton.IsEnabled=reviewable && h is {Mixed:not null, Start:not null, RecordingLive:false, RecordingStopped:true}
             && (fieldStatus?.ActiveHeatId==null || fieldStatus.ActiveHeatId==h.Id);

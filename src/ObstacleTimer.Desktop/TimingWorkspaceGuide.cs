@@ -120,14 +120,14 @@ public partial class MainWindow
         {
             if (heat.RecordingLive) return "录像中 · 末位过线后停录";
             if (!heat.RecordingStopped) return "首位过线前开启录像";
-            return scheduled ? "点本组回放，按过线顺序点击选手。" : "选择选手和撞线帧，保存名次。";
+            return scheduled ? "点回放判名次，按过线顺序点击选手。" : "选择选手和撞线帧，保存名次。";
         }
 
         if (heat?.OrderOnly == true && FinishVisible && !archiveViewer)
         {
             hint = heat.State==HeatState.Closed ? "名次已保存" :
                 heat.RecordingLive ? "末位过线后停录" :
-                !heat.RecordingStopped ? "请在手机上开启录像" :
+                !heat.RecordingStopped ? "点击开始录像" :
                 fieldStatus?.ActiveCapture?.Upload?.State=="confirmed" ? "按过线顺序点选，核对后确认" : "原片回传中";
         }
         string details = heat is null || heat.OrderOnly ? "" :

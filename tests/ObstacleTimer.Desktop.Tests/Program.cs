@@ -268,6 +268,20 @@ internal static class Program
                     r.Revisions.Add(new ResultRevision(1,Wire.Id(),"confirmed",30009000L+Array.FindIndex(drawOrder,t=>t.Man==r.Athlete.Id || t.Woman==r.Athlete.Id)*1000000L,null,null,null,"test",DateTimeOffset.UtcNow));
                 }
                 typeof(MainWindow).GetMethod("Refresh",BindingFlags.NonPublic|BindingFlags.Instance)!.Invoke(window,null);
+                Pump();
+                var cards=Find<ItemsControl>("TeamCards");
+                Check(cards.IsVisible && cards.Items.Count==h.RunIds.Count &&
+                    Find<TextBlock>("VideoStage").Text.Contains(h.Mixed!.Women?"女子棒":"男子棒") &&
+                    Find<TextBlock>("VideoRound").Text.Contains(h.Mixed.Final?"决赛":"预赛"),
+                    "stage and active team cards: "+h.Name);
+                if(h.Mixed!.Women && count==4){
+                    Check(cards.Items.Cast<object>().Any(c=>c.ToString()!.Contains("暂计 60.018000 秒")),
+                        "team subtotal uses both legs and original microseconds before closing");
+                    var shot=new RenderTargetBitmap((int)window.ActualWidth,(int)window.ActualHeight,96,96,PixelFormats.Pbgra32);
+                    shot.Render(window);
+                    var img=new PngBitmapEncoder();img.Frames.Add(BitmapFrame.Create(shot));
+                    using var dst=File.Create(Path.Combine(output,h.Mixed.Final?"team-final.png":"team-qual.png"));img.Save(dst);
+                }
                 Check(Find<Button>("CloseGroupButton").IsEnabled,"can confirm "+h.Name);
                 Click("CloseGroupButton");
             }
@@ -389,6 +403,17 @@ internal static class Program
             var bmp=new RenderTargetBitmap((int)w.ActualWidth,(int)w.ActualHeight,96,96,PixelFormats.Pbgra32);
             bmp.Render(w);var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bmp));
             using(var file=File.Create(Path.Combine(output,"knockout.png")))png.Save(file);
+            Check(Find<Border>("VideoStageBar").IsVisible && Find<TextBlock>("VideoDivision").Text.Contains("半决赛") &&
+                !Find<Border>("TeamStrip").IsVisible,"PK opens with the chosen heat and no team strip");
+            var flags=BindingFlags.Instance|BindingFlags.NonPublic;
+            var field=typeof(MainWindow).GetField("flights",flags)!;
+            var original=field.GetValue(w);
+            b.HeatId=hub.Engine.ActiveHeat!.Id;
+            field.SetValue(w,new Division[]{d});
+            typeof(MainWindow).GetMethod("ShowVideoStage",flags)!.Invoke(w,[hub.Engine.ActiveHeat]);
+            Check(Find<TextBlock>("VideoGroup").Text=="第 2 / 2 组" && Find<TextBlock>("VideoStage").Text.Contains("半决赛") &&
+                Find<TextBlock>("VideoRound").Text=="第 1 轮","bracket heat uses round-relative position");
+            field.SetValue(w,original);
             Check(!Find<Button>("FinishSwitch").IsVisible && !Find<Button>("DeskReconnect").IsVisible && !Find<Expander>("DetectionExtras").IsVisible,"PK hides secondary tools");
             Find<Button>("MoreTiming").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
             Check(Find<Button>("FinishSwitch").IsVisible && Find<Button>("DeskReconnect").IsVisible,"PK secondary tools open");

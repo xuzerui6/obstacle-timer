@@ -5,7 +5,11 @@ public sealed record MixedSlot(string Age, int Group, bool Women, bool Final)
     public string Label => $"{Age} 混合团体 {(Women?"女子":"男子")}" + (Final?"决赛":$"预赛 第{Group}组");
 }
 
-public sealed record TeamTime(string Man,string Woman,long? TotalUs,string Total,bool Pending);
+public sealed record TeamTime(string Man,string Woman,long? TotalUs,string Total,bool Pending)
+{
+    [System.Text.Json.Serialization.JsonIgnore] public long? ManUs { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public long? WomanUs { get; init; }
+}
 public sealed record MixedResult(MixedEntry Entry,TeamTime Qualifying,TeamTime? Final,int? Rank,int? Overall,bool Tie,bool FinalTie);
 
 public static class MixedRace
@@ -61,7 +65,7 @@ public static class MixedRace
             string man=Leg(men,t.Man,out var a),woman=Leg(women,t.Woman,out var b);
             long? sum=a+b;
             bool dns=(man=="DNS" && (woman=="DNS" || b.HasValue)) || (woman=="DNS" && a.HasValue);
-            return new(man,woman,sum,sum.HasValue?Seconds(sum.Value):pending?"—":dns?"DNS":"待裁定",pending);
+            return new(man,woman,sum,sum.HasValue?Seconds(sum.Value):pending?"—":dns?"DNS":"待裁定",pending){ManUs=a,WomanUs=b};
         }
         var rows=entries.Select(t=>new MixedResult(t,Time(t,false),t.FinalSeed>0?Time(t,true):null,null,null,false,false)).ToArray();
         bool ready=rows.All(r=>!r.Qualifying.Pending);

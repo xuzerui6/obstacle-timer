@@ -313,3 +313,12 @@ body.timing-desk.review-mode #review-panel.order-only:not(.scheduled-order) #rep
  body.timing-desk.review-mode #review-panel.order-only:not(.scheduled-order) #replay-player .judging-roster #judging-roster{grid-template-columns:1fr 1fr}
  body.timing-desk.review-mode #review-panel.order-only:not(.scheduled-order) #judging-roster button[data-run-id]{display:block}
 }
+
+body.timing-desk #desk-list section>div{min-height:59px;align-content:center;border-radius:7px}
+body.timing-desk #desk-list section>div strong{font-size:16px}
+body.timing-desk #desk-list .placed small,body.timing-desk.review-mode #judging-roster .placed small{color:#006849;font-weight:700}
+body.timing-desk #desk-list section>.placed{background:#edf8f4}
+body.timing-desk.review-mode #review-panel #replay-player .judging-roster>strong{font-size:15px;line-height:1.5;color:#12375c}
+body.timing-desk.review-mode #review-panel.scheduled-order #judging-roster .pk-place{margin-left:auto;color:#006849;font-weight:700}
+body.timing-desk.review-mode #review-panel.scheduled-order #judging-roster button[data-run-id]{display:flex;gap:4px;align-items:center;justify-content:space-between}
+@media(max-height:410px){body.timing-desk #desk-list section>div{min-height:44px;padding:5px 9px}}

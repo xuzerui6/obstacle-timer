@@ -195,7 +195,20 @@
     </Border>
     <Grid Grid.Row="1" Margin="0,0,0,8">
      <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-     <StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
+     <Border x:Name="VideoStageBar" Visibility="Collapsed" Margin="0,0,10,0" Background="#FFFFFF" BorderBrush="#CFDEEC" BorderThickness="1" CornerRadius="9" Padding="10,7">
+      <DockPanel LastChildFill="True">
+       <Border Background="#103456" CornerRadius="6" Padding="12,6" Margin="0,0,12,0" VerticalAlignment="Center">
+        <TextBlock x:Name="VideoDiscipline" Foreground="White" FontSize="15" FontWeight="Bold"/>
+       </Border>
+       <Border DockPanel.Dock="Right" Background="#E3EFFD" CornerRadius="6" Padding="12,5" VerticalAlignment="Center">
+        <TextBlock x:Name="VideoGroup" FontSize="17" FontWeight="Bold" Foreground="#0759A8"/>
+       </Border>
+       <TextBlock x:Name="VideoStage" DockPanel.Dock="Right" Margin="10,0,14,0" FontSize="19" FontWeight="Bold" Foreground="#12375C" VerticalAlignment="Center"/>
+       <TextBlock x:Name="VideoRound" DockPanel.Dock="Right" VerticalAlignment="Center" Foreground="#42627F" FontSize="14" FontWeight="SemiBold"/>
+       <TextBlock x:Name="VideoDivision" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}"/>
+      </DockPanel>
+     </Border>
+     <StackPanel x:Name="StandardHeatHeader" Margin="0,0,12,0" VerticalAlignment="Center">
       <DockPanel>
        <Border Style="{StaticResource TimingPhaseTag}" Margin="0,0,8,0">
         <TextBlock x:Name="TimingPhaseLabel" Text="资格赛" />
@@ -406,19 +419,44 @@
        </ScrollViewer>
       </DockPanel>
      </Border>
-     <Grid Grid.Column="1"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+     <Grid Grid.Column="1"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
       <DockPanel Margin="0,0,0,4">
        <Button x:Name="SaveFinishFrame" DockPanel.Dock="Right" Visibility="Collapsed" Content="保存截图" Click="SaveFinishFrameClick" Style="{StaticResource WorkspaceSecondaryButton}"/>
-       <Button x:Name="CameraAction" MinWidth="100" DockPanel.Dock="Right" Visibility="Collapsed" Content="开始录像" Click="CameraClick" Foreground="White" Background="#135CAA" Style="{StaticResource WorkspaceSecondaryButton}"/>
        <Button x:Name="DeskReconnect" DockPanel.Dock="Right" Content="重连画面" Click="ReloadMonitor" Style="{StaticResource WorkspaceSecondaryButton}"/>
-       <Button x:Name="DeskReview" DockPanel.Dock="Right" Content="录像回放" Click="OpenRecordingReview" Style="{StaticResource WorkspaceSecondaryButton}"/>
-       <Button x:Name="DeskLive" DockPanel.Dock="Right" Content="实时画面" Click="OpenLivePreview" Style="{StaticResource WorkspaceSecondaryButton}"/>
+       <Button x:Name="DeskReview" MinWidth="110" DockPanel.Dock="Right" Content="录像回放" Click="OpenRecordingReview" Style="{StaticResource WorkspaceSecondaryButton}"/>
+       <Button x:Name="CameraAction" MinWidth="100" DockPanel.Dock="Right" Visibility="Collapsed" Content="开始录像" Click="CameraClick" Foreground="White" Background="#135CAA" Style="{StaticResource WorkspaceSecondaryButton}"/>
+       <Button x:Name="DeskLive" MinWidth="88" DockPanel.Dock="Right" Content="实时画面" Click="OpenLivePreview" Style="{StaticResource WorkspaceSecondaryButton}"/>
        <Border x:Name="RoundNotice" DockPanel.Dock="Left" Visibility="Collapsed" Background="#006849" Padding="10,5" Margin="0,0,10,0" CornerRadius="4">
         <TextBlock x:Name="RoundNoticeText" FontWeight="Bold" FontSize="15" Foreground="White" AutomationProperties.LiveSetting="Assertive"/>
        </Border>
        <TextBlock x:Name="FinishTitle" Text="终点判读" FontSize="16" FontWeight="Bold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
       </DockPanel>
-      <local:EmbeddedMonitor x:Name="PhoneMonitor" Grid.Row="1" /><TextBlock x:Name="OfflinePreviewHint" Grid.Row="1" Visibility="Collapsed" Text="离线预览未启动录像服务。请在 Windows 完整模式中打开回放。" Margin="16" TextWrapping="Wrap" /><Expander x:Name="DetectionExtras" Foreground="#475F78" Header="检测与光电记录" Grid.Row="2" Margin="0,8,0,0"><ScrollViewer MaxHeight="360" VerticalScrollBarVisibility="Auto"><Grid Margin="0,12,0,0" TextElement.Foreground="#172F49" Height="620"><Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+      <local:EmbeddedMonitor x:Name="PhoneMonitor" Grid.Row="1" /><TextBlock x:Name="OfflinePreviewHint" Grid.Row="1" Visibility="Collapsed" Text="离线预览未启动录像服务。请在 Windows 完整模式中打开回放。" Margin="16" TextWrapping="Wrap" /><Border x:Name="TeamStrip" Grid.Row="2" Visibility="Collapsed" Margin="0,7,0,0" Padding="0" Background="#FFFFFF" BorderThickness="1" BorderBrush="#CCDBEA" CornerRadius="9">
+       <DockPanel>
+        <Border Background="#12375C" CornerRadius="8,0,0,8" Padding="13,6">
+         <StackPanel VerticalAlignment="Center">
+          <TextBlock Text="团体累计" Foreground="White" FontWeight="Bold" FontSize="15"/>
+          <TextBlock x:Name="LegCaption" Foreground="#CAE5FF" FontSize="12" Margin="0,4,0,0"/>
+         </StackPanel>
+        </Border>
+        <ItemsControl x:Name="TeamCards" HorizontalContentAlignment="Stretch">
+         <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+         <ItemsControl.ItemTemplate><DataTemplate>
+          <Border BorderBrush="#D7E3EF" BorderThickness="1,0,0,0" Padding="10,6">
+           <StackPanel>
+            <DockPanel>
+             <TextBlock Text="{Binding Place}" DockPanel.Dock="Right" FontSize="12" FontWeight="Bold" Foreground="#006849" VerticalAlignment="Center" Margin="5,0,0,0"/>
+             <TextBlock Text="{Binding Team}" ToolTip="{Binding Team}" TextTrimming="CharacterEllipsis" FontSize="14" FontWeight="Bold" Foreground="#102E50"/>
+            </DockPanel>
+            <TextBlock Text="{Binding Total}" FontFamily="Microsoft YaHei UI" Foreground="{Binding Ink}" FontSize="19" FontWeight="Bold" Margin="0,1,0,1"/>
+            <TextBlock Text="{Binding Legs}" ToolTip="{Binding Legs}" TextTrimming="CharacterEllipsis" Foreground="#395677" FontSize="12"/>
+           </StackPanel>
+          </Border>
+         </DataTemplate></ItemsControl.ItemTemplate>
+        </ItemsControl>
+       </DockPanel>
+      </Border>
+      <Expander x:Name="DetectionExtras" Foreground="#475F78" Header="检测与光电记录" Grid.Row="3" Margin="0,8,0,0"><ScrollViewer MaxHeight="360" VerticalScrollBarVisibility="Auto"><Grid Margin="0,12,0,0" TextElement.Foreground="#172F49" Height="620"><Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
     <StackPanel><WrapPanel><TextBlock Text="查看组次" VerticalAlignment="Center" /><ComboBox x:Name="VisionHeatList" Width="180" DisplayMemberPath="Name" SelectionChanged="VisionHeatSelected" /><Button x:Name="CloseGroupButton2" Content="结束本组" Click="CloseGroup" /></WrapPanel><TextBlock x:Name="VisionPipelineStatus" TextWrapping="Wrap" Foreground="#475F78" Margin="0,4,0,8" /><TextBlock x:Name="VisionEmptyState" TextWrapping="Wrap" Foreground="#914700" Margin="0,0,0,12" /></StackPanel>
     <DataGrid Grid.Row="1" x:Name="VisionGrid" SelectionChanged="VisionSelected"><DataGrid.Columns><DataGridTextColumn Header="轨迹" Binding="{Binding Track}" Width="95" /><DataGridTextColumn Header="号码" Binding="{Binding Bib}" Width="70" /><DataGridTextColumn Header="候选 / 秒" Binding="{Binding Time}" Width="100" /><DataGridTextColumn Header="核验状态" Binding="{Binding Status}" Width="*" /><DataGridTextColumn Header="版本" Binding="{Binding Revision}" Width="55" /></DataGrid.Columns></DataGrid>
     <StackPanel Grid.Row="2"><TextBlock x:Name="VisionDetails" TextWrapping="Wrap" Foreground="#475F78" Margin="0,8" /><WrapPanel><ComboBox x:Name="VisionRunner" SelectionChanged="ActionSelectionChanged" Width="210" DisplayMemberPath="Label" /><Button x:Name="BindVisionButton" Content="绑定视频候选" Click="BindVision" /><Button x:Name="UndoVisionButton" Content="撤销视频绑定" Click="UndoVision" Style="{StaticResource WorkspaceSecondaryButton}" /><Button x:Name="IgnoreVisionButton" Content="忽略此候选" Click="IgnoreVision" Style="{StaticResource WorkspaceSecondaryButton}" /><Button x:Name="UseBackupButton" Content="启用已匹配光电门备份" Click="UseBackup" /><Button x:Name="UseCameraButton" Content="切回已核验视频" Click="UseCamera" /></WrapPanel><TextBox x:Name="VisionNote" ToolTip="备注选填，操作自动留存历史" Margin="0,8" /><TextBlock Text="备注用于上面的来源操作；匹配号码请到现场计时页操作。" Foreground="#475F78" /></StackPanel>

@@ -37,16 +37,18 @@ public partial class MainWindow
         bool integrated=visible && !archiveViewer && VideoRace(heat) && !hub.DesktopPreview;
         SaveFinishFrame.Visibility=integrated?Visibility.Visible:Visibility.Collapsed;
         SaveFinishFrame.IsEnabled=integrated && PhoneMonitor.IsReview && PhoneMonitor.ViewedRecordingId!=null;
-        DeskReview.Content=integrated?"本组回放":"录像回放";
+        DeskReview.Content=integrated?(heat!.OrderOnly?"回放判名次":"回放判成绩"):"录像回放";
+        if(integrated && heat!=null)ShowCaptureStep(heat,show?take:fieldStatus?.ViewedCapture);
         DeskReview.IsEnabled=!integrated || !show || take?.Upload?.State=="confirmed" || heat!.RecordingStopped && take?.State!="saved";
         DeskLive.IsEnabled=!integrated || PhoneMonitor.IsReview;
+        DeskReview.Style=(Style)FindResource(integrated && DeskReview.IsEnabled && !PhoneMonitor.IsReview?"WorkspacePrimaryButton":"WorkspaceSecondaryButton");
         DeskReview.FontWeight=integrated && PhoneMonitor.IsReview?FontWeights.Bold:FontWeights.Normal;
         DeskLive.FontWeight=integrated && !PhoneMonitor.IsReview?FontWeights.Bold:FontWeights.Normal;
         CameraAction.Visibility=show?Visibility.Visible:Visibility.Collapsed;
         if(!show || heat==null)return;
         bool stop=take?.State is "recording" or "starting";
         bool saved=take?.Upload?.State=="confirmed";
-        CameraAction.Content=take?.State switch {
+        CameraAction.Content=take?.State=="unknown" && heat.RecordingStopped?"录制结束":take?.State switch {
             "recording"=>"停止录像", "starting"=>"正在开录", "stopping" or "stop-requested"=>"正在保存",
             "saved"=>saved?"已接收":"原片回传中", "failed"=>"重新录像", _=>"开始录像"};
         CameraAction.Background=(System.Windows.Media.Brush)Application.Current.FindResource(stop?"StatusError":"StatusOk");
@@ -140,6 +142,110 @@ public partial class MainWindow
         return (division,division?.Matches.FirstOrDefault(m=>m.HeatId==heat.Id));
     }
 
+    private void ShowVideoStage(Heat heat)
+    {
+        var (division,match)=BracketEntry(heat);
+        VideoDiscipline.Text=heat.Phase==HeatPhase.MixedTeam?"混合团体":"PK 赛";
+        VideoRound.Text="";
+        if(heat.Mixed is {} leg)
+        {
+            int groups=leg.Final?1:Math.Max(leg.Group,mixedEntries.Where(t=>t.Age==leg.Age).Select(t=>t.Group).DefaultIfEmpty().Max());
+            VideoDivision.Text=leg.Age;
+            VideoRound.Text=leg.Final?"决赛":"预赛";
+            VideoStage.Text=leg.Women?"第 2 棒 · 女子棒":"第 1 棒 · 男子棒";
+            VideoGroup.Text=$"第 {leg.Group} / {groups} 组";
+        }
+        else if(division!=null && match!=null)
+        {
+            var rounds=division.Matches.Where(m=>m.Size==match.Size&&m.IsSmallFinal==match.IsSmallFinal).ToList();
+            VideoDivision.Text=division.Name;
+            var sizes=division.Matches.Select(m=>m.Size).Distinct().ToList();
+            VideoRound.Text=$"第 {sizes.IndexOf(match.Size)+1} 轮";
+            VideoStage.Text=match.Size switch {
+                4=>match.Label,8=>"半决赛 · 8 进 4",16=>"1/4 决赛 · 16 进 8",_=>StageName(match)};
+            VideoGroup.Text=$"第 {rounds.IndexOf(match)+1} / {rounds.Count} 组";
+        }
+        else
+        {
+            VideoDivision.Text=heat.Name;
+            VideoStage.Text="自选组次";
+            VideoGroup.Text=$"本组 {heat.RunIds.Count} 人";
+        }
+    }
+
+    private void ShowCaptureStep(Heat heat,TimingHub.CaptureStatus? take)
+    {
+        bool pk=heat.OrderOnly;
+        bool closed=heat.State==HeatState.Closed;
+        bool recording=take?.State=="recording";
+        bool ready=take?.Upload?.State=="confirmed";
+        string state=closed?"本组已结束":take?.State switch {
+            "failed"=>"录像失败","starting"=>"正在开录","recording"=>"●  录像中",
+            "stopping" or "stop-requested"=>"保存中","saved" when !ready=>"原片回传中",
+            _ when ready=>PhoneMonitor.IsReview?(pk?"名次判读":"成绩判读"):"原片已就绪",
+            _ when heat.RecordingLive=>"核对录像状态",_ when heat.RecordingStopped=>"等待原片",_=>"待录像"};
+        string action=pk ? (BracketEntry(heat).Match is {Size:>4}?"前 2 名晋级":"按过线顺序判名次")
+            : $"终点 {heat.Finishes.Count(f=>!f.Ignored)} / {heat.RunIds.Count}";
+        if(closed)action=heat.ClosedWithPending?"仍有待复核记录":pk?"名次已确认":"成绩已确认";
+        if(heat.Warning.Length>0 || heat.EvidenceIncomplete)
+            action=heat.Warning.Length>0?heat.Warning:"录像证据不完整";
+        FinishTitle.Text=state+"    ·    "+action;
+        FinishTitle.ToolTip=FinishTitle.Text;
+        FinishTitle.Foreground=(System.Windows.Media.Brush)FindResource(
+            recording||take?.State=="failed"||heat.EvidenceIncomplete||heat.Warning.Length>0?"StatusError":ready||closed?"StatusOk":"WorkspaceInstrument");
+        if(heat.Phase==HeatPhase.MixedTeam)
+        {
+            bool unstable=!closed && heat.Id==fieldStatus?.ActiveHeatId && !fieldStatus.Sync.StartsWith("可用",StringComparison.Ordinal);
+            RoundNotice.Visibility=unstable?Visibility.Visible:Visibility.Collapsed;
+            RoundNoticeText.Text=unstable?"对时未就绪":"";
+            RoundNotice.Background=(System.Windows.Media.Brush)FindResource("StatusError");
+        }
+    }
+
+    private sealed record TeamCard(string Team,string Legs,string Total,string Place,string Ink);
+    private void ShowTeamCards(Heat heat,MixedSlot leg,MixedResult[] results,RaceRun[] members)
+    {
+        // Official totals always come from MixedRace. A confirmed leg in an open heat
+        // may contribute to a provisional display only, never to seeding or ranking.
+        var cards=new List<TeamCard>();
+        foreach(var member in members)
+        {
+            var row=results.FirstOrDefault(r=>(leg.Women?r.Entry.Woman:r.Entry.Man)==member.Athlete.Id);
+            if(row==null)continue;
+            var time=leg.Final?row.Final:row.Qualifying;
+            if(time==null)continue;
+            string man=time.Man,woman=time.Woman;
+            long? total=time.TotalUs;
+            bool interim=false;
+            if(heat.State!=HeatState.Closed && !heat.Deleted && heat.ReplacedByHeatId==null)
+            {
+                string current=member.State is RunState.Dns or RunState.Dnf or RunState.Dsq ?
+                    member.State.ToString().ToUpperInvariant():"待确认";
+                if(member.State==RunState.Confirmed && member.ElapsedUs is long us && member.Start?.Source!="simulation" &&
+                   (member.Start!=null || member.OfficialSource=="manual-entry"))
+                {
+                    current=MixedRace.Seconds(us);
+                    if((leg.Women?time.ManUs:time.WomanUs) is long previous)
+                    {
+                        total=us+previous;
+                        interim=true;
+                    }
+                }
+                if(leg.Women)woman=current;else man=current;
+            }
+            int? rank=leg.Final?row.Overall:row.Rank;
+            string place=rank.HasValue?((leg.Final?row.FinalTie:row.Tie)?"并列 ":"")+$"第 {rank} 名":"";
+            bool abnormal=man is "DNS" or "DNF" or "DSQ" || woman is "DNS" or "DNF" or "DSQ";
+            string label=total.HasValue?(interim?"暂计 ":"")+MixedRace.Seconds(total.Value)+" 秒":
+                time.Total!="—"?time.Total:abnormal?"待裁定":man=="—"||man=="待确认"?"待男子成绩":woman=="—"||woman=="待确认"?"待女子成绩":"待裁定";
+            cards.Add(new(row.Entry.Unit,$"男 {man}    女 {woman}",label,place,
+                interim?"#945100":total.HasValue?"#006849":"#395677"));
+        }
+        LegCaption.Text=leg.Final?"决赛 · 秒":"预赛 · 秒";
+        UpdateRows(TeamCards,cards.ToArray());
+        TeamStrip.Visibility=cards.Count>0?Visibility.Visible:Visibility.Collapsed;
+    }
+
     private void RefreshRound(Heat heat)
     {
         var (division,match)=BracketEntry(heat);
@@ -149,11 +255,6 @@ public partial class MainWindow
         RoundNotice.Background=(System.Windows.Media.Brush)Application.Current.FindResource("StatusOk");
         RoundNoticeText.Text = notice;
         RoundNotice.Visibility = notice.Length>0 ? Visibility.Visible : Visibility.Collapsed;
-        FinishTitle.Text = heat.State==HeatState.Closed ? "已确认名次" :
-            heat.RecordingLive ? "●  录像中" : !heat.RecordingStopped ? "等待开录" :
-            fieldStatus?.ActiveCapture?.Upload?.State=="confirmed" ? "待判名次" : "等待原片";
-        FinishTitle.Foreground = heat.RecordingLive ? (System.Windows.Media.Brush)Application.Current.FindResource("StatusError") :
-            (System.Windows.Media.Brush)FindResource("WorkspaceInstrument");
     }
 
     private void ToggleLocalOnly(object sender, RoutedEventArgs args)
@@ -176,6 +277,11 @@ public partial class MainWindow
         bool visible = manualViewer || video && !finishDetails;
         FinishSwitch.Visibility = video || manualViewer ? Visibility.Visible : Visibility.Collapsed;
         FinishSwitch.Content = archiveViewer ? "返回历史" : !video ? "返回计时" : visible ? "名单与信号" : "返回判读";
+        bool competition=visible && video && !archiveViewer;
+        StandardHeatHeader.Visibility=competition?Visibility.Collapsed:Visibility.Visible;
+        VideoStageBar.Visibility=competition?Visibility.Visible:Visibility.Collapsed;
+        TeamStrip.Visibility=Visibility.Collapsed;
+        if(competition)ShowVideoStage(heat!);
         RefreshCamera(heat,visible);
         FinishDesk.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         if (visible)
@@ -188,17 +294,7 @@ public partial class MainWindow
             if (pk && !archiveViewer) RefreshRound(heat!);
             else
             {
-                bool unstable = !archiveViewer && heat?.Phase == HeatPhase.MixedTeam &&
-                    heat.Id == fieldStatus?.ActiveHeatId && !fieldStatus.Sync.StartsWith("可用",StringComparison.Ordinal);
-                RoundNotice.Visibility=unstable ? Visibility.Visible : Visibility.Collapsed;
-                if(unstable)
-                {
-                    RoundNotice.Background=(System.Windows.Media.Brush)Application.Current.FindResource("StatusError");
-                    RoundNoticeText.Text="对时未就绪";
-                    int stops=heat!.Finishes.Count(f=>!f.Ignored);
-                    FinishTitle.Text=$"Timy3 终点 {stops} / {heat.RunIds.Count}";
-                    FinishSwitch.Content="名单与信号";
-                }
+                RoundNotice.Visibility=Visibility.Collapsed;
                 FinishTitle.ClearValue(TextBlock.ForegroundProperty);
             }
             if (video && !archiveViewer)
@@ -210,6 +306,8 @@ public partial class MainWindow
                     int place = int.TryParse(r.Rank, out int n) ? n : 0;
                     string detail = pk ? place > 0 ? $"第 {place} 名" : r.Status :
                         $"{members[i].Athlete.Team}   {(r.Time=="—" ? r.Status : r.Time+" 秒")}";
+                    if(heat!.Mixed!=null && members[i] is {State:RunState.Confirmed,ElapsedUs:long legUs} member)
+                        detail=$"{member.Athlete.Team}   {MixedRace.Seconds(legUs)} 秒";
                     if (pk && match is { Size: > 4 } && place is 1 or 2)
                         detail += match.Order.Length == 0 ? " · 暂列前二" : " · 晋级";
                     return new FinishLine(r.Id, $"#{r.Bib}  {r.Name}", detail, colors[i % colors.Length]);
@@ -221,8 +319,10 @@ public partial class MainWindow
                 if (heat!.Mixed is {} leg)
                 {
                     var entries = mixedEntries.Where(t=>t.Age==leg.Age).ToArray();
+                    var scores=MixedRace.Results(entries,heats,runs);
+                    ShowTeamCards(heat,leg,scores,members);
                     if (entries.Length > 0)
-                        totals = MixedRace.Results(entries,heats,runs)
+                        totals = scores
                             .OrderBy(r=>(leg.Final?r.Overall:r.Rank)??int.MaxValue)
                             .Where(r=>!leg.Final || r.Final!=null).Select(r=>{
                                 var score = leg.Final ? r.Final! : r.Qualifying;
@@ -234,7 +334,8 @@ public partial class MainWindow
                 }
                 TeamTotalsHeading.Visibility = totals.Length>0 ? Visibility.Visible : Visibility.Collapsed;
                 UpdateRows(FinishTeams,totals);
-                PhoneMonitor.SetRoster(heat.Id,lines,totals);
+                ShowCaptureStep(heat,heat.Id==fieldStatus?.ActiveHeatId?fieldStatus.ActiveCapture:fieldStatus?.ViewedCapture);
+                PhoneMonitor.SetRoster(heat.Id,lines,Array.Empty<FinishLine>());
             }
         }
         UpdateTimingTools();
