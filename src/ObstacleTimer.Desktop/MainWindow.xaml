@@ -57,8 +57,8 @@
              BorderThickness="0" Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
              ScrollViewer.VerticalScrollBarVisibility="Disabled" KeyboardNavigation.TabNavigation="Once" AutomationProperties.Name="赛事工作区">
      <ListBox.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate></ListBox.ItemsPanel>
-     <ListBoxItem Tag="OverviewTab" AutomationProperties.Name="赛务总览">
-      <TextBlock Text="赛务总览" TextWrapping="NoWrap" />
+     <ListBoxItem Tag="OverviewTab" AutomationProperties.Name="赛事总览">
+      <TextBlock Text="赛事总览" TextWrapping="NoWrap" />
      </ListBoxItem>
      <ListBoxItem Tag="RosterTab" AutomationProperties.Name="选手与队伍">
       <TextBlock Text="选手与队伍" TextWrapping="NoWrap" />
@@ -572,46 +572,142 @@
      </DockPanel>
     </Border>
    </TabItem>
-   <TabItem x:Name="OverviewTab" Header="赛务总览">
-    <Grid Margin="0,8,0,0">
-     <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
-     <Border Background="#172F49" CornerRadius="10" Padding="20,16">
-      <Grid>
-       <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-       <StackPanel>
-        <TextBlock Text="现场采集" Foreground="#C5D9EF" FontSize="12" />
-        <TextBlock x:Name="OverviewHeat" Text="尚无采集组" Foreground="White" FontSize="24" FontWeight="SemiBold" Margin="0,4,0,0" />
-        <TextBlock x:Name="OverviewDevices" Foreground="#C5D9EF" Margin="0,4,0,0" />
-        <TextBlock x:Name="OverviewCompetitionMeta" Foreground="#C5D9EF" TextWrapping="Wrap" Margin="0,4,0,0" />
-       </StackPanel>
-      </Grid>
-     </Border>
-     <UniformGrid Grid.Row="1" Columns="3" Margin="0,12,0,12">
-      <Border Style="{StaticResource WorkspaceCard}" Margin="0,0,8,0"><StackPanel>
-       <TextBlock Text="选手名单" Foreground="{StaticResource WorkspaceMuted}" /><TextBlock x:Name="OverviewAthletes" FontFamily="Consolas" FontSize="24" />
-      </StackPanel></Border>
-      <Border Style="{StaticResource WorkspaceCard}" Margin="4,0"><StackPanel>
-       <TextBlock Text="比赛组次" Foreground="{StaticResource WorkspaceMuted}" /><TextBlock x:Name="OverviewGroups" FontFamily="Consolas" FontSize="24" />
-      </StackPanel></Border>
-      <Border Style="{StaticResource WorkspaceCard}" Margin="8,0,0,0"><StackPanel>
-       <TextBlock Text="待判读 / 待采用" Foreground="{StaticResource WorkspaceMuted}" /><TextBlock x:Name="OverviewPending" FontFamily="Consolas" FontSize="24" />
-      </StackPanel></Border>
-     </UniformGrid>
-     <Border Grid.Row="2" Style="{StaticResource WorkspaceCard}">
-      <Grid><Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
-       <DockPanel Margin="0,0,0,8">
-        <Button DockPanel.Dock="Right" Content="打开所选场次" Click="OpenOverviewHeat" />
-        <TextBlock Text="比赛组次" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
-       </DockPanel>
-       <DataGrid x:Name="OverviewHeats" Grid.Row="1">
-        <DataGrid.Columns>
-         <DataGridTextColumn Header="组次" Width="*" Binding="{Binding Name}" />
-         <DataGridTextColumn Header="选手人数" Width="96" Binding="{Binding Members}" />
-         <DataGridTextColumn Header="状态" Width="120" Binding="{Binding Status}" />
-        </DataGrid.Columns>
-       </DataGrid>
-      </Grid>
-     </Border>
+   <TabItem x:Name="OverviewTab" Header="赛事总览">
+    <Grid Margin="0,4,0,0">
+     <Grid.Resources>
+      <Style x:Key="OverviewFilter" TargetType="ListBoxItem">
+       <Setter Property="Foreground" Value="{StaticResource WorkspaceMuted}"/>
+       <Setter Property="Cursor" Value="Hand"/>
+       <Setter Property="Template">
+        <Setter.Value>
+         <ControlTemplate TargetType="ListBoxItem">
+          <Border x:Name="FilterFace" Background="Transparent" Padding="14,6" CornerRadius="16" BorderThickness="1" BorderBrush="Transparent">
+           <ContentPresenter/>
+          </Border>
+          <ControlTemplate.Triggers>
+           <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="FilterFace" Property="Background" Value="{StaticResource WorkspaceSelection}"/></Trigger>
+           <Trigger Property="IsSelected" Value="True">
+            <Setter Property="Foreground" Value="White"/>
+            <Setter TargetName="FilterFace" Property="Background" Value="{StaticResource WorkspaceBlue}"/>
+           </Trigger>
+           <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="FilterFace" Property="BorderBrush" Value="{StaticResource RaceGold}"/></Trigger>
+          </ControlTemplate.Triggers>
+         </ControlTemplate>
+        </Setter.Value>
+       </Setter>
+      </Style>
+      <Style x:Key="OverviewInk" TargetType="TextBlock">
+       <Setter Property="Foreground" Value="{StaticResource WorkspaceMuted}"/>
+       <Setter Property="FontWeight" Value="SemiBold"/>
+       <Style.Triggers>
+        <DataTrigger Binding="{Binding State}" Value="Live"><Setter Property="Foreground" Value="{StaticResource WorkspaceBlue}"/></DataTrigger>
+        <DataTrigger Binding="{Binding State}" Value="Attention"><Setter Property="Foreground" Value="{StaticResource StatusPending}"/></DataTrigger>
+        <DataTrigger Binding="{Binding State}" Value="Complete"><Setter Property="Foreground" Value="{StaticResource StatusOk}"/></DataTrigger>
+       </Style.Triggers>
+      </Style>
+      <ItemsPanelTemplate x:Key="StageColumns"><UniformGrid Rows="1"/></ItemsPanelTemplate>
+     </Grid.Resources>
+     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+     <DockPanel Margin="0,4,0,14">
+      <Border DockPanel.Dock="Right" CornerRadius="20" Background="White" BorderBrush="{StaticResource WorkspaceLine}" BorderThickness="1" Padding="3">
+       <ListBox x:Name="OverviewFilters" Background="Transparent" BorderThickness="0" SelectedIndex="0"
+                ItemContainerStyle="{StaticResource OverviewFilter}" SelectionChanged="OverviewFilterChanged"
+                AutomationProperties.Name="按比赛状态筛选" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Disabled">
+        <ListBox.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate></ListBox.ItemsPanel>
+        <ListBoxItem Content="全部"/>
+        <ListBoxItem Content="进行中" Tag="Live"/>
+        <ListBoxItem Content="待处理" Tag="Attention"/>
+        <ListBoxItem Content="未开始" Tag="Waiting"/>
+        <ListBoxItem Content="已完赛" Tag="Complete"/>
+       </ListBox>
+      </Border>
+      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+       <TextBlock Text="分组进度" FontSize="21" FontWeight="Bold" VerticalAlignment="Center"/>
+       <TextBlock Text="已完成 / 总数" Margin="16,3,0,0" Foreground="{StaticResource WorkspaceMuted}" VerticalAlignment="Center"/>
+      </StackPanel>
+     </DockPanel>
+     <ScrollViewer x:Name="OverviewScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <ItemsControl x:Name="OverviewSections">
+       <ItemsControl.ItemTemplate>
+        <DataTemplate>
+         <Border Background="White" BorderBrush="{StaticResource WorkspaceLine}" BorderThickness="1" CornerRadius="9" Margin="0,0,0,14">
+          <StackPanel>
+           <Border CornerRadius="8,8,0,0" Background="#DFEAF5" Padding="14,10">
+            <Grid>
+             <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="168"/><ColumnDefinition Width="151"/><ColumnDefinition Width="*"/><ColumnDefinition Width="100"/>
+             </Grid.ColumnDefinitions>
+             <TextBlock Text="{Binding Title}" FontWeight="Bold" FontSize="16" VerticalAlignment="Center"/>
+             <TextBlock Grid.Column="1" Text="当前状态" FontWeight="SemiBold" VerticalAlignment="Center"/>
+             <ItemsControl Grid.Column="2" ItemsSource="{Binding Headers}" ItemsPanel="{StaticResource StageColumns}" VerticalAlignment="Center">
+              <ItemsControl.ItemTemplate><DataTemplate><TextBlock Text="{Binding}" TextAlignment="Center" FontWeight="SemiBold"/></DataTemplate></ItemsControl.ItemTemplate>
+             </ItemsControl>
+             <TextBlock Grid.Column="3" Text="查看" HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="SemiBold"/>
+            </Grid>
+           </Border>
+           <ItemsControl ItemsSource="{Binding Groups}">
+            <ItemsControl.ItemTemplate>
+             <DataTemplate>
+              <Border Padding="14,6" BorderThickness="0,0,0,1" BorderBrush="#E2EAF2">
+               <Border.Style>
+                <Style TargetType="Border">
+                 <Style.Triggers>
+                  <DataTrigger Binding="{Binding State}" Value="Live"><Setter Property="Background" Value="#F3F8FF"/></DataTrigger>
+                  <DataTrigger Binding="{Binding State}" Value="Attention"><Setter Property="Background" Value="#FFFBF5"/></DataTrigger>
+                 </Style.Triggers>
+                </Style>
+               </Border.Style>
+               <Grid>
+                <Grid.ColumnDefinitions>
+                 <ColumnDefinition Width="168"/><ColumnDefinition Width="151"/><ColumnDefinition Width="*"/><ColumnDefinition Width="100"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                 <TextBlock Text="{Binding Name}" ToolTip="{Binding Name}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" MaxWidth="110" FontSize="15" FontWeight="SemiBold"/>
+                 <TextBlock Text="{Binding Size}" VerticalAlignment="Center" Foreground="{StaticResource WorkspaceMuted}" Margin="8,0,0,0"/>
+                </StackPanel>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                 <TextBlock Text="{Binding Status}" Style="{StaticResource OverviewInk}" FontSize="14"/>
+                 <TextBlock Text="{Binding Detail}" ToolTip="{Binding Detail}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" FontSize="12" Foreground="{StaticResource WorkspaceMuted}"/>
+                </StackPanel>
+                <ItemsControl Grid.Column="2" ItemsSource="{Binding Phases}" ItemsPanel="{StaticResource StageColumns}" VerticalAlignment="Center">
+                 <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                   <Border CornerRadius="6" Height="30" MaxWidth="134" Margin="4,0" ToolTip="{Binding Hint}">
+                    <Border.Style>
+                     <Style TargetType="Border">
+                      <Setter Property="Background" Value="#F2F5F9"/>
+                      <Style.Triggers>
+                       <DataTrigger Binding="{Binding State}" Value="Complete"><Setter Property="Background" Value="{StaticResource TimingConfirmedSurface}"/></DataTrigger>
+                       <DataTrigger Binding="{Binding State}" Value="Live"><Setter Property="Background" Value="#CFE5FF"/></DataTrigger>
+                       <DataTrigger Binding="{Binding State}" Value="Attention"><Setter Property="Background" Value="#FFE9C8"/></DataTrigger>
+                       <DataTrigger Binding="{Binding Total}" Value="0"><Setter Property="Background" Value="Transparent"/></DataTrigger>
+                      </Style.Triggers>
+                     </Style>
+                    </Border.Style>
+                    <TextBlock Style="{StaticResource OverviewInk}" Text="{Binding Progress}" AutomationProperties.Name="{Binding Hint}"
+                               TextAlignment="Center" VerticalAlignment="Center" TextWrapping="NoWrap"/>
+                   </Border>
+                  </DataTemplate>
+                 </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <Button Grid.Column="3" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0" Padding="11,4"
+                        Style="{StaticResource WorkspaceSecondaryButton}" Content="{Binding Action}" IsEnabled="{Binding CanOpen}"
+                        ToolTip="{Binding Hint}" ToolTipService.ShowOnDisabled="True" Click="OpenOverviewGroup"/>
+               </Grid>
+              </Border>
+             </DataTemplate>
+            </ItemsControl.ItemTemplate>
+           </ItemsControl>
+          </StackPanel>
+         </Border>
+        </DataTemplate>
+       </ItemsControl.ItemTemplate>
+      </ItemsControl>
+     </ScrollViewer>
+     <StackPanel x:Name="OverviewEmpty" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed">
+      <TextBlock x:Name="OverviewEmptyText" FontSize="17" Foreground="{StaticResource WorkspaceMuted}"/>
+      <Button x:Name="OverviewEmptyAction" HorizontalAlignment="Center" Margin="0,14,0,0" Click="OverviewEmptyClick"/>
+     </StackPanel>
     </Grid>
    </TabItem>
    <TabItem x:Name="RosterTab" Header="选手与队伍">

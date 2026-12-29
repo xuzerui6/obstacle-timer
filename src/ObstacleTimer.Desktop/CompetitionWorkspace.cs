@@ -26,15 +26,6 @@ public partial class MainWindow
         string title = information.Name.Length > 0 ? information.Name : "未命名赛事";
         CurrentCompetitionLabel.Text = title;
         Title = $"障碍竞速 · {title}" + (hub.DesktopPreview ? " · 离线预览" : "");
-        var items = new[]
-        {
-            information.Date?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
-            information.StartTime?.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture),
-            information.Venue,
-            information.TechnicalDelegate.Length == 0 ? null : $"技术代表 {information.TechnicalDelegate}",
-            information.Weather
-        };
-        OverviewCompetitionMeta.Text = string.Join("  ·  ", items.Where(value => !string.IsNullOrWhiteSpace(value)));
     }
 
     private void SaveCompetitionDetails(object sender, RoutedEventArgs args) => Act(() =>

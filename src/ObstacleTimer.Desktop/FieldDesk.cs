@@ -79,7 +79,10 @@ public partial class MainWindow
         HeatActions.Visibility = archiveViewer ? Visibility.Collapsed : Visibility.Visible;
         MoreTiming.Visibility = !archiveViewer && (desk || finish) ? Visibility.Visible : Visibility.Collapsed;
         MoreTiming.Content = timingToolsOpen ? "收起操作  ▴" : "更多操作  ▾";
-        BroadcastTools.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        bool overview=WorkspaceTabs.SelectedItem==OverviewTab;
+        BroadcastTools.Visibility = compact || overview ? Visibility.Collapsed : Visibility.Visible;
+        TimingSummary.Visibility = overview ? Visibility.Collapsed : Visibility.Visible;
+        QualityLabel.Visibility = overview && !hub.Simulation && !hub.DesktopPreview ? Visibility.Collapsed : Visibility.Visible;
         FieldActions.Visibility = field && !compact ? Visibility.Visible : Visibility.Collapsed;
         TimingTools.Visibility = hideSetup ? Visibility.Collapsed : Visibility.Visible;
         QualificationAction.Visibility = compact && (rotating || finish) ? Visibility.Collapsed : Visibility.Visible;

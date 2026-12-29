@@ -181,7 +181,7 @@ public partial class MainWindow
             syncingFlight=false;
             if (running!=null || active?.Phase==HeatPhase.MixedTeam) selectedHeat=active!.Id;
             else if (first && active==null) selectedHeat=Flight?.Matches.LastOrDefault()?.HeatId??Flight?.Qualifiers.LastOrDefault();
-            if (previous!=null && flights.Any(f=>f.Matches.Any(m=>m.HeatId==previous && m.Order.Length>0)))
+            if (!OverviewTab.IsSelected && previous!=null && flights.Any(f=>f.Matches.Any(m=>m.HeatId==previous && m.Order.Length>0)))
                 WorkspaceTabs.SelectedItem=FieldTab;
         }
         if (Flight is not {} d) return;

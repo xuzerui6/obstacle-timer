@@ -475,6 +475,141 @@ internal static class Program
         finally{CloseBeforeDispose(w);hub.DisposeAsync().AsTask().GetAwaiter().GetResult();}
     }
 
+    private static void OverviewChecks(string dir,string output)
+    {
+        var hub=new TimingHub(dir,38152,true,true);
+        var info=CompetitionInformation.Empty with {Name="青少年障碍追逐锦标赛",SnowboardCross=true,SnowboardMixedTeam=true,Quota=32,SmallFinal=true};
+        hub.SaveCompetitionInformation(info);
+        var engine=hub.Engine;
+        var groups=new[]{"甲组男子","甲组女子","乙组男子","乙组女子","丙组男子","丙组女子"};
+        var roster=groups.SelectMany((name,i)=>Enumerable.Range(1,new[]{32,16,14,12,8,8}[i]).Select(n=>
+            new Athlete(Wire.Id(),(100*i+n).ToString(),"选手"+n,"代表队"+n,name))).ToArray();
+        hub.ImportRoster(roster);
+        hub.SaveDraw(roster.Where(a=>a.Division!=groups[^1]).Select(a=>a.Id).ToArray(),scoped:true);
+        var lookup=roster.ToDictionary(a=>a.Id);
+        Heat Add(string[] ids,HeatPhase phase,MixedSlot? slot=null)
+        {
+            var heat=new Heat {State=HeatState.Closed,Phase=phase,Name=slot?.Label??"资格赛",Mixed=slot,Profile=new(10000,RoundingMode.Cut,true)};
+            engine.Heats.Add(heat);
+            foreach(var id in ids)
+            {
+                var r=new RaceRun {HeatId=heat.Id,Athlete=lookup[id],Profile=heat.Profile,TimingMethod="timy-device",
+                    OfficialSource="manual-entry",State=RunState.Confirmed,
+                    Revisions=[new(1,"","confirmed",30000000+int.Parse(lookup[id].Bib)*10000L,null,null,null,"",DateTimeOffset.Now)]};
+                engine.Runs.Add(r);
+                heat.RunIds.Add(r.Id);
+            }
+            return heat;
+        }
+        foreach(var d in engine.Divisions.Take(4))
+        {
+            int n=d.Name==groups[3]?17:d.Starts.Length;
+            foreach(string id in d.Starts.Take(n)) d.Qualifiers.Add(Add([id],HeatPhase.Qualification).Id);
+            if(d.Name==groups[2] || d.Name==groups[3]) continue;
+            var table=QualificationPlace.Calculate(engine.Heats,engine.Runs,d.Quota,d);
+            d.Seed(d.OriginalStarts,table);
+            while(d.Next is {} m && (d.Name==groups[1] || m.Size>8 || m.Number==1 && m.Size==8))
+            {
+                m.HeatId=Add(m.Ids,HeatPhase.Knockout).Id;
+                d.Advance(m.Ids);
+            }
+        }
+        foreach(var age in new[]{"甲组","乙组","丙组"})
+        {
+            var teams=Enumerable.Range(1,6).Select(i=>new MixedEntry("代表队"+i,age,
+                roster.First(a=>a.Division==age+"男子" && a.Name=="选手"+i).Id,
+                roster.First(a=>a.Division==age+"女子" && a.Name=="选手"+i).Id,
+                (i+1)/2,age=="甲组" && i<=4?i:0)).ToArray();
+            engine.Teams.AddRange(teams);
+            if(age=="丙组") continue;
+            foreach(var g in teams.GroupBy(t=>t.Group))
+            {
+                Add(g.Select(t=>t.Man).ToArray(),HeatPhase.MixedTeam,new(age,g.Key,false,false));
+                Add(g.Select(t=>t.Woman).ToArray(),HeatPhase.MixedTeam,new(age,g.Key,true,false));
+            }
+            if(age=="甲组")
+            {
+                Add(teams.Take(4).Select(t=>t.Man).ToArray(),HeatPhase.MixedTeam,new(age,1,false,true));
+                Add(teams.Take(4).Select(t=>t.Woman).ToArray(),HeatPhase.MixedTeam,new(age,1,true,true));
+            }
+        }
+        var first=engine.Divisions[0];
+        var now=Add(first.Next!.Ids,HeatPhase.Knockout);
+        now.State=HeatState.Running;
+        now.Name="甲组男子 半决赛 第2组";
+        now.FinishAuthority="video-order";
+        first.Next.HeatId=now.Id;
+        OverviewSection[] Read()=>CompetitionOverview.Build(info,roster,engine.Divisions.ToArray(),engine.Teams.ToArray(),engine.Heats,engine.Runs);
+        var state=Read();
+        Check(state[0].Groups.Length==6 && state[1].Groups.Length==3,"one overview row per division and team age");
+        Check(state[0].Groups[0].Phases.Single(p=>p.Name=="半决赛").Progress=="1 / 2" &&
+            state[0].Groups[0].Detail.Contains("第2组"),"current semifinal and confirmed heats");
+        Check(state[0].Groups[1].State==OverviewState.Complete && state[0].Groups[1].Phases[2].Total==0 &&
+            state[0].Groups[1].Phases[^2].Done==1,"16 seeds skip round of 32 and finish consolation");
+        Check(state[0].Groups[2].Status=="待确认晋级" && state[0].Groups[3].Phases[1].Done==5 &&
+            state[0].Groups[5].Status=="待抽签","qualification rounds and unscheduled divisions");
+        Check(state[1].Groups[0].State==OverviewState.Complete && state[1].Groups[1].Status=="待确认晋级" &&
+            state[1].Groups[2].State==OverviewState.Waiting,"mixed finals, advancement and upcoming heats");
+        now.RecordingStopped=true;
+        Check(Read()[0].Groups[0].Status=="等待原片" &&
+            CompetitionOverview.Build(info,roster,engine.Divisions.ToArray(),engine.Teams.ToArray(),engine.Heats,engine.Runs,now.Id)[0].Groups[0].Status=="待判读",
+            "distinguish pending upload from a recording ready to judge");
+        Check(state[0].Groups.Count(r=>r.State==OverviewState.Live)==1 && !state[0].Groups[3].CanOpen,
+            "only the active heat is live and timing cannot be switched mid-run");
+        now.RecordingStopped=false;
+        var five=roster.Take(5).ToArray();
+        var one=new Division {Name=groups[0],Quota=16,Starts=five.Select(a=>a.Id).ToArray(),OriginalStarts=five.Select(a=>a.Id).ToArray()};
+        var legs=engine.Heats.Take(5).ToArray();
+        one.Qualifiers=legs.Select(h=>h.Id).ToList();
+        var singleInfo=info with {SnowboardCross=false,SkiCross=true,SmallFinal=false,Quota=16};
+        one.Seed(one.Starts,QualificationPlace.Calculate(legs,engine.Runs,16,one),5);
+        var qhr=CompetitionOverview.Build(singleInfo,five,[one],[],legs,engine.Runs)[0];
+        Check(qhr.Headers.Contains("QHR") && !qhr.Headers.Contains("资格赛 2") &&
+            qhr.Groups.Single().Phases.Single(p=>p.Name=="QHR").Total==1,"one qualifying round and QHR shown only where applicable");
+        var old=new Heat {Name="原组",ReplacedByHeatId=legs[0].Id,Phase=HeatPhase.MixedTeam,Mixed=new("甲组",1,false,false)};
+        var retired=new Heat {Name="已删除",Deleted=true};
+        var current=CompetitionOverview.Build(singleInfo,five,[one],[],[..legs,old,retired],engine.Runs);
+        Check(current.Length==1 && current[0].Groups.Length==1,"deleted and superseded heats never create extra rows");
+        Check(CompetitionOverview.Build(info,[],[],[],[],[]).Length==0,"empty event has no phantom groups");
+        var w=new MainWindow(hub){Left=-10000,Top=-10000,ShowInTaskbar=false,Width=1360,Height=900};
+        T Find<T>(string name)=>(T)w.FindName(name);
+        void Capture(string name)
+        {
+            Pump();w.UpdateLayout();
+            var area=(FrameworkElement)w.Content;
+            var bmp=new RenderTargetBitmap((int)area.ActualWidth,(int)area.ActualHeight,96,96,PixelFormats.Pbgra32);
+            bmp.Render(w);
+            var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bmp));
+            using var file=File.Create(Path.Combine(output,name+".png"));png.Save(file);
+        }
+        try
+        {
+            w.Show(); Pump();
+            Find<TabItem>("OverviewTab").IsSelected=true; Pump();
+            var sections=Find<ItemsControl>("OverviewSections");
+            Check(sections.Items.Count==2 && Descendants<Button>(sections).Count(b=>b.DataContext is OverviewGroup)==9,
+                "overview renders nine groups, not hundreds of starts");
+            Capture("overview");
+            w.Width=1120; w.Height=780;
+            Capture("overview-small");
+            var filters=Find<ListBox>("OverviewFilters");
+            filters.SelectedIndex=2; Pump();
+            Check(sections.Items.Cast<OverviewSection>().SelectMany(s=>s.Groups).Count()==3,"pending filter selects both disciplines");
+            Capture("overview-pending");
+            filters.SelectedIndex=4; Pump();
+            var done=Descendants<Button>(sections).First(b=>b.DataContext is OverviewGroup {Target:OverviewTarget.Bracket});
+            done.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump();
+            var tree=w.OwnedWindows.OfType<BracketWindow>().Single();
+            Check(tree.Title.Contains("甲组女子") && engine.ActiveHeat==now,"inspect completed bracket without switching active timing");
+            tree.Close();
+            filters.SelectedIndex=1; Pump();
+            var live=Descendants<Button>(sections).First(b=>b.DataContext is OverviewGroup {HeatId:not null});
+            live.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump();
+            Check(Find<TabItem>("FieldTab").IsSelected && engine.ActiveHeat==now,"live action returns to current heat without mutation");
+        }
+        finally{CloseBeforeDispose(w);hub.DisposeAsync().AsTask().GetAwaiter().GetResult();}
+    }
+
     private static void ScheduledRace(string dir)
     {
         Directory.CreateDirectory(dir);
@@ -637,6 +772,7 @@ internal static class Program
         var refresh=typeof(MainWindow).GetMethod("Refresh",BindingFlags.NonPublic|BindingFlags.Instance)!;
         void Refresh(){refresh.Invoke(window,null);Pump();}
         try{
+            OverviewChecks(Path.Combine(data,"overview"),output);
             static double Luminance(Brush brush)
             {
                 var c=((SolidColorBrush)brush).Color;

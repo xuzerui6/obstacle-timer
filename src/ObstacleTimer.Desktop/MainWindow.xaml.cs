@@ -71,6 +71,7 @@ public partial class MainWindow : Window
         ActivateViewer();
         if(TimingSummary!=null&&fieldStatus!=null)RefreshFieldStatus();
         SyncWorkspaceNavigation();
+        if (OverviewTab?.IsSelected==true) RefreshWorkspaceOverview();
         if (PrintTab?.IsSelected==true) LoadSheet();
     }
     public MainWindow(TimingHub hub, Func<long>? displayNow = null, bool showCompetitionSettings = false)
@@ -247,7 +248,10 @@ public partial class MainWindow : Window
                 UpdateDrawButtons();
             }
             RefreshFlight(snapshot);
-            if (!heats.Any(h=>h.Id==selectedHeat)) selectedHeat=heats.LastOrDefault()?.Id; UpdateHeatList(HeatList);UpdateHeatList(VisionHeatList);
+            // A newly selected division without a start has no current heat. Do not show the previous division's last run.
+            if (!heats.Any(h=>h.Id==selectedHeat))
+                selectedHeat=heats.LastOrDefault(h=>h.State!=HeatState.Closed)?.Id ?? (Flight==null?heats.LastOrDefault()?.Id:null);
+            UpdateHeatList(HeatList);UpdateHeatList(VisionHeatList);
             static void DeviceState(TextBlock label, string value, bool connected)
             {
                 SetWorkspaceText(label, value);
@@ -379,7 +383,9 @@ public partial class MainWindow : Window
 
     private void ApplyFieldStatus(TimingHub.FieldStatus state)
     {
+        var previousUpload=fieldStatus?.ActiveCapture?.Upload?.State;
         fieldStatus = state;
+        if(!refreshing && previousUpload!=state.ActiveCapture?.Upload?.State) RefreshWorkspaceOverview();
         ShowPhoneAlert(state);
             if (!archiveViewer && !finishDetails && state.ActiveCapture is {State:"saved", Upload.State:"confirmed", CaptureId:{} clip} &&
                 VideoRace(Current) && Current?.Id is string match && match==state.ActiveHeatId && replayedHeat!=clip)
@@ -393,7 +399,6 @@ public partial class MainWindow : Window
                 });
             }
 
-        RefreshWorkspaceDevices(state);
         string connections = hub.DesktopPreview ? "Timy3 模拟 · 手机未连接" : hub.Simulation ? $"Timy3 模拟 · 手机 {(state.PhoneOnline ? "在线" : "离线")}" :
             $"Timy3 {(state.TimyOnline ? "在线" : "离线")} · 手机 {(state.PhoneOnline ? "在线" : "离线")}";
         string active = state.ActiveHeatId == null ? "采集组 无" : $"采集组 {state.ActiveHeatName}";
