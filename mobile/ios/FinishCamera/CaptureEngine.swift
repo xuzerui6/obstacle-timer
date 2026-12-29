@@ -10,7 +10,7 @@ struct CaptureMode: Identifiable {
     let format: AVCaptureDevice.Format
     let fps: Int
     var dimensions: CMVideoDimensions { CMVideoFormatDescriptionGetDimensions(format.formatDescription) }
-    var label: String { "\(dimensions.width)×\(dimensions.height) / \(fps) fps" + (fps < 120 ? " · 低帧率" : "") }
+    var label: String { "\(dimensions.width)×\(dimensions.height) / \(fps) fps" + (fps < 100 ? " · 低帧率" : "") }
 }
 struct CaptureRecord {
     let folder: URL, video: URL
@@ -129,6 +129,15 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     private var firstPTS: CMTime?
     private var verified = true
     private var dropped = 0
+    private var downstreamReasons: [String: Int] = [:]
+    private var peakPending = 0
+    private var previewBackoffUntil: Int64 = 0
+    private var encoderDelayLimited = false
+    private func noteDownstreamDrop(_ reason: String) {
+        dropped += 1
+        downstreamReasons[reason, default: 0] += 1
+        previewBackoffUntil = monoUs() + 2_000_000
+    }
     private var cameraDrops = 0
     private var dropReasons: [String: Int] = [:]
     private var firstSourceUs: [Int64] = []
@@ -191,7 +200,7 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
             for format in device.formats {
                 let dim = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
                 guard dim.width <= 1920 && dim.height <= 1080 && dim.width >= 640 else { continue }
-                for fps in [240, 120, 60, 30] where format.videoSupportedFrameRateRanges.contains(where: { $0.minFrameRate <= Double(fps) && $0.maxFrameRate >= Double(fps) }) {
+                for fps in [240, 120, 100, 60, 30] where format.videoSupportedFrameRateRanges.contains(where: { $0.minFrameRate <= Double(fps) && $0.maxFrameRate >= Double(fps) }) {
                     if !result.contains(where: { $0.fps == fps && $0.dimensions.width == dim.width && $0.dimensions.height == dim.height }) {
                         result.append(CaptureMode(id: result.count, device: device, format: format, fps: fps))
                     }
@@ -262,6 +271,8 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                 self.configuration = nil; self.acquisition = CaptureCadence(); self.written = CaptureCadence()
                 self.lastCadenceReportUs = 0
                 self.cameraDrops = 0; self.dropReasons = [:]
+                self.peakPending = 0; self.downstreamReasons = [:]
+                self.previewBackoffUntil = 0; self.encoderDelayLimited = false
                 self.firstSourceUs = []; self.firstArrivalUs = []; self.firstWriterSetupUs = nil
                 self.formatIndex = mode.device.formats.firstIndex { $0 == mode.format }
                 self.firstPTS = nil; self.input = nil; self.sourcePTS = []; self.captureTimes = []; self.dropped = 0; self.verified = true; self.muxFailed = false
@@ -394,8 +405,11 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
             do { encoder = try NativeVideoEncoder(width: videoWidth, height: videoHeight, fps: mode.fps) }
             catch { reportFailure(error.localizedDescription); return }
         }
-        guard let encoder, pendingEncodes < 24 else { dropped += 1; return }
+        guard let encoder else { noteDownstreamDrop("encoderMissing"); return }
+        guard pendingEncodes < 24 else { noteDownstreamDrop("queueFull"); return }
+        encoderDelayLimited = encoder.frameDelayLimited
         pendingEncodes += 1
+        peakPending = max(peakPending, pendingEncodes)
         let generation = captureGeneration, frameTime = clientUs
         let rotation = NativeVideoEncoder.displayRotation(capture: captureOrientation.rawValue, display: displayOrientation.rawValue)
         let line = finishLine
@@ -407,17 +421,19 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                 self.queue.async {
                     guard generation == self.captureGeneration else { return }
                     self.pendingEncodes -= 1
-                    guard status == noErr, !flags.contains(.frameDropped), let encoded else { self.dropped += 1; return }
+                    guard status == noErr else { self.noteDownstreamDrop("callback:\(status)"); return }
+                    guard !flags.contains(.frameDropped) else { self.noteDownstreamDrop("videoToolboxDropped"); return }
+                    guard let encoded else { self.noteDownstreamDrop("emptySample"); return }
                     self.appendEncoded(encoded, clientUs: frameTime, mode: mode, writer: writer, rotation: rotation, line: line)
                 }
             }
-        if code != noErr { pendingEncodes -= 1; dropped += 1 }
-        else if pendingEncodes <= 2 { offerPreview(image, connection, arrivalUs) }
+        if code != noErr { pendingEncodes -= 1; noteDownstreamDrop("submit:\(code)") }
+        else if pendingEncodes <= 5 { offerPreview(image, connection, arrivalUs) }
     }
     private func offerPreview(_ image: CVPixelBuffer, _ connection: AVCaptureConnection, _ now: Int64) {
         // Leave headroom for the original encoder and USB sync during capture.
         // Only the secondary WebRTC preview is sampled at a lower rate.
-        let interval: Int64 = writing ? 96_000 : 32_000
+        let interval: Int64 = writing ? (now < previewBackoffUntil ? 250_000 : 96_000) : 32_000
         guard let sink = previewSink, now - lastPreviewUs >= interval else { return }
         lastPreviewUs = now
         let degrees = NativeVideoEncoder.displayRotation(capture: connection.videoOrientation.rawValue, display: displayOrientation.rawValue)
@@ -426,7 +442,7 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     private func appendEncoded(_ sample: CMSampleBuffer, clientUs: Int64, mode: CaptureMode, writer: AVAssetWriter, rotation: Int, line: Double) {
         guard !muxFailed else { return }
         let pts = CMSampleBufferGetPresentationTimeStamp(sample)
-        guard let format = CMSampleBufferGetFormatDescription(sample), CMSampleBufferDataIsReady(sample) else { dropped += 1; return }
+        guard let format = CMSampleBufferGetFormatDescription(sample), CMSampleBufferDataIsReady(sample) else { noteDownstreamDrop("sampleNotReady"); return }
         if firstPTS == nil {
             let setupUs = monoUs()
             let input = AVAssetWriterInput(mediaType: .video, outputSettings: nil, sourceFormatHint: format)
@@ -437,8 +453,8 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
             writer.startSession(atSourceTime: pts); firstPTS = pts
             firstWriterSetupUs = monoUs() - setupUs
         }
-        guard let input, input.isReadyForMoreMediaData else { dropped += 1; reportFailure("原片封装过载，已停止以保留完整帧链；请检查原片"); return }
-        guard input.append(sample) else { reportFailure(writer.error?.localizedDescription ?? "原片保存失败"); return }
+        guard let input, input.isReadyForMoreMediaData else { noteDownstreamDrop("writerBusy"); reportFailure("原片封装过载，已停止以保留完整帧链；请检查原片"); return }
+        guard input.append(sample) else { noteDownstreamDrop("writerAppend"); reportFailure(writer.error?.localizedDescription ?? "原片保存失败"); return }
         if let ptsUs = MediaFrameIndex.microseconds(pts) {
             let now = monoUs()
             written.observe(ptsUs: ptsUs, arrivalUs: now)
@@ -516,7 +532,11 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                             "sourcePtsUs": self.firstSourceUs, "arrivalUs": self.firstArrivalUs,
                             "writerSetupUs": self.firstWriterSetupUs ?? -1,
                             "cameraDrops": self.cameraDrops, "cameraDropReasons": self.dropReasons,
-                            "downstreamDrops": self.dropped - self.cameraDrops
+                            "downstreamDrops": self.dropped - self.cameraDrops,
+                            "downstreamReasons": self.downstreamReasons,
+                            "peakPendingEncodes": self.peakPending,
+                            "encoderDelayLimited": self.encoderDelayLimited,
+                            "thermalStateAtStop": ProcessInfo.processInfo.thermalState.rawValue
                         ] as [String: Any]
                         if let configuration = self.configuration { evidence["cameraConfigurationReadback"] = configuration.metadata }
                         self.fingerprint["exposureMode"] = self.allExposureReadbacksLocked && self.minExposureUs != nil ? "locked" : "measured-unlocked"

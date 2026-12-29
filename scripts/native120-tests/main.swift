@@ -26,3 +26,13 @@ check(startupGap.maximumGapUs == 16674 && !startupGap.meets120CaptureCheck, "rej
 missingSecond.remove(at: 1)
 check(!FrameRateReport(pts: missingSecond, dropped: 2).meets120CaptureCheck, "reject two missing startup frames")
 print("14 native capture statistics checks passed; synthetic data only")
+
+let hundredPTS = (0...1000).map { Int64($0) * 10_000 }
+let hundredReport = FrameRateReport(pts: hundredPTS, dropped: 0, targetFPS: 100)
+check(hundredReport.meetsTargetCaptureCheck && !hundredReport.meets120CaptureCheck && hundredReport.averageFPS == 100, "100 fps is measured separately")
+check(!hundredReport.timingAccuracyVerified, "100 fps never certifies time accuracy")
+check(!FrameRateReport(pts: pts, dropped: 0, targetFPS: 100).meetsTargetCaptureCheck, "120 is not 100")
+check(!FrameRateReport(pts: hundredPTS, dropped: 1, targetFPS: 100).meetsTargetCaptureCheck, "reject reported loss at 100 fps")
+var missing100 = hundredPTS
+missing100.remove(at: 500)
+check(!FrameRateReport(pts: missing100, dropped: 0, targetFPS: 100).meetsTargetCaptureCheck, "reject an actual gap at 100 fps")
