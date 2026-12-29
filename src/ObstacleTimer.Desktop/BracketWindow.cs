@@ -58,7 +58,7 @@ public sealed class BracketWindow : Window
 {
     private const double Card = 284, Gap = 34, Step = 142, Head = 94, Pad = 18;
     private const string Navy = "#102E50", Blue = "#075BB7", Green = "#006849", Muted = "#475F78";
-    private static readonly string[] Colors = ["#DA3546","#159568","#2863D4","#E2AC0B"];
+    internal static readonly string[] VestColors = ["#DA3546","#159568","#2863D4","#E2AC0B"];
     private static readonly string[] Vests = ["红","绿","蓝","黄"];
     private readonly Canvas chart = new()
     {
@@ -219,8 +219,19 @@ public sealed class BracketWindow : Window
             TextTrimming=TextTrimming.CharacterEllipsis },x,y);
     }
 
+    private void VestRank(double x,double y,int vest,string number,Athlete? athlete)
+    {
+        Box(x,y,36,20,VestColors[vest],null,3);
+        string hint=Vests[vest]+"色背心";
+        if(number.Length>0) hint+=$" · 资格赛第{number}名";
+        if(athlete!=null) hint+=$" · 号码布 {athlete.Bib}";
+        Put(new TextBlock { Text=number,Width=36,Height=20,TextAlignment=TextAlignment.Center,
+            TextWrapping=TextWrapping.NoWrap,FontSize=13,FontWeight=FontWeights.Bold,
+            Foreground=Brush(vest==3?Navy:"#FFFFFF"),ToolTip=hint },x,y);
+    }
+
     private void DrawQhr(string competition, Division d, int count, Dictionary<string,Athlete> people,
-        FinalPlace[] standings, ILookup<(string?,string),RaceRun> results, Func<string,string> rankText)
+        FinalPlace[] standings, ILookup<(string?,string),RaceRun> results, Func<string,string> rankNumber)
     {
         var qhr=d.Matches.FirstOrDefault();
         var final=d.Matches.ElementAtOrDefault(1);
@@ -230,7 +241,7 @@ public sealed class BracketWindow : Window
         chart.Width=Pad*2+3*Card+2*Gap;
         chart.Height=410;
         Label(competition+"　"+Title,Pad,12,chart.Width-2*Pad,Navy,true,19);
-        Label($"姓名前为资格赛名次。前两名直通决赛，其余 {count-2} 人争夺两个席位。决赛排前四，QHR 其余完赛选手按过线顺序排名。",Pad,46,chart.Width-2*Pad,Muted);
+        Label($"色块数字为资格赛名次。前两名直通决赛，其余 {count-2} 人争夺两个席位。决赛排前四，QHR 其余完赛选手按过线顺序排名。",Pad,46,chart.Width-2*Pad,Muted);
         double x1=Pad,x2=Pad+Card+Gap,x3=x2+Card+Gap;
         void Link(double x,double y,double end,bool done)
         {
@@ -247,13 +258,16 @@ public sealed class BracketWindow : Window
             Box(x,top,Card,33,current?Blue:Navy,null,5);
             Label(heading+(current?"　· 当前组":""),x+10,top+6,Card-18,"#FFFFFF",true,14);
         }
-        void Person(double x,double y,string? id,string hint,string mark,bool advance,int vest=-1)
+        void Person(double x,double y,string? id,string hint,string mark,bool advance,int vest=-1,int? projected=null)
         {
             Box(x+2,y,Card-4,28,advance?"#E0F5EC":"#FFFFFF");
-            if(vest>=0)Box(x+8,y+7,8,14,Colors[vest],null,2);
-            if(id==null){Label(hint,x+23,y+4,240,Muted);return;}
+            if(vest>=0)
+                VestRank(x+6,y+4,vest,id==null?projected?.ToString()??"":rankNumber(id),id==null?null:people[id]);
+            if(id==null){Label(hint,x+(vest>=0?50:22),y+4,220,Muted);return;}
             var a=people[id];
-            Label(rankText(a.Id)+"　"+a.Name,x+22,y+4,132,advance?Green:Navy,true);
+            string rank=rankNumber(id);
+            string prefix=vest<0 && rank.Length>0 ? $"第{rank}名　" : "";
+            Label(prefix+a.Name,x+(vest>=0?50:22),y+4,vest>=0?103:132,advance?Green:Navy,true);
             Label(a.Team,x+156,y+4,74,Muted,false,12);
             Label(mark,x+232,y+4,50,advance?Green:Blue,true);
         }
@@ -273,7 +287,7 @@ public sealed class BracketWindow : Window
                 string mark=!done?"":run?.State switch {
                     RunState.Dns=>"DNS",RunState.Dnf=>"DNF",RunState.Dsq=>"DSQ",_=>$"第{i+1}名"};
                 Person(x,top+39+i*30,id,hint,mark,done && !deciding && i<2,
-                    match==null?i:Array.IndexOf(match.Ids,id));
+                    match==null?i:Array.IndexOf(match.Ids,id),deciding?(i<2?i+1:null):i+3);
             }
         }
         Race(x1,204,qhr,false);
@@ -305,6 +319,7 @@ public sealed class BracketWindow : Window
         fullResults.IsEnabled=standings.Length>0;
         fullResults.ToolTip=fullResults.IsEnabled ? "查看本小项所有选手的名次和排名依据" : "最终决赛确认后生成";
         var ranks = qualification?.ToDictionary(p=>p.Run.Athlete.Id,p=>p.Rank);
+        string RankNumber(string id) => ranks?.GetValueOrDefault(id) is >0 ? ranks[id].ToString() : "";
         string QualificationRank(string id) => ranks?.GetValueOrDefault(id) is >0 ? $"第{ranks[id]}名" : "—";
         standingsGrid.ItemsSource=standings.Select(p=>
         {
@@ -329,7 +344,7 @@ public sealed class BracketWindow : Window
         }
         if(Division.UsesQhr(format))
         {
-            DrawQhr(competition,d,format,people,standings,results,QualificationRank);
+            DrawQhr(competition,d,format,people,standings,results,RankNumber);
             return;
         }
         int entrants=Math.Min(format,count);
@@ -352,7 +367,7 @@ public sealed class BracketWindow : Window
         int summaryRows = hasFinalResults ? Math.Min(8,standings.Length>0?standings.Length:entrants) : 1;
         chart.Height = Math.Max(Head + template.Length*Step + 12, summaryTop + 44 + 26*summaryRows);
         Label(competition+"　"+Title,Pad,9,chart.Width-2*Pad,Navy,true,19);
-        Label(preview ? "按资格赛名次预排" : "号码 / 背心色　　资格赛名次　　姓名　　单位　　名次",Pad,40,chart.Width-2*Pad,Muted);
+        Label(preview ? "按资格赛名次预排" : "色块数字为资格赛名次",Pad,40,chart.Width-2*Pad,Muted);
         if(format>=8 && !preview)
         {
             Label("● 当前组",chart.Width-Pad-256,40,80,Blue,true);
@@ -440,20 +455,14 @@ public sealed class BracketWindow : Window
                     bool consolation = done && size==8 && smallFinal && row>=2;
                     Box(x+2,y,Card-4,23,advanced?"#E0F5EC":consolation?"#FFF0DA":"#FFFFFF");
                     if (match!=null || level==0)
-                    {
-                        Box(x+6,y+2,38,19,Colors[vest],null,3);
-                        string bib=id==null ? Vests[vest] : "#"+people[id].Bib;
-                        Put(new TextBlock { Text=bib,Width=38,TextAlignment=TextAlignment.Center,
-                            TextWrapping=TextWrapping.NoWrap,TextTrimming=TextTrimming.CharacterEllipsis,
-                            FontSize=11,FontWeight=FontWeights.Bold,Foreground=Brush(vest==3?Navy:"#FFFFFF"),
-                            ToolTip=$"{Vests[vest]}色背心 {bib}" },x+6,y+3);
-                    }
-                    if (id==null) { Label(placeholder,x+48,y+2,218,Muted); continue; }
+                        VestRank(x+6,y+1,vest,id==null?template[i][row].ToString():RankNumber(id),id==null?null:people[id]);
+                    else if(id!=null)
+                        Label(RankNumber(id),x+16,y+2,30,Muted,true);
+                    if (id==null) { Label(placeholder,x+50,y+2,218,Muted); continue; }
                     var a = people[id];
                     string ink = advanced?Green:consolation?bronze:Navy;
-                    Label(QualificationRank(id),x+47,y+2,46,ink,true,13);
-                    Label(a.Name,x+94,y+2,81,ink,true);
-                    Label(a.Team,x+176,y+2,63,Muted,false,12);
+                    Label(a.Name,x+50,y+2,102,ink,true);
+                    Label(a.Team,x+155,y+2,84,Muted,false,12);
                     var result = results[(match?.HeatId,id)].FirstOrDefault();
                     string place = result?.State switch
                     {

@@ -38,6 +38,9 @@ internal static class Program
             report.Bracket(division,table,[],roster);
             report.Final(division,table,[],roster);
             string html=report.Html();
+            Check(html.Contains("text-anchor='middle' font-weight='700' fill='white'>1</text>") &&
+                html.Contains("text-anchor='middle' font-weight='700' fill='#102E50'>32</text>") &&
+                !html.Contains(">红</text>"),"printed vest shows qualification rank, not bib or colour text");
             Check(html.Contains("大决赛") && html.Contains("小决赛") && html.Contains("BRACKETS") && html.Contains("START LIST") && html.Contains("测试选手"+count) &&
                 html.Contains(sb?"资格赛名次":"晋级路径") && html.Contains("100 m") && report.Count>=5,"FIS qualification, bracket and final pages");
             File.WriteAllText(Path.Combine(output,sb?"sbx.html":"sx.html"),html);
@@ -83,20 +86,22 @@ internal static class Program
         foreach(int n in new[]{5,6})
         {
             var athletes=Enumerable.Range(1,n).Select(i=>new Athlete("id"+i,i.ToString("000"),"选手"+i,"吉林队")).ToArray();
+            var qhrRanks=athletes.Select((a,i)=>new QualificationPlace(new RaceRun{Athlete=a},i+1,QualificationStatus.Qualified)).ToArray();
             var group=new Division{Name="甲组女子",Quota=16,SmallFinal=true};
             var view=new BracketWindow{Left=-10000,Top=-10000,ShowInTaskbar=false};
             group.Seeds=athletes.Select(a=>a.Id).ToArray();
             group.Matches=[new Match(n,1,group.Seeds[2..])];
-            view.Display("障碍追逐测试赛",group,athletes,[],[],n);
+            view.Display("障碍追逐测试赛",group,athletes,[],qhrRanks,n);
             view.Show();Pump();
             var canvas=(Canvas)Descendants<ScrollViewer>(view).First(s=>s.Content is Canvas).Content;
             bool Has(string value)=>canvas.Children.OfType<TextBlock>().Any(t=>t.Text.Contains(value));
             Check(Has("直通决赛") && Has($"QHR 资格淘汰轮 · {n-2} 进 2") && !Has("小决赛"),"QHR preview "+n);
             group.Advance(group.Next!.Ids.Reverse().ToArray());
-            view.Display("障碍追逐测试赛",group,athletes,[]);
+            view.Display("障碍追逐测试赛",group,athletes,[],qhrRanks);
+            Check(canvas.Children.OfType<TextBlock>().Count(t=>t.Text==n.ToString() && t.ToolTip?.ToString()?.Contains("色背心")==true)==2,"QHR rank follows athlete into final");
             Check(Has("最终决赛") && !Has("晋级席位"),"filled four final slots "+n);
             group.Advance(group.Next!.Ids.Reverse().ToArray());
-            view.Display("障碍追逐测试赛",group,athletes,[]); Pump();
+            view.Display("障碍追逐测试赛",group,athletes,[],qhrRanks); Pump();
             Check(Has($"第{n}名") && !Has("待确认"),"QHR standings "+n);
             canvas.LayoutTransform=Transform.Identity;
             canvas.Measure(new Size(canvas.Width,canvas.Height));canvas.Arrange(new Rect(0,0,canvas.Width,canvas.Height));canvas.UpdateLayout();
@@ -122,9 +127,11 @@ internal static class Program
             d.Advance(d.Next!.Ids.Reverse().ToArray());
             var qualification=people.Select((a,i)=>new QualificationPlace(new RaceRun{Athlete=a},i==size-1?size-1:i+1,QualificationStatus.Qualified)).ToArray();
             window.Display("东北亚站模拟赛",d,people,[],qualification);
-            Check(Count("第"+size+"名")==0 && Count("第"+(size-1)+"名")==3 && Count("001")==0,"bracket uses tied qualification place instead of bib or seed");
+            var badges=chart.Children.OfType<TextBlock>().Where(t=>t.ToolTip?.ToString()?.Contains("色背心")==true).ToArray();
+            Check(badges.Length==size && badges.All(t=>int.TryParse(t.Text,out _)) &&
+                badges.Count(t=>t.Text==(size-1).ToString())==2 && Count("第"+(size-1)+"名")==0 && Count("001")==0,"bracket uses tied qualification place instead of bib or seed");
             Check(Count("选手"+size)==2 && Count("选手1")==1 && Count("当前组")==1,"upset winner shown in next round before sibling heat");
-            Check(Count("#001")==1 && Count("当前轮    1 / "+size/4)==1,"vest bib and active round progress");
+            Check(badges.Any(t=>t.Text=="1" && t.ToolTip.ToString()!.Contains("号码布 001")) && Count("#001")==0 && Count("当前轮    1 / "+size/4)==1,"vest rank and active round progress");
             if(size==16 && small)
             {
                 while(d.Next?.Size==16) d.Advance(d.Next.Ids.Reverse().ToArray());
@@ -141,7 +148,7 @@ internal static class Program
                 chart.LayoutTransform=transform;
             }
             while (d.Next!=null) d.Advance(d.Next.Ids.Reverse().ToArray());
-            window.Display("东北亚站模拟赛",d,people,[]);
+            window.Display("东北亚站模拟赛",d,people,[],qualification);
             Check(Count("已确认")==size/2-(small?0:1) && Count("当前组")==0 &&
                 chart.Children.OfType<TextBlock>().Any(t=>t.Text.StartsWith("1　") && t.Text.Contains(people.Single(p=>p.Id==d.Matches.Last().Order[0]).Name)),
                 "complete bracket shows confirmed champion for "+size);

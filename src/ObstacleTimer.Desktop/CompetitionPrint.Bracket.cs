@@ -34,8 +34,14 @@ public sealed partial class CompetitionPrint
                 string id=ids[i];
                 var a=people[id];
                 int baseline=y+21+i*25;
-                Text(x+5,baseline,ranks.GetValueOrDefault(id) is >0?ranks[id].ToString():"—",26,true);
-                Text(x+35,baseline,direct==null?"红绿蓝黄"[i].ToString():"",20);
+                string number=ranks.GetValueOrDefault(id) is >0?ranks[id].ToString():"";
+                if(direct!=null) Text(x+5,baseline,number,40,true);
+                else
+                {
+                    string ink=i==3?"#102E50":"white";
+                    svg.Append($"<rect x='{x+6}' y='{baseline-17}' width='40' height='21' rx='3' fill='{BracketWindow.VestColors[i]}'/>");
+                    svg.Append($"<text x='{x+26}' y='{baseline}' text-anchor='middle' font-weight='700' fill='{ink}'>{number}</text>");
+                }
                 Text(x+57,baseline,a.Name,box*46/100,true);
                 Text(x+60+box*46/100,baseline,a.Team,box-(60+box*46/100)-44);
                 int pos=match==null?-1:Array.IndexOf(match.Order,id);
@@ -89,7 +95,7 @@ public sealed partial class CompetitionPrint
             Text(left+44,y,a.Name,box/2);
             Text(left+50+box/2,y,a.Team,box/2-54);
         }
-        Text(3,1380,"姓名前为资格赛名次，色标表示背心，右侧为本组名次。"+(d.SmallFinal && size>=8?"小决赛显示总名次。":""),1180);
+        Text(3,1380,"色块数字为资格赛名次，颜色表示背心，右侧为本组名次。"+(d.SmallFinal && size>=8?"小决赛显示总名次。":""),1180);
         Text(3,1420,"技术代表签字　____________________",600);
         svg.Append("</svg>");
         Append(d.Name,"晋级对阵图","BRACKETS",d.Seeds.Select(id=>people[id]),[svg.ToString()]);
