@@ -26,8 +26,20 @@
     <TextBlock x:Name="PhoneAlertDetail" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
    </DockPanel>
   </Border>
-  <Border Grid.Row="1" Background="{StaticResource WorkspaceInstrument}" BorderBrush="{StaticResource WorkspaceLine}" BorderThickness="0,0,0,1" Padding="12,0">
-   <DockPanel>
+  <Border Grid.Row="1" Padding="12,0" BorderThickness="0,0,0,1" BorderBrush="#244666">
+   <Border.Background>
+    <LinearGradientBrush StartPoint="0,0" EndPoint="1,0.25">
+     <GradientStop Color="#102E50" Offset="0"/>
+     <GradientStop Color="#1C4874" Offset="0.5"/>
+     <GradientStop Color="#102E50" Offset="1"/>
+    </LinearGradientBrush>
+   </Border.Background>
+   <Grid>
+    <Grid.ColumnDefinitions>
+     <ColumnDefinition Width="*" MinWidth="164"/>
+     <ColumnDefinition Width="Auto"/>
+     <ColumnDefinition Width="*"/>
+    </Grid.ColumnDefinitions>
     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
       <Viewbox Width="40" Height="28" Margin="0,0,6,0">
        <Canvas Width="74" Height="48">
@@ -38,37 +50,40 @@
       </Viewbox>
       <TextBlock Text="Obstacle Timer" FontSize="14" FontWeight="Bold" Foreground="White" VerticalAlignment="Center"/>
     </StackPanel>
+    <Border Grid.Column="1" Margin="0,5" Padding="3" CornerRadius="21" BorderThickness="1"
+            BorderBrush="{StaticResource GlassEdge}" Background="{StaticResource NavigationGlass}">
     <ListBox x:Name="WorkspaceNavigation" SelectionChanged="WorkspaceNavigationChanged"
              SelectedValuePath="Tag" ItemContainerStyle="{StaticResource WorkspaceNavigationItem}"
              BorderThickness="0" Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
              ScrollViewer.VerticalScrollBarVisibility="Disabled" KeyboardNavigation.TabNavigation="Once" AutomationProperties.Name="赛事工作区">
-     <ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1"/></ItemsPanelTemplate></ListBox.ItemsPanel>
+     <ListBox.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate></ListBox.ItemsPanel>
      <ListBoxItem Tag="OverviewTab" AutomationProperties.Name="赛务总览">
-      <StackPanel Orientation="Horizontal"><Path Style="{StaticResource WorkspaceNavIcon}" Data="{StaticResource IconOverview}" /><TextBlock Text="赛务总览" /></StackPanel>
+      <TextBlock Text="赛务总览" TextWrapping="NoWrap" />
      </ListBoxItem>
      <ListBoxItem Tag="RosterTab" AutomationProperties.Name="选手与队伍">
-      <StackPanel Orientation="Horizontal"><Path Style="{StaticResource WorkspaceNavIcon}" Data="{StaticResource IconRoster}" /><TextBlock Text="选手与队伍" /></StackPanel>
+      <TextBlock Text="选手与队伍" TextWrapping="NoWrap" />
      </ListBoxItem>
      <ListBoxItem Tag="PlanningTab" AutomationProperties.Name="竞赛编排">
-      <StackPanel Orientation="Horizontal"><Path Style="{StaticResource WorkspaceNavIcon}" Data="{StaticResource IconPlanning}" /><TextBlock Text="竞赛编排" /></StackPanel>
+      <TextBlock Text="竞赛编排" TextWrapping="NoWrap" />
      </ListBoxItem>
      <ListBoxItem Tag="FieldTab" AutomationProperties.Name="现场计时">
-      <StackPanel Orientation="Horizontal"><Path Style="{StaticResource WorkspaceNavIcon}" Data="{StaticResource IconTiming}" /><TextBlock Text="现场计时" /></StackPanel>
+      <TextBlock Text="现场计时" TextWrapping="NoWrap" />
      </ListBoxItem>
      <ListBoxItem Tag="HistoryTab" AutomationProperties.Name="成绩与历史">
-      <StackPanel Orientation="Horizontal"><Path Style="{StaticResource WorkspaceNavIcon}" Data="{StaticResource IconResults}" /><TextBlock Text="成绩与历史" /></StackPanel>
+      <TextBlock Text="成绩与历史" TextWrapping="NoWrap" />
      </ListBoxItem>
      <ListBoxItem Tag="PrintTab" AutomationProperties.Name="打印中心">
-      <StackPanel Orientation="Horizontal"><Path Style="{StaticResource WorkspaceNavIcon}" Data="M5,8 V2 H19 V8 M5,17 H2 V8 H22 V17 H19 M5,14 H19 V22 H5 Z" /><TextBlock Text="打印中心" /></StackPanel>
+      <TextBlock Text="打印中心" TextWrapping="NoWrap" />
      </ListBoxItem>
      <ListBoxItem Tag="DevicesTab" AutomationProperties.Name="设备管理">
-      <StackPanel Orientation="Horizontal"><Path Style="{StaticResource WorkspaceNavIcon}" Data="M2,3 H22 V17 H2 Z M12,17 V21 M7,21 H17" /><TextBlock Text="设备管理" /></StackPanel>
+      <TextBlock Text="设备管理" TextWrapping="NoWrap" />
      </ListBoxItem>
      <ListBoxItem Tag="WorkspaceSettingsTab" AutomationProperties.Name="赛事设置">
-      <StackPanel Orientation="Horizontal"><Path Style="{StaticResource WorkspaceNavIcon}" Data="{StaticResource IconSetup}" /><TextBlock Text="赛事设置" /></StackPanel>
+      <TextBlock Text="赛事设置" TextWrapping="NoWrap" />
      </ListBoxItem>
     </ListBox>
-   </DockPanel>
+    </Border>
+   </Grid>
   </Border>
   <Grid Grid.Row="2" Margin="14,4,14,6"><Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
   <DockPanel Margin="0,0,0,6">

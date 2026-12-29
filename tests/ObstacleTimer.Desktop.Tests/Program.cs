@@ -896,6 +896,9 @@ internal static class Program
                 window.Width=size.Item1;window.Height=size.Item2;Settle();
                 var nav=Find<ListBox>("WorkspaceNavigation");
                 var items=nav.Items.Cast<ListBoxItem>().ToArray();
+                Check(items.All(item=>item.Content is TextBlock) && nav.ActualWidth<window.ActualWidth*.73 &&
+                    Math.Abs(nav.TranslatePoint(new Point(),window).X+nav.ActualWidth/2-window.ActualWidth/2)<16,
+                    $"compact centered text navigation at {size.Item1}");
                 Check(items.Length==8 && items.All(item=>item.IsVisible && Math.Abs(item.TranslatePoint(new Point(),nav).Y)<2
                     && item.TranslatePoint(new Point(),nav).X+item.ActualWidth<=nav.ActualWidth+1
                     && ((FrameworkElement)item.Content).DesiredSize.Width+6<=item.ActualWidth+1),

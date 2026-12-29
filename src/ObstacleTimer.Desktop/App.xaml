@@ -4,6 +4,11 @@
   <SolidColorBrush x:Key="StatusPending" Color="#914700"/>
   <SolidColorBrush x:Key="StatusError" Color="#B12736"/>
   <SolidColorBrush x:Key="StatusIdle" Color="#475F78"/>
+  <LinearGradientBrush x:Key="ButtonSheen" StartPoint="0,0" EndPoint="0.18,1">
+    <GradientStop Color="#24FFFFFF" Offset="0"/>
+    <GradientStop Color="#06FFFFFF" Offset=".55"/>
+    <GradientStop Color="#0C518DD0" Offset="1"/>
+  </LinearGradientBrush>
   <SolidColorBrush x:Key="Surface" Color="#FFFFFF"/>
   <Style TargetType="Window"><Setter Property="Background" Value="#EEF3F8"/><Setter Property="Foreground" Value="#172F49"/><Setter Property="FontFamily" Value="Microsoft YaHei UI"/><Setter Property="FontSize" Value="14"/></Style>
   <Style TargetType="TextBox"><Setter Property="Padding" Value="10,8"/><Setter Property="Margin" Value="0,4,8,4"/><Setter Property="Background" Value="#FFFFFF"/><Setter Property="Foreground" Value="#172F49"/><Setter Property="BorderBrush" Value="#8299B2"/><Setter Property="VerticalContentAlignment" Value="Center"/></Style>
@@ -12,14 +17,21 @@
       <Setter.Value>
         <ControlTemplate TargetType="Button">
           <Border x:Name="Face" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                  BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}">
-            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}" RecognizesAccessKey="True" />
+                  BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="16">
+            <Grid>
+              <Border x:Name="Sheen" IsHitTestVisible="False" CornerRadius="14"
+                      Background="{StaticResource ButtonSheen}" BorderBrush="#30FFFFFF" BorderThickness="1" />
+              <Border Padding="{TemplateBinding Padding}">
+                <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                  VerticalAlignment="{TemplateBinding VerticalContentAlignment}" RecognizesAccessKey="True" />
+              </Border>
+            </Grid>
           </Border>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Face" Property="Opacity" Value=".92"/></Trigger>
             <Trigger Property="IsPressed" Value="True"><Setter TargetName="Face" Property="Opacity" Value=".84"/></Trigger>
             <Trigger Property="IsEnabled" Value="False">
+              <Setter TargetName="Sheen" Property="Visibility" Value="Hidden"/>
               <Setter TargetName="Face" Property="Background" Value="#DFEAF5"/>
               <Setter TargetName="Face" Property="TextElement.Foreground" Value="#475F78"/>
             </Trigger>
