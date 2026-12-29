@@ -46,7 +46,16 @@ internal static class Program
     [STAThread]static int Main()
     {
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
-        var app=new Application();string folder=Path.Combine(Path.GetTempPath(),"Obstacle-monitor-"+Wire.Id());int port=FindMonitorPort();
+        // Load production brushes without starting the production application or connecting to a real device.
+        // Keep resources available while the dispatcher drains queued refreshes during hub disposal.
+        var app=new Application {ShutdownMode=ShutdownMode.OnExplicitShutdown};
+        var source=System.Xml.Linq.XDocument.Load(Path.Combine(AppContext.BaseDirectory,"App.styles.source.xaml"));
+        System.Xml.Linq.XNamespace wpf="http://schemas.microsoft.com/winfx/2006/xaml/presentation";
+        var styles=new System.Xml.Linq.XElement(wpf+"ResourceDictionary",
+            source.Root!.Attributes().Where(a=>a.IsNamespaceDeclaration),
+            source.Root.Element(wpf+"Application.Resources")!.Elements());
+        app.Resources=(ResourceDictionary)System.Windows.Markup.XamlReader.Parse(styles.ToString());
+        string folder=Path.Combine(Path.GetTempPath(),"Obstacle-monitor-"+Wire.Id());int port=FindMonitorPort();
         var hub=new TimingHub(folder,port,true);var window=new MainWindow(hub){Left=-10000,Top=-10000,ShowInTaskbar=false,ShowActivated=false};
         var view=(EmbeddedMonitor)window.FindName("PhoneMonitor");
         try{
@@ -202,8 +211,14 @@ internal static class Program
             nav.SelectedValue="FieldTab";Pump();
             Check(!((Grid)window.FindName("FinishDesk")).IsVisible,"qualification timing restores the original desk after archive review");
             view.Suspend();Check(!view.BrowserCreated,"leaving monitor disposes its view and releases monitoring connection");
-            Console.WriteLine("Embedded monitor checks passed");return 0;
+            return 0;
         }catch(Exception ex){Console.Error.WriteLine(ex);return 1;}
-        finally{view.Dispose();window.Close();Wait(hub.DisposeAsync().AsTask().ContinueWith(t=>{t.GetAwaiter().GetResult();return true;}));app.Shutdown();}
+        finally
+        {
+            view.Dispose();
+            window.Close();
+            Wait(hub.DisposeAsync().AsTask().ContinueWith(t=>{t.GetAwaiter().GetResult();return true;}));
+            app.Shutdown();
+        }
     }
 }
