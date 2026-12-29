@@ -188,7 +188,8 @@ struct NativeQueueEntry: Codable, Equatable {
         maintenance = Task { [weak self] in
             while !Task.isCancelled {
                 let recovering = self?.readiness == .slowLink || self?.readiness == .poorMap || self?.awaitingTiming == true
-                let timed = self?.archive != nil && self?.archive?.invalidFromClientUs == nil && self?.recordingOrderOnly == false
+                let preparingTimedHeat = self?.currentHeat?.orderOnly == false && self?.currentHeat?.state != "closed" && self?.archive == nil
+                let timed = preparingTimedHeat || (self?.archive != nil && self?.archive?.invalidFromClientUs == nil && self?.recordingOrderOnly == false)
                 let age = self?.lastQualifiedSample.map { Double(monoUs()) - NativeClockPrecision.mid($0) }
                 try? await Task.sleep(nanoseconds: NativeProbeSchedule.delayNs(timed: timed, recovering: recovering, ageUs: age))
                 guard let self, !Task.isCancelled else { return }

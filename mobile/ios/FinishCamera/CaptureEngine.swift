@@ -415,7 +415,10 @@ final class CaptureEngine: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         else if pendingEncodes <= 2 { offerPreview(image, connection, arrivalUs) }
     }
     private func offerPreview(_ image: CVPixelBuffer, _ connection: AVCaptureConnection, _ now: Int64) {
-        guard let sink = previewSink, now - lastPreviewUs >= 32_000 else { return }
+        // Leave headroom for the original encoder and USB sync during capture.
+        // Only the secondary WebRTC preview is sampled at a lower rate.
+        let interval: Int64 = writing ? 96_000 : 32_000
+        guard let sink = previewSink, now - lastPreviewUs >= interval else { return }
         lastPreviewUs = now
         let degrees = NativeVideoEncoder.displayRotation(capture: connection.videoOrientation.rawValue, display: displayOrientation.rawValue)
         sink(image, degrees, now)
