@@ -2,13 +2,21 @@ import Foundation
 // Timed takes should retry before the old half-second trigger. Neither
 // a retry nor a stale sample may extend the one-second support window.
 do {
+    let now: Int64 = 40_000_000
+    let burst = (0..<800).map { i -> NativeSyncSample in
+            let t = now - Int64(800 - i) * 40_000
+            return NativeSyncSample(id: "burst-\(i)", proof: "test", t1: t, t2: t + 400, t3: t + 400, t4: t + 800)
+        }
+        let input = NativeClockMap.fitInput(burst, now: now)
+        precondition(input.count <= 120 && input.first?.id == "burst-0" && input.last?.id == "burst-799")
+        precondition(NativeClockMap.make(session: "dense", samples: input, now: now, epoch: "test")?.usable == true)
     let delay = NativeProbeSchedule.delayNs
     precondition(delay(false, false, nil) == 125_000_000)
     precondition(delay(false, true, nil) == 100_000_000)
-    precondition(delay(true, false, 199_999) == 105_000_000)
-    precondition(delay(true, false, 200_000) == 57_000_000)
-    precondition(delay(true, true, 0) == 57_000_000)
-    precondition(delay(true, false, nil) == 57_000_000)
+    precondition(delay(true, false, 199_999) == 67_000_000)
+    precondition(delay(true, false, 200_000) == 43_000_000)
+    precondition(delay(true, true, 0) == 43_000_000)
+    precondition(delay(true, false, nil) == 43_000_000)
     precondition(NativeClockPrecision.maxRtt == 1500 && NativeClockPrecision.supportAge == 1_000_000)
     var elapsed = 0
     var attempts = 0
@@ -16,7 +24,7 @@ do {
         elapsed += Int(delay(true, false, Double(elapsed)) / 1000)
         if elapsed < 1_000_000 { attempts += 1 }
     }
-    precondition(attempts >= 15)
+    precondition(attempts >= 20)
 }
 
 // The desktop owns adoption; phone replay only applies a frozen zero to actual PTS.

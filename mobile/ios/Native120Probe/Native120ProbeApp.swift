@@ -31,6 +31,7 @@ private enum NativeCapturePhase: Equatable {
         return layer.isPreviewing
     }
     let link = NativeTimyLink()
+    private lazy var preview = NativeRTCPreview(capture: capture) { [weak self] signal in self?.link.sendPreview(signal) }
     lazy var uploader = NativeOriginalUploader(link: link)
     lazy var lifecycle = NativeCaptureLifecycle(link: link)
     @Published var replayBasis = "尚未固定片段0秒；回放先显示历史映射预览（估算）"
@@ -45,7 +46,7 @@ private enum NativeCapturePhase: Equatable {
     private var lastLifecycleRetry: Int64 = 0
     @Published var modes: [CaptureMode] = []
     @Published var modeID = -1
-    @Published var status = "120fps原生采集验机 · 不连接比赛或生成成绩"
+    @Published var status = "正在检查相机"
     @Published var report: FrameRateReport?
     @Published var exports: [URL] = []
     @Published var preparing = false
@@ -61,12 +62,12 @@ private enum NativeCapturePhase: Equatable {
     var captureInProgress: Bool { phase != .idle }
     var canStop: Bool { phase == .recording || phase == .configuring }
     var canPair: Bool { !captureInProgress && !link.pairing && !preparing }
-    var selectedMode: CaptureMode? { modes.first { $0.id == modeID && $0.fps == 120 } }
+    var selectedMode: CaptureMode? { modes.first { $0.id == modeID } }
     var startBlock: String? {
         if link.pairing { return "正在配对电脑" }
         if let reason = link.captureBlock() { return reason }
         if preparing { return "正在处理，请稍候" }
-        if selectedMode == nil { return "没有可用的120fps相机模式" }
+        if selectedMode == nil { return "请选择可用的 100 或 120 fps 模式" }
         return nil
     }
     @Published var elapsed = 0
@@ -84,6 +85,7 @@ private enum NativeCapturePhase: Equatable {
         return value.isFinite && value >= 0 && value <= 1 ? value : 0.5
     }()
     @Published var bib = ""
+    private var desktopTake = false
     private var record: CaptureRecord?
     private var alignment: NativeAlignmentArchive?
     private var generator: AVAssetImageGenerator?
@@ -112,8 +114,30 @@ private enum NativeCapturePhase: Equatable {
         link.$connected.removeDuplicates().filter { $0 }.sink { [weak self] _ in
             Task { await self?.uploader.recover() }
         }.store(in: &observations)
-        link.$previewWanted.sink { [weak self] in self?.capture.setPreviewEnabled($0) }.store(in: &observations)
-        capture.onStream = { [weak self] bytes, key in Task { @MainActor in self?.link.publishStream(bytes, key: key) } }
+        link.onCameraCommand = { [weak self] action, heat, captureID in
+            guard let self else { return "相机不可用" }
+            switch action {
+            case "start":
+                guard UIApplication.shared.applicationState == .active, !self.layoutPreview,
+                      !self.showScanner, !self.showExport, !self.showPairText else { return "请将相机保持在前台" }
+                guard !self.captureInProgress else { return "已有录像进行中" }
+                if let reason = self.startBlock { return reason }
+                if self.reviewing { self.prepareNext() }
+                self.start()
+                guard self.captureInProgress else { return self.status }
+                self.desktopTake = true
+                return nil
+            case "stop":
+                guard self.canStop, self.activeSession == self.link.sessionID, self.activeHeat == heat,
+                      self.activeFolder?.lastPathComponent == captureID else { return "当前录像已变化" }
+                self.stop()
+                return nil
+            default: return "不支持的相机操作"
+            }
+        }
+        link.onPreviewSignal = { [weak self] message in self?.preview.receive(message) }
+        link.$connected.dropFirst().filter { !$0 }.sink { [weak self] _ in self?.preview.close() }.store(in: &observations)
+        $finishLine.sink { [weak self] value in self?.preview.finishLine = value }.store(in: &observations)
         link.$stopCaptureIds.sink { [weak self] ids in
             guard let self, let folder = self.activeFolder, ids.contains(folder.lastPathComponent), self.canStop else { return }
             self.stop()
@@ -249,9 +273,18 @@ private enum NativeCapturePhase: Equatable {
         preparing = true
         let allowed = await AVCaptureDevice.requestAccess(for: .video)
         guard allowed else { preparing = false; status = "相机权限未允许，请在系统设置中为本App开启相机权限"; return }
-        modes = capture.modes().filter { $0.fps == 120 }
-        modeID = modes.first?.id ?? -1; preparing = false
-        status = modes.isEmpty ? "系统未报告可用120fps后置相机模式；不会降到60fps" : "发现\(modes.count)个120fps模式；预览不保存录像"
+        modes = capture.modes().filter { $0.fps == 120 || $0.fps == 100 }
+        let saved = UserDefaults.standard.string(forKey: "finishCameraFormat")
+        modeID = (modes.first { $0.label == saved } ?? modes.first)?.id ?? -1
+        preparing = false
+        status = modes.isEmpty ? "后置相机不支持 100 或 120 fps" : "相机已就绪"
+    }
+    func selectFormat(_ id: Int) {
+        guard !captureInProgress, !preparing, let mode = modes.first(where: { $0.id == id }) else { return }
+        modeID = id
+        UserDefaults.standard.set(mode.label, forKey: "finishCameraFormat")
+        configuration = nil
+        status = mode.label
     }
     func start() {
         guard !layoutPreview, !captureInProgress else { return }
@@ -268,13 +301,13 @@ private enum NativeCapturePhase: Equatable {
             try link.beginRecording(folder: folder)
             activeFolder = folder; uploader.activeRecordingFolder = folder; uploader.paused = true
             activeHeat = link.currentHeat?.state == "closed" ? nil : link.currentHeat?.id; activeSession = link.sessionID
-            lifecycle.change(folder: folder, heatId: activeHeat, session: activeSession, state: "starting", note: "正在配置120fps相机")
+            lifecycle.change(folder: folder, heatId: activeHeat, session: activeSession, state: "starting", note: "正在配置 \(mode.fps) fps 相机")
             report = nil; exports = []; elapsed = 0; started = nil; captureFailure = nil
             configuration = nil; configurationAt = nil; acquisition = CaptureCadence(); written = CaptureCadence()
             cadenceWarning = nil; acquisitionFPS = nil; writtenFPS = nil
             record = nil; alignment = nil; generator = nil; frameImage = nil; alignedTime = nil; replayZero = nil; generation += 1
             decodedFrameIndex = nil; requestedFrameIndex = nil; seeker = NativeFrameSeek()
-            status = "正在配置原生120fps相机…"
+            status = "正在配置 \(mode.fps) fps 相机…"
             capture.start(folder: folder, mode: mode, automaticExposure: true, orientation: NativeCameraOrientation.current,
                           pcAppVersion: link.pcAppVersion, algorithmVersion: NativeClockPrecision.version + "+fixed-zero-pts-v1") { [weak self] in
                 guard let self, self.phase == .configuring, self.activeFolder == folder else { return "录像配置已取消" }
@@ -309,6 +342,7 @@ private enum NativeCapturePhase: Equatable {
     }
     private func clearCapture() {
         endBackgroundSave()
+        desktopTake = false
         activeFolder = nil; activeHeat = nil; activeSession = ""
         phase = .idle; uploader.activeRecordingFolder = nil; uploader.paused = false
     }
@@ -343,7 +377,7 @@ private enum NativeCapturePhase: Equatable {
                 let sessionFile = folder.appendingPathComponent("capture-session.json")
                 let metadata = try? readJSON(sessionFile)
                 let dropped = (metadata?["dropped"] as? NSNumber)?.intValue
-                let result = FrameRateReport(pts: pts, dropped: dropped)
+                let result = FrameRateReport(pts: pts, dropped: dropped, targetFPS: (metadata?["fps"] as? NSNumber)?.intValue ?? 120)
                 let reportFile = folder.appendingPathComponent("recovered-cadence-report.json")
                 try JSONEncoder().encode(result).write(to: reportFile, options: .atomic)
                 let recovered = try? CaptureRecord.load(folder)
@@ -373,7 +407,7 @@ private enum NativeCapturePhase: Equatable {
     private func finished(_ record: CaptureRecord) {
         guard activeFolder == record.folder else { return }
         defer { clearCapture() }
-        let result = FrameRateReport(pts: record.pts, dropped: record.dropped)
+        let result = FrameRateReport(pts: record.pts, dropped: record.dropped, targetFPS: record.fps)
         report = result
         let file = record.folder.appendingPathComponent("cadence-report.json")
         do {
@@ -381,7 +415,7 @@ private enum NativeCapturePhase: Equatable {
             let archive = try alignmentFile.map { try JSONDecoder().decode(NativeAlignmentArchive.self, from: Data(contentsOf: $0)) }
             try JSONEncoder().encode(result).write(to: file, options: .atomic)
             exports = [record.video, record.folder.appendingPathComponent("frames.json"), record.folder.appendingPathComponent("capture-session.json"), file] + (alignmentFile.map { [$0] } ?? [])
-            openReview(record, alignment: archive)
+            if !desktopTake { openReview(record, alignment: archive) }
             status = captureFailure.map { $0 + "；已保存原片和逐帧索引" } ?? "原片和逐帧索引已保存；请选择撞线帧查看Timy3对应时间。"
             if let reason = archive?.invalidReason { status += "；" + reason }
             lifecycle.change(folder: record.folder, heatId: activeHeat, session: activeSession, state: "saved", note: "手机原片与帧索引已保存；电脑接收单独确认")
@@ -492,7 +526,8 @@ struct Native120Screen: View {
     private var standbyDevice: AVCaptureDevice? {
         guard scenePhase == .active, !model.layoutPreview, !model.captureInProgress,
               !model.showScanner, !model.showExport, !model.reviewing else { return nil }
-        return model.selectedMode?.device
+        guard !model.preparing, AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { return nil }
+        return model.selectedMode?.device ?? AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
     }
     // Start on first appearance as well as device changes. A running session
     // alone is not proof that the attached preview layer is displaying frames.
@@ -588,9 +623,17 @@ struct Native120Screen: View {
     }
     private var details: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("120fps · USB自动连接 0.5.16").font(.title2.bold())
-            Text("App打开时插入USB线，自动连接电脑，无需扫码或选择模式。").font(.callout)
-            Text("不使用Safari采集，不插帧，不自动降级。录完后按实际原片PTS检查帧率。").foregroundStyle(.secondary)
+            if !model.modes.isEmpty {
+                Picker("录像格式", selection: Binding(get: { model.modeID }, set: { model.selectFormat($0) })) {
+                    ForEach(model.modes) { mode in Text(mode.label).tag(mode.id) }
+                }
+                .pickerStyle(.menu)
+                .disabled(model.captureInProgress || model.preparing)
+                .accessibilityIdentifier("recordingFormat")
+                if !model.modes.contains(where: { $0.fps == 100 }) {
+                    Text("当前相机未提供 100 fps").font(.caption).foregroundStyle(.secondary)
+                }
+            }
             Text(model.link.status).font(.callout)
             Text(model.link.transportLabel).font(.headline)
             Text(model.link.streamStatus).font(.caption).foregroundStyle(.secondary)
@@ -624,11 +667,6 @@ struct Native120Screen: View {
                 Button("居中") { model.finishLine = 0.5 }
             }
             Text("拖动画面上的绿线或调整滑块，录像和回放均可使用。").font(.caption).foregroundStyle(.secondary)
-            if !model.modes.isEmpty {
-                Picker("120fps模式", selection: $model.modeID) {
-                    ForEach(model.modes) { mode in Text(mode.label).tag(mode.id) }
-                }.disabled(model.captureInProgress || model.preparing)
-            }
             if let configuration = model.configuration {
                 Text(configuration.label).font(.caption).monospacedDigit()
                 if !configuration.matched { Text("相机回读与请求配置不同，已保留原片").font(.caption).foregroundStyle(.orange) }
@@ -639,7 +677,7 @@ struct Native120Screen: View {
             }
             if let report = model.report {
                 Group {
-                    Text("原片实际帧数：\(report.frames)")
+                    Text("原片 \(report.targetFPS) fps · 帧数 \(report.frames)")
                     Text("原片平均入片帧率：\(report.averageFPS.map { String(format: "%.3f fps", $0) } ?? "无有效时间轴")")
                     Text("P95帧间隔：\(report.p95GapUs.map { String(format: "%.3f ms", Double($0)/1000) } ?? "—")")
                     Text("最大帧间隔：\(report.maximumGapUs.map { String(format: "%.3f ms", Double($0)/1000) } ?? "—")")
@@ -666,7 +704,7 @@ struct Native120Screen: View {
             }
             Button("恢复上次原片报告") { model.recoverLastOriginal() }.buttonStyle(.bordered)
                 .disabled(model.captureInProgress || model.preparing)
-            Text("电脑“原片判读”内监看、设置片段0秒、选帧并确认采用成绩。手机负责120fps录像、补传和辅助回放；原文件保留。人工视频成绩标记精度未验收。").font(.footnote).foregroundStyle(.secondary)
+            Text("电脑“原片判读”内监看、设置片段0秒、选帧并确认采用成绩。手机负责高帧率录像、补传和辅助回放；原文件保留。人工视频成绩标记精度未验收。").font(.footnote).foregroundStyle(.secondary)
         }
     }
 }
@@ -744,7 +782,7 @@ private struct NativeCameraControls: View {
                 if model.link.connected && !model.offlineTake { Image(systemName: "link").foregroundStyle(.green) }
                 Text(model.cameraStateText).lineLimit(1).minimumScaleFactor(0.68)
                     .accessibilityIdentifier("cameraFieldState")
-                if !model.isTakingVideo && model.selectedMode != nil { Text("120 fps") }
+                if !model.reviewing, let mode = model.selectedMode { Text("\(mode.fps) fps") }
             }.cameraGlass()
             if model.reviewing {
                 Text("原片回放").cameraGlass()

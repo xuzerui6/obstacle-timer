@@ -43,7 +43,7 @@ try{
   await page.locator('#native-preview').waitFor({state:'visible'});assert.equal(await page.locator('#native-preview').evaluate(e=>e.naturalWidth),640);pass('native JPEG preview appears in the existing desktop monitor without WebRTC');
   const video=Buffer.from(await page.evaluate(async()=>{
    const c=document.createElement('canvas');c.width=320;c.height=180;const ctx=c.getContext('2d');const stream=c.captureStream(30),recorder=new MediaRecorder(stream,{mimeType:'video/mp4'}),chunks=[];
-   recorder.ondataavailable=e=>chunks.push(e.data);const stopped=new Promise(r=>recorder.onstop=r);const timer=setInterval(()=>{ctx.fillStyle=`hsl(${Date.now()%360} 50% 50%)`;ctx.fillRect(0,0,320,180);},30);
+   recorder.ondataavailable=e=>chunks.push(e.data);const stopped=new Promise(r=>recorder.onstop=r);const timer=setInterval(()=>{ctx.fillStyle=`hsl(212 40% ${34+Date.now()%12}%)`;ctx.fillRect(0,0,320,180);},30);
    recorder.start();await new Promise(r=>setTimeout(r,1200));recorder.stop();await stopped;clearInterval(timer);stream.getTracks().forEach(t=>t.stop());return Array.from(new Uint8Array(await new Blob(chunks).arrayBuffer()));
   }));
   await api('/api/native/recordings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({recordingId:'native-video-fixture',deviceId:'native-fixture',sessionId:pair.sessionId,heatId:heat.id,createdUtc:new Date().toISOString()})});
@@ -59,9 +59,41 @@ try{
    await page.getByRole('button',{name:'回放录像'}).click({timeout:12000});
    const buttons=page.locator('#judging-roster button');
    await buttons.nth(6).waitFor({timeout:12000});
+   if(process.env.PK_LAYOUT){
+    await page.evaluate(()=>window.obstacleMonitor.setDesk(true));
+    await page.waitForFunction(()=>document.querySelector('#original').readyState>=2);
+    for (const [width,height,rotation,name] of [[980,560,'0','wide'],[980,560,'90','portrait'],[1280,720,'0','large'],[720,412,'0','compact']]){
+     await page.setViewportSize({width,height});
+     await page.locator('#original-rotation').selectOption(rotation,{force:true});
+     await page.waitForFunction(rotation=>document.querySelector('#original').dataset.rotation===rotation,rotation);
+     await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+     const metrics=await page.evaluate(()=>{
+      const rect=sel=>document.querySelector(sel).getBoundingClientRect();
+      const image=rect('#original-surface'),stage=rect('#video-stage');
+      return {gap:stage.width-image.width,stroke:rect('#original-finish-line .finish-line-stroke').width,
+       target:rect('#original-finish-line').width,ratio:image.width/image.height,
+       room:rect('.judging-roster').bottom-rect('#judging-roster .primary').bottom};
+     });
+     assert.ok(Math.abs(metrics.gap)<2 && metrics.room>=0,JSON.stringify(metrics));
+     assert.ok(Math.abs(metrics.ratio-(rotation==='90'?9/16:16/9))<.01);
+     assert.ok(metrics.stroke===1 && metrics.target>=24);
+     await page.screenshot({path:join(output,name+'.png')});
+    }
+    await page.locator('#original-fullscreen').click();
+    await page.locator('#replay-player.is-fullscreen').waitFor({timeout:5000});
+    await page.locator('#original-fullscreen').click();
+    await page.locator('#next-frame').click();
+    await page.locator('#previous-frame').click();
+    pass('PK replay proportional video, one-pixel finish line, accessible grip and compact controls');
+   }
    await buttons.nth(1).click();await buttons.nth(4).click();
    assert.equal(await buttons.nth(1).isDisabled(),false);
    for(const i of [3,1,0,2])await buttons.nth(i).click();
+   if(process.env.PK_LAYOUT){
+    assert.equal(await page.locator('#heat-evidence').innerText(),'已选 4 / 4 人');
+    await page.screenshot({path:join(output,'ranked.png')});
+    assert.ok(await page.evaluate(()=>document.querySelector('#judging-roster .primary').getBoundingClientRect().bottom<=document.querySelector('.judging-roster').getBoundingClientRect().bottom));
+   }
    assert.equal(await page.locator('#manual-save').isVisible(),false);
    await buttons.nth(6).click();
    await until(async()=>!(await api('/api/native-view/recordings/native-video-fixture/reviews')).scheduled,'saved scheduled PK');

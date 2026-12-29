@@ -9,12 +9,12 @@ using Microsoft.Web.WebView2.Wpf;
 
 namespace ObstacleTimer.Desktop;
 
-// Loaded only while the monitor tab is visible. The same local viewer handles
+// Shared by live timing and recording review. The same local viewer handles
 // native JPEG and browser WebRTC, plus verified original-video playback.
 public sealed class EmbeddedMonitor : UserControl, IDisposable
 {
     private readonly Grid layout=new();
-    private readonly DockPanel summary = new() { LastChildFill = true, Background = Brushes.DarkSlateGray, Visibility = Visibility.Collapsed };
+    private readonly DockPanel summary = new() { LastChildFill = true, Background = new SolidColorBrush(Color.FromRgb(16,46,80)), Visibility = Visibility.Collapsed };
     private readonly TextBlock summaryText = new()
     {
         Foreground = Brushes.White, TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis,
@@ -104,8 +104,52 @@ public sealed class EmbeddedMonitor : UserControl, IDisposable
     }
     public async void SetActive(bool value){active=value;if(value){await OpenAsync();if(browser?.CoreWebView2!=null)try{await browser.ExecuteScriptAsync("window.obstacleMonitor?.resume()");}catch{}}else await PauseAsync();}
     public async Task PauseAsync(){if(browser?.CoreWebView2!=null)try{await browser.ExecuteScriptAsync("window.obstacleMonitor?.pause()?.catch(()=>{})");}catch{}}
-    private string desiredMode="live";private string? desiredHeat;
-    public async Task ShowModeAsync(string mode,string? heat){desiredMode=mode;desiredHeat=heat;await OpenAsync();await ApplyModeAsync();}
+    private bool previewPaused;
+    public async void SetPreviewPaused(bool paused)
+    {
+        if(previewPaused==paused)return;
+        previewPaused=paused;
+        if(browser?.CoreWebView2==null)return;
+        try { await browser.ExecuteScriptAsync($"window.obstacleMonitor?.setPreviewPaused?.({JsonSerializer.Serialize(paused)})"); }
+        catch(InvalidOperationException) { }
+    }
+    private bool timingDesk;
+    public async void SetTimingDesk(bool enabled)
+    {
+        if(timingDesk==enabled)return;
+        timingDesk=enabled;
+        if(browser?.CoreWebView2==null)return;
+        try { await browser.ExecuteScriptAsync($"window.obstacleMonitor?.setDesk?.({JsonSerializer.Serialize(enabled)})"); }
+        catch(InvalidOperationException) { }
+    }
+    public bool IsReview=>desiredMode=="review";
+    private string rosterJson="null";
+    public async void SetRoster(string heat,object members,object totals)
+    {
+        string json=JsonSerializer.Serialize(new{heat,members,totals});
+        if(json==rosterJson)return;
+        rosterJson=json;
+        if(browser?.CoreWebView2==null)return;
+        try{await browser.ExecuteScriptAsync($"window.obstacleMonitor?.setRoster?.({json})");}
+        catch(InvalidOperationException){}
+    }
+    public async Task<(byte[] Jpeg,long Pts)> FrameAsync(string heat)
+    {
+        if(!IsReview || browser?.CoreWebView2==null)throw new InvalidOperationException("请先打开本组回放");
+        var json=await browser.ExecuteScriptAsync($"window.obstacleMonitor?.frame?.({JsonSerializer.Serialize(heat)})");
+        using var doc=JsonDocument.Parse(json);
+        var frame=doc.RootElement;
+        if(frame.ValueKind!=JsonValueKind.Object)throw new InvalidOperationException("请暂停并定位本组录像后再保存截图");
+        return (Convert.FromBase64String(frame.GetProperty("jpeg").GetString()!),frame.GetProperty("pts").GetInt64());
+    }
+    private string desiredMode="live";private string? desiredHeat,desiredClip;
+    public async Task<bool> PickMemberAsync(string heat, string run)
+    {
+        if(browser?.CoreWebView2 == null || !active) return false;
+        string args = JsonSerializer.Serialize(heat) + "," + JsonSerializer.Serialize(run);
+        return await browser.ExecuteScriptAsync($"window.obstacleMonitor?.pickMember({args})") == "true";
+    }
+    public async Task ShowModeAsync(string mode,string? heat,string? clip=null){desiredMode=mode;desiredHeat=heat;desiredClip=clip;await OpenAsync();await ApplyModeAsync();}
     private async Task ApplyModeAsync()
     {
         if (browser?.CoreWebView2 == null) return;
@@ -113,7 +157,7 @@ public sealed class EmbeddedMonitor : UserControl, IDisposable
         string heat = JsonSerializer.Serialize(desiredHeat ?? "");
         try
         {
-            await browser.ExecuteScriptAsync($"window.obstacleMonitor?.setMode({mode}); if ({mode} === 'review') window.obstacleMonitor?.setHeat({heat});");
+            await browser.ExecuteScriptAsync($"window.obstacleMonitor?.setRoster?.({rosterJson}); window.obstacleMonitor?.setDesk?.({JsonSerializer.Serialize(timingDesk)}); window.obstacleMonitor?.setPreviewPaused?.({JsonSerializer.Serialize(previewPaused)}); window.obstacleMonitor?.setMode({mode}); if ({mode} === 'review') window.obstacleMonitor?.setHeat({heat},{JsonSerializer.Serialize(desiredClip)});");
         }
         catch { }
     }
@@ -135,6 +179,12 @@ public sealed class EmbeddedMonitor : UserControl, IDisposable
     public async Task OpenAsync()
     {
         if(address==null||browser!=null||!IsLoaded||!active)return;
+        // WebView2 needs the WPF dispatcher context, including during restored window startup.
+        if (SynchronizationContext.Current is not System.Windows.Threading.DispatcherSynchronizationContext)
+        {
+            _ = Dispatcher.InvokeAsync(OpenAsync);
+            return;
+        }
         int ticket=++generation;
         var current=new WebView2();browser=current;Grid.SetRow(current,1);layout.Children.Insert(0,current);
         status.Text="正在连接本机监看…";status.Visibility=Visibility.Visible;

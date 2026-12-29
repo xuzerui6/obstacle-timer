@@ -5,7 +5,11 @@ public sealed record MixedSlot(string Age, int Group, bool Women, bool Final)
     public string Label => $"{Age} 混合团体 {(Women?"女子":"男子")}" + (Final?"决赛":$"预赛 第{Group}组");
 }
 
-public sealed record TeamTime(string Man,string Woman,long? TotalUs,string Total,bool Pending);
+public sealed record TeamTime(string Man,string Woman,long? TotalUs,string Total,bool Pending)
+{
+    [System.Text.Json.Serialization.JsonIgnore] public long? ManUs { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public long? WomanUs { get; init; }
+}
 public sealed record MixedResult(MixedEntry Entry,TeamTime Qualifying,TeamTime? Final,int? Rank,int? Overall,bool Tie,bool FinalTie);
 
 public static class MixedRace
@@ -61,7 +65,7 @@ public static class MixedRace
             string man=Leg(men,t.Man,out var a),woman=Leg(women,t.Woman,out var b);
             long? sum=a+b;
             bool dns=(man=="DNS" && (woman=="DNS" || b.HasValue)) || (woman=="DNS" && a.HasValue);
-            return new(man,woman,sum,sum.HasValue?Seconds(sum.Value):pending?"—":dns?"DNS":"待裁定",pending);
+            return new(man,woman,sum,sum.HasValue?Seconds(sum.Value):pending?"—":dns?"DNS":"待裁定",pending){ManUs=a,WomanUs=b};
         }
         var rows=entries.Select(t=>new MixedResult(t,Time(t,false),t.FinalSeed>0?Time(t,true):null,null,null,false,false)).ToArray();
         bool ready=rows.All(r=>!r.Qualifying.Pending);
@@ -111,8 +115,9 @@ public sealed partial class RaceEngine
     public Heat RepeatMixed(string id, int version)
     {
         var old = EditableHeat(id, version);
-        if (old.Phase != HeatPhase.MixedTeam || old.Mixed is not {} slot || old.Start == null)
-            throw new DomainException("仅已起跑的混合团体组次可以重跑");
+        if (old.Phase != HeatPhase.MixedTeam || old.Mixed is not {} slot ||
+            old.Start == null && (old != ActiveHeat || !old.RecordingSaveConfirmed))
+            throw new DomainException("混合团体未起跑时请先保存本组录像");
         if (ActiveHeat is {} active && active != old)
             throw new DomainException("请先处理当前采集组，再安排其他组重跑");
         if (old.RecordingLive || !old.RecordingStopped)

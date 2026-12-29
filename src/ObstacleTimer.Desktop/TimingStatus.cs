@@ -48,6 +48,12 @@ public sealed partial class TimingHub
             if (report.SessionId != Engine.SessionId || Engine.OnlinePhone != device ||
                 !sockets.TryGetValue(device, out var current) || !ReferenceEquals(current, peer))
                 throw new DomainException("手机状态会话已失效");
+            if (data.TryGetProperty("cameraStamp",out var stamp) && stamp.ValueKind==JsonValueKind.Number &&
+                stamp.TryGetInt64(out long value) && value>0 && (cameraPeer!=peer || value>cameraStamp))
+            {
+                if(cameraPeer!=peer)consumedStamp=0;
+                cameraPeer=peer; cameraStamp=value; cameraSeen=receivedUs;
+            }
             if (report.Sync is { } syncValue) nativeSync = new(device, report.SessionId, receivedUs, syncValue);
             if (report.Queue is { } queueValue) nativeQueue = new(device, report.SessionId, receivedUs, queueValue);
         }

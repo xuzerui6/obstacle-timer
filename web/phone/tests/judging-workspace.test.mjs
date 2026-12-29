@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {requestGeneration,retainedRunner,matchingRunner,judgingRoster,nextRunnerAfterAdoption,closingSections} from '../src/judging-workspace.mjs';
-import {stepFrame,framePresentation,photocellFrame,photocellLocation,finishReference} from '../src/judging-frames.mjs';
+import {adjacentFrameGap,stepFrame,framePresentation,photocellFrame,photocellLocation,finishReference} from '../src/judging-frames.mjs';
 import {videoZeroTime} from '../src/video-zero-time.mjs';
 
 const members=[{runId:'first',bib:'07',name:'甲'},{runId:'second',bib:'7',name:'乙'},{runId:'third',bib:'17',name:'丙'}];
@@ -169,4 +169,14 @@ test('G uses the selected runner’s C1 or C1M reference without changing the fr
  }
  assert.match(finishReference({}).reason,/匹配/);
  assert.equal(finishReference({photocellDeviceUs:10,manualStopDeviceUs:20}).deviceUs,undefined);
+});
+
+test('flag gaps adjacent to a review frame using actual Build 31 final timestamps',()=>{
+ const pts=[68472020,68497037,68505376];
+ assert.equal(adjacentFrameGap(pts,1,120),'前帧间隔 25.0 ms');
+ assert.equal(adjacentFrameGap(pts,0,120),'后帧间隔 25.0 ms');
+ assert.equal(adjacentFrameGap(pts,2,120),'');
+ assert.equal(adjacentFrameGap([17987408,17995747,18004086],1,120),'');
+ assert.equal(adjacentFrameGap([0,16667],1,60),'');
+ assert.equal(adjacentFrameGap(undefined,-1,120),'');
 });

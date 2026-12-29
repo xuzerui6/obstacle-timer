@@ -131,3 +131,14 @@ export function finishReference(member) {
   ? {label:'手动 STOP 定位', deviceUs:member.manualStopDeviceUs, manual:true}
   : {label:'光电定位', deviceUs:member.photocellDeviceUs, manual:false};
 }
+
+// Use actual presentation timestamps. A long interval needs visual review
+// even when the clock evidence for the selected frame is valid.
+export function adjacentFrameGap(pts,i,fps) {
+ if(!Number.isFinite(fps)||fps<=0||!Number.isInteger(i)||i<0||!pts||i>=pts.length)return '';
+ const before=i>0?pts[i]-pts[i-1]:0;
+ const after=i+1<pts.length?pts[i+1]-pts[i]:0;
+ const gap=Math.max(before,after);
+ if(!Number.isFinite(gap)||gap<=1_500_000/fps)return '';
+ return (before>=after?'前':'后')+'帧间隔 '+(gap/1000).toFixed(1)+' ms';
+}

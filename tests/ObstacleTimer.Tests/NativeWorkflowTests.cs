@@ -9,7 +9,7 @@ using ObstacleTimer.Desktop;
 
 internal static class NativeWorkflowTests
 {
-    public static async Task Run(Action<bool,string> check, bool automatic = false)
+    public static async Task Run(Action<bool,string> check, bool automatic = false, bool camera = false)
     {
         string folder=Path.Combine(Path.GetTempPath(),"native-workspace-"+Wire.Id()),runId="",heatId="";
         var pending=new List<Task>();
@@ -25,6 +25,42 @@ internal static class NativeWorkflowTests
             await ws.ConnectAsync(new Uri($"wss://127.0.0.1:{port+1}/api/ws?access_token={http.DefaultRequestHeaders.Authorization.Parameter}"),default);
             async Task<JsonElement> Receive(string type){using var cancel=new CancellationTokenSource(10000);while(true){using var body=new MemoryStream();WebSocketReceiveResult part;do{var b=new byte[65536];part=await ws.ReceiveAsync(b,cancel.Token);body.Write(b,0,part.Count);}while(!part.EndOfMessage);using var doc=JsonDocument.Parse(body.ToArray());if(doc.RootElement.GetProperty("type").GetString()==type)return doc.RootElement.GetProperty("data").Clone();}}
             await Receive("state");
+            if(camera)
+            {
+                var team=Enumerable.Range(1,4).Select(i=>hub.AddAthlete(i.ToString(),"test"+i,"").Id).ToArray();
+                var group=hub.PrepareHeat(team,"remote",new(10000,RoundingMode.Cut,true),"timy-device",HeatPhase.Knockout);
+                var sessionId=hub.Engine.SessionId;
+                async Task Send(string type,object data)=>await ws.SendAsync(Encoding.UTF8.GetBytes(Wire.Pack(type,data)),WebSocketMessageType.Text,true,default);
+                async Task Ready(long cameraStamp){
+                    await Send("nativeStatus",new{sessionId,cameraStamp});
+                    for(int n=0;n<100&&!hub.CameraReady(group.Id);n++)await Task.Delay(20);
+                    check(hub.CameraReady(group.Id),"paired phone advertises remote recording");
+                }
+                async Task Block(string id,string? take){
+                    try{await hub.ControlCameraAsync(id,take);throw new Exception("unexpected camera command");}
+                    catch(DomainException){check(true,"reject stale, duplicate or unsupported camera control");}
+                }
+                async Task Command(string? take){
+                    var result=hub.ControlCameraAsync(group.Id,take);
+                    var cmd=await Receive("cameraCommand");
+                    check(cmd.GetProperty("heatId").GetString()==group.Id && cmd.GetProperty("action").GetString()==(take==null?"start":"stop"),"camera command targets current heat");
+                    await Block(group.Id,take);
+                    await Send("cameraReply",new{sessionId,id=cmd.GetProperty("id").GetString(),error=""});
+                    await result;
+                }
+                await Block(group.Id,null);
+                await Ready(1234);
+                await Block("different",null);
+                await Command(null);
+                check(!group.RecordingLive&&!hub.CameraReady(group.Id),"ack alone never reports recording or reuses a stale stamp");
+                await Post<JsonElement>(http,"/api/native/capture-state",new{deviceId="native-phone",sessionId,heatId=group.Id,captureId="testtake",state="recording",appVersion="0.5.17",revision=1,note=""});
+                await Ready(2345);
+                await Block(group.Id,null);
+                await Block(group.Id,"wrong");
+                await Command("testtake");
+                check(group.RecordingLive,"stop request waits for actual save");
+                return;
+            }
             var athlete=hub.AddAthlete("7","native manual","");var heat=hub.PrepareHeat([athlete.Id],"native workflow",new(10000,RoundingMode.Cut,true));
             heatId=heat.Id;hub.ArmHeat(heat.Id);hub.Inject("0001 C0 12:00:00.0000 00");hub.Inject("TIMY: 432100000\r");
             var clock=hub.GetDeviceClock(heat.Start)!;runId=hub.Engine.Members(heat).Single().Id;
