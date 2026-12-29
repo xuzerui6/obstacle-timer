@@ -11,6 +11,9 @@ static void Check(bool ok,string label)
     if(!ok) throw new Exception(label);
     Console.WriteLine("PASS "+label);
 }
+if(args is ["--reachability"]) { Check(await CloudPublisher.Reachable(),"non-writing service probe"); return; }
+Check(CloudPublisher.ValidKey(new string('a',64)) && !CloudPublisher.ValidKey(new string('a',63))
+    && !CloudPublisher.ValidKey(new string('g',64)), "publisher credential format");
 if(args is ["--replay",var root]) Rehearsal.RunLists(root);
 var dir=Path.Combine(Path.GetTempPath(),"ot-board-"+Wire.Id());
 using var client=new HttpClient(new HttpClientHandler{UseProxy=false});
@@ -60,7 +63,7 @@ using(var store=new Store(dir)){
     await using(var live=new CloudPublisher(host.Url,key,network,state)){
         fixedUrl=live.Url;
         await Until(()=>live.Status=="已同步");
-        Check(live.LastAck!=null && network.Body!.Contains("10.78"),"first publication acknowledged");
+        Check(live.UploadedThisSession && live.LastAck!=null && network.Body!.Contains("10.78"),"first publication acknowledged");
         network.Offline=true;
         engine.UnassignFinish(heat.Id,finish.Id,heat.Version,"PRIVATE_NOTE");
         Save();

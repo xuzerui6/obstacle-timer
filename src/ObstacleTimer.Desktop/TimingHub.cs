@@ -679,6 +679,7 @@ public sealed partial class TimingHub : IAsyncDisposable
     public ObstacleTimer.Live.Publication Publication => publication ??= new(DataDirectory);
     public async Task StartCloud(string key,bool? names=null)
     {
+        if(Simulation)throw new InvalidOperationException("模拟模式仅供本机预览");
         var local=await ResultsUrl();
         lock(gate)
         {

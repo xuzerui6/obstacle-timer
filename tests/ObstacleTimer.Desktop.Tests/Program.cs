@@ -448,7 +448,20 @@ internal static class Program
                 Find<StackPanel>("FieldActions").IsVisible,"advanced controls reopen without changing timing");
             ToggleTools();
             Find<TabItem>("DevicesTab").IsSelected=true;
+            if(Environment.GetEnvironmentVariable("OT_CHECK_NETWORK")=="1")
+            {
+                var button=Find<Button>("NetworkButton");
+                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var waitNetwork=System.Diagnostics.Stopwatch.StartNew();
+                while(!button.IsEnabled && waitNetwork.Elapsed.TotalSeconds<12){Pump();Thread.Sleep(20);}
+                Check(button.IsEnabled && Find<TextBlock>("LocalStatus").Text.EndsWith("已连通") &&
+                    Find<TextBlock>("PublicStatus").Text.EndsWith("已连通") && hub.Cloud==null,
+                    "device connectivity button checks local and public service without publishing");
+            }
             Save("devices");
+            Check(Find<StackPanel>("BroadcastTools").IsVisible && Find<Button>("NetworkButton").IsVisible &&
+                Find<Button>("KeyButton").IsVisible && Find<Button>("CloudStatusButton").IsVisible,
+                "network and spectator tools available in device management");
             Check(!Find<Expander>("PhonePairing").IsExpanded && !Find<Expander>("DeviceDiagnostics").IsExpanded &&
                 Find<TextBlock>("PhoneUsbAutoStatus").Text=="未连接" && Find<TextBlock>("DeviceSync").Text=="未连接",
                 "offline phone and sync are explicit with setup and diagnostics collapsed");

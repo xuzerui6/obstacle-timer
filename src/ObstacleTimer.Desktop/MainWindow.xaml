@@ -88,16 +88,6 @@
   <Grid Grid.Row="2" Margin="14,4,14,6"><Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
   <DockPanel Margin="0,0,0,6">
    <Button DockPanel.Dock="Right" x:Name="MoreTiming" Content="更多操作  ▾" Click="ToggleTimingTools" Visibility="Collapsed" Style="{StaticResource WorkspaceSecondaryButton}" Margin="6,0,0,0"/>
-   <StackPanel DockPanel.Dock="Right" x:Name="BroadcastTools" Orientation="Horizontal">
-   <Button x:Name="CloudStatusButton" Click="OpenCloud" Style="{StaticResource WorkspaceSecondaryButton}" Padding="10,4" Margin="6,0,0,0">
-    <StackPanel Orientation="Horizontal">
-     <TextBlock x:Name="CloudSummary" Text="微信观赛 · 未开启" FontWeight="SemiBold" />
-     <TextBlock x:Name="CloudDetail" FontSize="11" Foreground="{StaticResource WorkspaceMuted}" Margin="8,0,0,0" VerticalAlignment="Center" />
-    </StackPanel>
-   </Button>
-   <Button DockPanel.Dock="Right" Content="本机成绩网页" Click="OpenLiveResults" ToolTip="仅本机可见 · 确认成绩后自动更新" Style="{StaticResource WorkspaceSecondaryButton}" Margin="6,0,0,0" />
-   <Button DockPanel.Dock="Right" Content="手机预览" ToolTip="实时预览与画面方向" Click="OpenLivePreview" Style="{StaticResource WorkspaceSecondaryButton}" Margin="6,0,0,0" />
-   </StackPanel>
    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Visibility="Collapsed" x:Name="FieldActions">
       <Button Content="轮次名单" Click="ViewRounds"/>
       <Button Content="手动补录" Click="EnterScore" Style="{StaticResource WorkspaceSecondaryButton}"/>
@@ -504,29 +494,54 @@
        <Button DockPanel.Dock="Right" Content="终点线与场地预设" Click="OpenCameraOptions" Style="{StaticResource WorkspaceSecondaryButton}"/>
        <TextBlock Text="设备连接" FontWeight="Bold" FontSize="22" VerticalAlignment="Center"/>
       </DockPanel>
-      <Border BorderBrush="#CBDAE8" BorderThickness="0,0,0,1" Padding="4,16">
+      <Border BorderBrush="#CBDAE8" BorderThickness="0,0,0,1" Padding="4,10">
        <DockPanel>
         <TextBlock Text="Timy3 USB" FontSize="16" Width="160" VerticalAlignment="Center"/>
         <TextBlock x:Name="UsbStatus" HorizontalAlignment="Right" FontSize="17" FontWeight="SemiBold" TextWrapping="Wrap"/>
        </DockPanel>
       </Border>
-      <Border BorderBrush="#CBDAE8" BorderThickness="0,0,0,1" Padding="4,16">
+      <Border BorderBrush="#CBDAE8" BorderThickness="0,0,0,1" Padding="4,10">
        <DockPanel>
         <TextBlock Text="终点手机" FontSize="16" Width="160" VerticalAlignment="Center"/>
         <TextBlock x:Name="PhoneUsbAutoStatus" HorizontalAlignment="Right" FontSize="17" FontWeight="SemiBold" TextWrapping="Wrap"/>
        </DockPanel>
       </Border>
-      <Border BorderBrush="#CBDAE8" BorderThickness="0,0,0,1" Padding="4,16">
+      <Border BorderBrush="#CBDAE8" BorderThickness="0,0,0,1" Padding="4,10">
        <DockPanel>
         <TextBlock Text="时间同步" FontSize="16" Width="160" VerticalAlignment="Center"/>
         <TextBlock x:Name="DeviceSync" HorizontalAlignment="Right" FontSize="17" FontWeight="SemiBold" TextWrapping="Wrap"/>
        </DockPanel>
       </Border>
-      <WrapPanel x:Name="SimulationControls" Visibility="Collapsed">
+      <StackPanel x:Name="BroadcastTools" Margin="4,16,4,0">
+       <DockPanel>
+        <Button DockPanel.Dock="Right" x:Name="NetworkButton" Content="检测连通性" Click="CheckNetwork" Style="{StaticResource WorkspaceSecondaryButton}"/>
+        <TextBlock Text="网络与观赛" FontWeight="Bold" FontSize="19" VerticalAlignment="Center"/>
+       </DockPanel>
+       <WrapPanel Margin="0,8,0,12">
+        <TextBlock x:Name="LocalStatus" Text="本机服务 · 未检测" Margin="0,0,24,0"/>
+        <TextBlock x:Name="PublicStatus" Text="公网服务 · 未检测"/>
+       </WrapPanel>
+       <DockPanel Margin="0,0,0,12">
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+         <Button x:Name="KeyButton" Content="发布密钥" Click="EditKey" Style="{StaticResource WorkspaceSecondaryButton}" Margin="0,0,8,0"/>
+         <Button x:Name="CloudStatusButton" Content="启动公网成绩" Click="OpenCloud" Style="{StaticResource WorkspacePrimaryButton}"/>
+        </StackPanel>
+        <StackPanel VerticalAlignment="Center">
+         <TextBlock x:Name="CloudSummary" Text="微信观赛 · 未开启" FontWeight="SemiBold" FontSize="16"/>
+         <TextBlock x:Name="CloudDetail" Foreground="{StaticResource WorkspaceMuted}" FontSize="13"/>
+        </StackPanel>
+       </DockPanel>
+       <WrapPanel>
+        <Button Content="本机成绩网页" Click="OpenLiveResults" Style="{StaticResource WorkspaceSecondaryButton}" Margin="0,0,8,0"/>
+        <Button Content="手机配对" Click="PairPhone" Style="{StaticResource WorkspaceSecondaryButton}" Margin="0,0,8,0"/>
+        <Button Content="手机预览" Click="OpenLivePreview" Style="{StaticResource WorkspaceSecondaryButton}"/>
+       </WrapPanel>
+      </StackPanel>
+      <WrapPanel x:Name="SimulationControls" Margin="4,12,0,0" Visibility="Collapsed">
        <Button Content="模拟 C0 起跑" Click="SimulateStart"/>
        <Button Content="模拟 C1 终点" Click="SimulateFinish"/>
       </WrapPanel>
-      <Expander x:Name="PhonePairing" Header="手机配对" Margin="0,20,0,0">
+      <Expander x:Name="PhonePairing" Header="配对二维码" Margin="0,20,0,0">
        <StackPanel Margin="22,10,0,4">
         <ComboBox x:Name="AddressList" SelectionChanged="AddressChanged"/>
         <Border Background="White" Width="260" Height="260" HorizontalAlignment="Left" Margin="0,12"><Image x:Name="PairQr"/></Border>

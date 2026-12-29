@@ -104,8 +104,7 @@ public partial class MainWindow : Window
         PrecisionList.SelectedIndex = 0; RoundingList.ItemsSource = new[]{new RoundingChoice("截取 CUT",RoundingMode.Cut),new RoundingChoice("进位 UP",RoundingMode.Up),new RoundingChoice("四舍五入",RoundingMode.Round)}; RoundingList.SelectedIndex = 0;
         if (!hub.DesktopPreview)
         {
-            AddressList.ItemsSource = TimingHub.Addresses().Append("127.0.0.1").ToArray();
-            AddressList.SelectedIndex = 0;
+            RefreshAddresses();
         }
         SimulationControls.Visibility = hub.Simulation ? Visibility.Visible : Visibility.Collapsed;
         liveClockTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(20) };
@@ -785,16 +784,15 @@ public partial class MainWindow : Window
         return qr.GetGraphic(8);
     }
 
+    private bool cloudBusy;
     private string cloudIdle="未开启";
-    private static string CloudKey() =>
-        Environment.GetEnvironmentVariable("OBSTACLE_LIVE_KEY") ??
-        Environment.GetEnvironmentVariable("OBSTACLE_LIVE_KEY",EnvironmentVariableTarget.User) ?? "";
-
     private async void RestoreCloud(object sender,RoutedEventArgs args)
     {
         Loaded -= RestoreCloud;
+        keyReady=ObstacleTimer.Live.CloudPublisher.ValidKey(CloudKey());
+        RefreshCloudStatus();
         if(hub.Simulation) return;
-        CloudStatusButton.IsEnabled=false;
+        cloudBusy=true;RefreshCloudStatus();
         try
         {
             if(hub.Publication.Enabled)
@@ -806,7 +804,7 @@ public partial class MainWindow : Window
             else if(hub.Publication.LastUpload!=null) cloudIdle="已暂停";
         }
         catch(Exception ex){cloudIdle="恢复失败";MessageLabel.Text=ex.Message;}
-        finally{CloudStatusButton.IsEnabled=true;RefreshCloudStatus();}
+        finally{cloudBusy=false;RefreshCloudStatus();}
     }
 
     private void RefreshCloudStatus()
@@ -817,8 +815,12 @@ public partial class MainWindow : Window
         CloudSummary.Foreground=state=="已同步" ? (System.Windows.Media.Brush)Application.Current.FindResource("StatusOk") :
             state is "未开启" or "已暂停" or "同步中" or "正在连接" or "恢复中" ?
             (System.Windows.Media.Brush)Application.Current.FindResource("StatusIdle") : (System.Windows.Media.Brush)Application.Current.FindResource("StatusError");
-        CloudDetail.Text=cloud?.LastAck is {} time ? $"上次成功 {time.LocalDateTime:HH:mm:ss}" :
-            cloud!=null ? "等待首次上传" : "二维码";
+        CloudDetail.Text=cloud?.UploadedThisSession==true && cloud.LastAck is {} time ? $"上次成功 {time.LocalDateTime:HH:mm:ss}" :
+            cloud!=null ? (state=="发布凭据无效" ? "暂停同步后更换密钥" : "等待首次上传") :
+            hub.Simulation ? "模拟模式 · 仅本机" : keyReady ? "已配置密钥" : "未配置密钥";
+        CloudStatusButton.Content=cloud==null ? "启动公网成绩" : "观赛与同步";
+        CloudStatusButton.IsEnabled = !hub.Simulation && !cloudBusy;
+        KeyButton.IsEnabled = !cloudBusy && cloud==null;
         CloudStatusButton.ToolTip=cloud==null ? "微信扫码观赛" : "观赛二维码 · 同步管理";
     }
 
@@ -826,7 +828,7 @@ public partial class MainWindow : Window
     {
         bool showing=false;
         if(!CloudStatusButton.IsEnabled)return;
-        CloudStatusButton.IsEnabled=false;
+        cloudBusy=true;RefreshCloudStatus();
         try
         {
             var currentHub=hub;
@@ -838,18 +840,16 @@ public partial class MainWindow : Window
                     if(choice==MessageBoxResult.No){await currentHub.StopCloud();cloudIdle="已暂停";}
                     return;
                 }
+                if(!ObstacleTimer.Live.CloudPublisher.ValidKey(CloudKey()) && !ConfigureKey()) return;
                 var key=CloudKey();
-                if(string.IsNullOrEmpty(key))throw new InvalidOperationException("本机尚未配置云端发布凭据，本机成绩页仍可用。");
                 bool? publishNames=null;
                 if(!currentHub.Publication.Enabled)
                 {
-                    var choiceNames=MessageBox.Show(this,
-                        "是否公开运动员姓名？任何持链接者都能查看赛事、组别、号码、进度、已确认成绩和对阵。\n\n"+
-                        "是　显示姓名和号码（请确认已获授权，包括未成年选手）\n否　仅显示号码\n取消　不开启公网观赛\n\n"+
-                        "本场固定二维码，重开赛事自动续传。暂停后云端保留最后一份成绩。",
-                        "开启公网观赛",MessageBoxButton.YesNoCancel,MessageBoxImage.Warning,MessageBoxResult.Cancel);
-                    if(choiceNames==MessageBoxResult.Cancel)return;
-                    publishNames=choiceNames==MessageBoxResult.Yes;
+                    if(MessageBox.Show(this,
+                        "确认启动公网成绩？持链接者可查看赛事、组别、号码、进度、已确认成绩和对阵。默认隐藏姓名。\n\n"+
+                        "重开本场赛事时自动续传。暂停后公网保留最后一次成绩。",
+                        "启动公网成绩",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+                    publishNames=false;
                 }
                 await currentHub.StartCloud(key,publishNames);
             }
@@ -891,7 +891,7 @@ public partial class MainWindow : Window
             void Refresh()
             {
                 status.Text=cloud.Status;
-                var ack=cloud.LastAck;
+                var ack=cloud.UploadedThisSession ? cloud.LastAck : null;
                 if(ack!=null)status.Text+=$" · 上次成功 {ack.Value.LocalDateTime:MM-dd HH:mm:ss}";
                 else status.Text+=" · 首次上传后显示二维码";
                 retry.Visibility=cloud.Status=="已同步"?Visibility.Collapsed:Visibility.Visible;
@@ -911,13 +911,13 @@ public partial class MainWindow : Window
                     if(stopping){await currentHub.StopCloud();cloudIdle="已暂停";}
                 }
                 catch(Exception ex){MessageLabel.Text=ex.Message;}
-                finally{CloudStatusButton.IsEnabled=true;RefreshCloudStatus();}
+                finally{cloudBusy=false;RefreshCloudStatus();}
             };
             try{showing=true;dialog.Show();}
             catch{showing=false;timer.Stop();throw;}
         }
-        catch(Exception ex){MessageLabel.Text=ex.Message;}
-        finally{if(!showing)CloudStatusButton.IsEnabled=true;RefreshCloudStatus();}
+        catch(Exception ex){MessageBox.Show(this,ex.Message,"启动公网成绩失败");}
+        finally{if(!showing)cloudBusy=false;RefreshCloudStatus();}
     }
 
     private async void OpenLiveResults(object sender, RoutedEventArgs args)
