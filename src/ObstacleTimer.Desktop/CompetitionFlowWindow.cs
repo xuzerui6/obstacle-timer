@@ -181,7 +181,7 @@ public partial class MainWindow
             syncingFlight=false;
             if (running!=null || active?.Phase==HeatPhase.MixedTeam) selectedHeat=active!.Id;
             else if (first && active==null) selectedHeat=Flight?.Matches.LastOrDefault()?.HeatId??Flight?.Qualifiers.LastOrDefault();
-            if (previous!=null && flights.Any(f=>f.Matches.Any(m=>m.HeatId==previous && m.Order.Length>0)))
+            if (!OverviewTab.IsSelected && previous!=null && flights.Any(f=>f.Matches.Any(m=>m.HeatId==previous && m.Order.Length>0)))
                 WorkspaceTabs.SelectedItem=FieldTab;
         }
         if (Flight is not {} d) return;
@@ -230,7 +230,7 @@ public partial class MainWindow
         FlightStatus.ToolTip=current && d.Paused?"暂停期间仍保留硬件信号":null;
         FlightStart.Content=pk?"进入 PK 赛":current?"继续本组":"开始资格赛";
         FlightStart.IsEnabled=(active==null || running==d) && (pk?d.Next!=null:done<d.Starts.Length);
-        PauseRotation.Visibility=current?Visibility.Visible:Visibility.Collapsed;
+        PauseRotation.Visibility=scheduled && current?Visibility.Visible:Visibility.Collapsed;
         PauseRotation.Content=d.Paused?"恢复轮转":"暂停轮转";
         ReviewSeeds.Content=pk?"PK 晋级对阵树":"核对晋级与编排";
         FlightStatus.Text=pk ? d.Next is {} m ? $"{m.Label}　"+string.Join("　",m.Ids.Select(Person)):"比赛完成，点击「PK 晋级对阵树」查看最终排名"
@@ -264,6 +264,7 @@ public partial class MainWindow
     private void StartFlight(object sender,RoutedEventArgs args) => Act(()=>
     {
         if (Flight is not {} d) return;
+        detailedTiming=false;
         selectedHeat=hub.StartFlight(d.Name,new TimingProfile(((PrecisionChoice)PrecisionList.SelectedItem).Unit,
             ((RoundingChoice)RoundingList.SelectedItem).Mode,ProfileConfirmed.IsChecked==true));
         WorkspaceTabs.SelectedItem=FieldTab;

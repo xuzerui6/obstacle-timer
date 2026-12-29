@@ -17,6 +17,18 @@ public sealed class CloudPublisher : IAsyncDisposable
     long lastAck;
     public DateTimeOffset? LastAck => Interlocked.Read(ref lastAck) is > 0 and var ticks
         ? new DateTimeOffset(ticks,TimeSpan.Zero) : publication?.LastUpload;
+    public bool UploadedThisSession => Interlocked.Read(ref lastAck)>0;
+    public static bool ValidKey(string key) => Regex.IsMatch(key,@"\A[a-f0-9]{64}\z");
+    const string Origin="https://live.snowbaby-sports.online:8443";
+    public static async Task<bool> Reachable(HttpMessageHandler? transport=null)
+    {
+        using var client=OpenTarget(transport);
+        // The service deliberately hides its root. Never send credentials or an event ID here.
+        using var reply=await client.GetAsync(Origin+"/",HttpCompletionOption.ResponseHeadersRead);
+        return reply.StatusCode==System.Net.HttpStatusCode.NotFound &&
+            reply.Headers.CacheControl?.NoStore==true &&
+            reply.Headers.TryGetValues("X-Robots-Tag",out var tags) && tags.Contains("noindex");
+    }
     int force;
     public void Retry() { Interlocked.Exchange(ref force,1); Changed(); }
     public void Changed()
@@ -60,11 +72,11 @@ public sealed class CloudPublisher : IAsyncDisposable
     {
         if(!Uri.TryCreate(local,UriKind.Absolute,out var uri)||uri.Host!="127.0.0.1"||uri.Scheme!="http")
             throw new ArgumentException("需要本机成绩页");
-        if(!Regex.IsMatch(key,@"\A[a-f0-9]{64}\z"))
+        if(!ValidKey(key))
             throw new ArgumentException("未配置发布凭据");
         this.publication=publication;
         publication?.SetEnabled(true,showNames);
-        Url=$"https://live.snowbaby-sports.online:8443/e/{publication?.Id ?? Guid.NewGuid():N}/";
+        Url=$"{Origin}/e/{publication?.Id ?? Guid.NewGuid():N}/";
         worker=Task.Run(()=>Run(local,key,transport,stop.Token));
     }
 

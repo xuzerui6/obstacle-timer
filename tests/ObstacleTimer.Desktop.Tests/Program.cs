@@ -38,6 +38,9 @@ internal static class Program
             report.Bracket(division,table,[],roster);
             report.Final(division,table,[],roster);
             string html=report.Html();
+            Check(html.Contains("text-anchor='middle' font-weight='700' fill='white'>1</text>") &&
+                html.Contains("text-anchor='middle' font-weight='700' fill='#102E50'>32</text>") &&
+                !html.Contains(">红</text>"),"printed vest shows qualification rank, not bib or colour text");
             Check(html.Contains("大决赛") && html.Contains("小决赛") && html.Contains("BRACKETS") && html.Contains("START LIST") && html.Contains("测试选手"+count) &&
                 html.Contains(sb?"资格赛名次":"晋级路径") && html.Contains("100 m") && report.Count>=5,"FIS qualification, bracket and final pages");
             File.WriteAllText(Path.Combine(output,sb?"sbx.html":"sx.html"),html);
@@ -66,6 +69,8 @@ internal static class Program
             if(n is 3 or 6 or 11 or 14)
             {
                 var canvas=(Canvas)Descendants<ScrollViewer>(view).First(s=>s.Content is Canvas).Content;
+                Check(canvas.Children.OfType<System.Windows.Shapes.Rectangle>().All(box=>Canvas.GetTop(box)+box.Height<=canvas.Height),
+                    "all heat cards fit inside the chart "+n+"/"+choice);
                 var teamLabels=canvas.Children.OfType<TextBlock>().Where(t=>t.ToolTip?.ToString()?.Contains("冬季运动训练中心")==true).ToArray();
                 Check(teamLabels.Length>0 && teamLabels.All(t=>t.TextWrapping==TextWrapping.NoWrap &&
                     t.TextTrimming==TextTrimming.CharacterEllipsis && t.ActualHeight<=24),"long unit names stay on one line with full tooltip "+n);
@@ -81,20 +86,22 @@ internal static class Program
         foreach(int n in new[]{5,6})
         {
             var athletes=Enumerable.Range(1,n).Select(i=>new Athlete("id"+i,i.ToString("000"),"选手"+i,"吉林队")).ToArray();
+            var qhrRanks=athletes.Select((a,i)=>new QualificationPlace(new RaceRun{Athlete=a},i+1,QualificationStatus.Qualified)).ToArray();
             var group=new Division{Name="甲组女子",Quota=16,SmallFinal=true};
             var view=new BracketWindow{Left=-10000,Top=-10000,ShowInTaskbar=false};
             group.Seeds=athletes.Select(a=>a.Id).ToArray();
             group.Matches=[new Match(n,1,group.Seeds[2..])];
-            view.Display("障碍追逐测试赛",group,athletes,[],[],n);
+            view.Display("障碍追逐测试赛",group,athletes,[],qhrRanks,n);
             view.Show();Pump();
             var canvas=(Canvas)Descendants<ScrollViewer>(view).First(s=>s.Content is Canvas).Content;
             bool Has(string value)=>canvas.Children.OfType<TextBlock>().Any(t=>t.Text.Contains(value));
             Check(Has("直通决赛") && Has($"QHR 资格淘汰轮 · {n-2} 进 2") && !Has("小决赛"),"QHR preview "+n);
             group.Advance(group.Next!.Ids.Reverse().ToArray());
-            view.Display("障碍追逐测试赛",group,athletes,[]);
+            view.Display("障碍追逐测试赛",group,athletes,[],qhrRanks);
+            Check(canvas.Children.OfType<TextBlock>().Count(t=>t.Text==n.ToString() && t.ToolTip?.ToString()?.Contains("色背心")==true)==2,"QHR rank follows athlete into final");
             Check(Has("最终决赛") && !Has("晋级席位"),"filled four final slots "+n);
             group.Advance(group.Next!.Ids.Reverse().ToArray());
-            view.Display("障碍追逐测试赛",group,athletes,[]); Pump();
+            view.Display("障碍追逐测试赛",group,athletes,[],qhrRanks); Pump();
             Check(Has($"第{n}名") && !Has("待确认"),"QHR standings "+n);
             canvas.LayoutTransform=Transform.Identity;
             canvas.Measure(new Size(canvas.Width,canvas.Height));canvas.Arrange(new Rect(0,0,canvas.Width,canvas.Height));canvas.UpdateLayout();
@@ -120,10 +127,28 @@ internal static class Program
             d.Advance(d.Next!.Ids.Reverse().ToArray());
             var qualification=people.Select((a,i)=>new QualificationPlace(new RaceRun{Athlete=a},i==size-1?size-1:i+1,QualificationStatus.Qualified)).ToArray();
             window.Display("东北亚站模拟赛",d,people,[],qualification);
-            Check(Count("第"+size+"名")==0 && Count("第"+(size-1)+"名")==3 && Count("001")==0,"bracket uses tied qualification place instead of bib or seed");
+            var badges=chart.Children.OfType<TextBlock>().Where(t=>t.ToolTip?.ToString()?.Contains("色背心")==true).ToArray();
+            Check(badges.Length==size && badges.All(t=>int.TryParse(t.Text,out _)) &&
+                badges.Count(t=>t.Text==(size-1).ToString())==2 && Count("第"+(size-1)+"名")==0 && Count("001")==0,"bracket uses tied qualification place instead of bib or seed");
             Check(Count("选手"+size)==2 && Count("选手1")==1 && Count("当前组")==1,"upset winner shown in next round before sibling heat");
+            Check(badges.Any(t=>t.Text=="1" && t.ToolTip.ToString()!.Contains("号码布 001")) && Count("#001")==0 && Count("当前轮    1 / "+size/4)==1,"vest rank and active round progress");
+            if(size==16 && small)
+            {
+                while(d.Next?.Size==16) d.Advance(d.Next.Ids.Reverse().ToArray());
+                window.Display("东北亚站模拟赛",d,people,[],qualification);
+                Pump();
+                Check(Count("当前轮    0 / 2")==1 && Count("已结束    4 / 4")==1,"round change shown");
+                var transform=chart.LayoutTransform;
+                chart.LayoutTransform=Transform.Identity;
+                chart.Measure(new Size(chart.Width,chart.Height));chart.Arrange(new Rect(0,0,chart.Width,chart.Height));chart.UpdateLayout();
+                var preview=new RenderTargetBitmap((int)chart.Width,(int)chart.Height,96,96,PixelFormats.Pbgra32);
+                preview.Render(chart);
+                var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(preview));
+                using(var shot=File.Create(Path.Combine(output,"active16.png"))) encoder.Save(shot);
+                chart.LayoutTransform=transform;
+            }
             while (d.Next!=null) d.Advance(d.Next.Ids.Reverse().ToArray());
-            window.Display("东北亚站模拟赛",d,people,[]);
+            window.Display("东北亚站模拟赛",d,people,[],qualification);
             Check(Count("已确认")==size/2-(small?0:1) && Count("当前组")==0 &&
                 chart.Children.OfType<TextBlock>().Any(t=>t.Text.StartsWith("1　") && t.Text.Contains(people.Single(p=>p.Id==d.Matches.Last().Order[0]).Name)),
                 "complete bracket shows confirmed champion for "+size);
@@ -160,6 +185,17 @@ internal static class Program
             using var file=File.Create(Path.Combine(output,"tree"+size+(small?"-both":"")+".png"));png.Save(file);
             window.Close();
         }
+    }
+
+    // WebView draft saving can defer Closed. Keep the hub alive until UI timers stop.
+    private static void CloseBeforeDispose(Window window)
+    {
+        bool closed = false;
+        window.Closed += (_,_) => closed = true;
+        window.Close();
+        var wait = System.Diagnostics.Stopwatch.StartNew();
+        while (!closed && wait.ElapsedMilliseconds < 10000) { Pump(); System.Threading.Thread.Sleep(10); }
+        if (!closed) throw new TimeoutException("Window did not finish closing before hub disposal");
     }
 
     private static void MixedSchedule(string dir,string output,int count=5)
@@ -209,6 +245,9 @@ internal static class Program
             }
             Check(Find<Button>("TeamStart").IsEnabled,"mixed start available");
             Click("TeamStart");
+            Check(Find<Grid>("FinishDesk").IsVisible && Find<ItemsControl>("FinishTeams").Items.Count==count &&
+                Find<ItemsControl>("FinishEntries").Items.Count==hub.Engine.Members(hub.Engine.ActiveHeat!).Count(),
+                "mixed timing embeds review with current runners and team totals");
             void Complete()
             {
                 var h=hub.Engine.ActiveHeat??throw new Exception("no heat "+Find<TextBlock>("MessageLabel").Text);
@@ -263,7 +302,7 @@ internal static class Program
             var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bmp));
             using var file=File.Create(Path.Combine(output,count==5?"mixed.png":$"mixed-{count}.png"));png.Save(file);
         }
-        finally{window.Close();hub.DisposeAsync().AsTask().GetAwaiter().GetResult();}
+        finally{CloseBeforeDispose(window);hub.DisposeAsync().AsTask().GetAwaiter().GetResult();}
     }
 
     private static void SaveReport(string name,string html,string output)
@@ -319,7 +358,269 @@ internal static class Program
             Check(engine.Divisions.Single().Next?.Size==5 && window.OwnedWindows.OfType<BracketWindow>().Any(w=>w.IsVisible),
                 "confirmation opens selected QHR bracket");
         }
-        finally{window.Close();hub.DisposeAsync().AsTask().GetAwaiter().GetResult();}
+        finally{CloseBeforeDispose(window);hub.DisposeAsync().AsTask().GetAwaiter().GetResult();}
+    }
+
+    private static void KnockoutDeskChecks(string dir,string output)
+    {
+        var summary=typeof(MainWindow).GetMethod("RoundSummary",BindingFlags.Static|BindingFlags.NonPublic)!;
+        var a=new Match(8,1,["a","b","c","d"]){Order=["a","c","b","d"]};
+        var b=new Match(8,2,["e","f","g","h"]);
+        var final=new Match(4,1,["a","c","e","h"]);
+        var d=new Division{Name="男子",Matches=[a,b,final]};
+        (string Heading,string Notice) Read(Match match)=>((string,string))summary.Invoke(null,[d,match])!;
+        Check(Read(b).Heading.Contains("第 2 / 2 组")&&Read(b).Notice=="第 1 组已结束","PK distinguishes group completion from round completion");
+        b.Order=["e","h","f","g"];
+        Check(Read(final).Heading.Contains("决赛")&&Read(final).Notice=="8 进 4 已结束","PK next round carries the completed round notice");
+        final.Order=final.Ids;
+        Check(Read(final).Notice=="本小项已完赛","PK final has an explicit completion state");
+        var hub=new TimingHub(dir,38124,true,true);
+        hub.Engine.OnlinePhone="test-phone";
+        var ids=new[]{"林浩","周辰","王宁","张佳"}.Select((name,i)=>hub.AddAthlete((i+21).ToString(),name,"测试队").Id).ToArray();
+        hub.PrepareHeat(ids,"男子组 半决赛 第1组",new(10000,RoundingMode.Cut,true),phase:HeatPhase.Knockout);
+        var w=new MainWindow(hub){Left=-10000,Top=-10000,ShowInTaskbar=false,Width=1120,Height=780};
+        T Find<T>(string key)=>(T)w.FindName(key);
+        void Toggle(){Find<Button>("FinishSwitch").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();}
+        try
+        {
+            w.Show();Find<TabItem>("FieldTab").IsSelected=true;Pump();w.UpdateLayout();
+            Check(Find<Grid>("FinishDesk").IsVisible && Find<ItemsControl>("FinishEntries").Items.Count==4 &&
+                Find<Grid>("FinishDesk").ActualHeight>350 && !Find<Grid>("RaceDesk").IsVisible,"PK timing opens the embedded finish desk at 1120");
+            var bmp=new RenderTargetBitmap((int)w.ActualWidth,(int)w.ActualHeight,96,96,PixelFormats.Pbgra32);
+            bmp.Render(w);var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bmp));
+            using(var file=File.Create(Path.Combine(output,"knockout.png")))png.Save(file);
+            Check(!Find<Button>("FinishSwitch").IsVisible && !Find<Button>("DeskReconnect").IsVisible && !Find<Expander>("DetectionExtras").IsVisible,"PK hides secondary tools");
+            Find<Button>("MoreTiming").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            Check(Find<Button>("FinishSwitch").IsVisible && Find<Button>("DeskReconnect").IsVisible,"PK secondary tools open");
+            var pause = Find<CheckBox>("LocalOnly");
+            Check(pause.IsVisible && pause.IsChecked==false,"local-only video is opt-in under more tools");
+            pause.IsChecked=true;pause.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+            Find<Button>("MoreTiming").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            Check(pause.IsVisible && pause.IsChecked==true,"paused monitoring stays visible while tools are collapsed");
+            pause.IsChecked=false;pause.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));Pump();
+            Check(!pause.IsVisible,"resuming live monitoring restores the compact layout");
+            Find<Button>("MoreTiming").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            Toggle(); Check(Find<Grid>("FieldPanels").IsVisible && !Find<Grid>("FinishDesk").IsVisible,"PK signal corrections available");
+            Toggle(); Check(Find<Grid>("FinishDesk").IsVisible && !hub.Engine.DeviceImpulses.Any(),"returning to PK preserves timing");
+        }
+        finally{CloseBeforeDispose(w);hub.DisposeAsync().AsTask().GetAwaiter().GetResult();}
+    }
+
+    private static void FieldDeskChecks(string dir,string output)
+    {
+        var hub=new TimingHub(dir,38123,true);
+        hub.Engine.TimyOnline=true;
+        hub.SaveCompetitionInformation(CompetitionInformation.Empty with {Name="青少年滑雪障碍追逐赛",Quota=16});
+        string[] names=["陈子航","周亦辰","林昊","王一鸣","张泽宇","高远","李思源","孙浩然","陆嘉树","杨晨","许博文","马骁","刘承宇","陈明","郭俊","王思齐","秦川","林宇","吴一帆","董宁"];
+        string[] teams=["长春队","白山队","通化队","吉林队"];
+        hub.ImportRoster(names.Select((n,i)=>new Athlete(Wire.Id(),(i+21).ToString(),n,teams[i%4])).ToArray());
+        var d=hub.RotationPlan();
+        hub.EnableRotation(d);
+        hub.StartFlight(d.Name,new(10000,RoundingMode.Cut,true));
+        long now=Wire.NowUs();
+        void Signal(string text)=>typeof(TimingHub).GetMethod("HandleLine",BindingFlags.Instance|BindingFlags.NonPublic)!
+            .Invoke(hub,[text,"test","wire",now,"timy"]);
+        for(int i=0;i<8;i++)
+        {
+            Signal($"{i+1:0000} C0 12:{i:00}:00.0000 00");
+            Signal($"{i+1:0000} C1 12:{i:00}:{34+i*7%9:00}.{(13+i*11)%100:00}00 00");
+        }
+        Signal("0009 C0 12:08:00.0000 00");
+        now+=18340000;Signal("TIMY: 436983400\r");
+        var w=new MainWindow(hub,()=>now){WindowStartupLocation=WindowStartupLocation.Manual,Left=-10000,Top=-10000,ShowInTaskbar=false};
+        T Find<T>(string s)=>(T)w.FindName(s);
+        void Save(string name)
+        {
+            Pump();w.UpdateLayout();Pump();
+            var bmp=new RenderTargetBitmap((int)w.ActualWidth,(int)w.ActualHeight,96,96,PixelFormats.Pbgra32);
+            bmp.Render(w);var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bmp));
+            using var file=File.Create(Path.Combine(output,name+".png"));png.Save(file);
+        }
+        try
+        {
+            w.Show();Find<TabItem>("FieldTab").IsSelected=true;Pump();
+            w.Width=1366;w.Height=900;Save("race-desk");
+            void ToggleTools(){ Find<Button>("MoreTiming").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump(); }
+            Check(Find<Button>("PauseRotation").IsVisible && Find<Button>("DeskToggle").IsVisible &&
+                !Find<Border>("TimingTools").IsVisible && !Find<StackPanel>("BroadcastTools").IsVisible,"active desk prioritizes rotation and signals");
+            ToggleTools();Save("race-tools");
+            Check(Find<ComboBox>("HeatList").IsVisible && Find<Button>("ShowQualificationList").IsVisible &&
+                Find<StackPanel>("FieldActions").IsVisible,"advanced controls reopen without changing timing");
+            ToggleTools();
+            Find<TabItem>("DevicesTab").IsSelected=true;
+            if(Environment.GetEnvironmentVariable("OT_CHECK_NETWORK")=="1")
+            {
+                var button=Find<Button>("NetworkButton");
+                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var waitNetwork=System.Diagnostics.Stopwatch.StartNew();
+                while(!button.IsEnabled && waitNetwork.Elapsed.TotalSeconds<12){Pump();Thread.Sleep(20);}
+                Check(button.IsEnabled && Find<TextBlock>("LocalStatus").Text.EndsWith("已连通") &&
+                    Find<TextBlock>("PublicStatus").Text.EndsWith("已连通") && hub.Cloud==null,
+                    "device connectivity button checks local and public service without publishing");
+            }
+            Save("devices");
+            Check(Find<StackPanel>("BroadcastTools").IsVisible && Find<Button>("NetworkButton").IsVisible &&
+                Find<Button>("KeyButton").IsVisible && Find<Button>("CloudStatusButton").IsVisible,
+                "network and spectator tools available in device management");
+            Check(!Find<Expander>("PhonePairing").IsExpanded && !Find<Expander>("DeviceDiagnostics").IsExpanded &&
+                Find<TextBlock>("PhoneUsbAutoStatus").Text=="未连接" && Find<TextBlock>("DeviceSync").Text=="未连接",
+                "offline phone and sync are explicit with setup and diagnostics collapsed");
+            Find<TabItem>("FieldTab").IsSelected=true;Pump();
+            Check(Find<DataGrid>("DeskRanks").Items.Count==8 && Find<DataGrid>("StartOrder").Items.Count==11,"finished and active athletes removed from upcoming list");
+            Check(Find<TextBlock>("RunnerTime").Text==Find<TextBlock>("LiveClockText").Text && Find<TextBlock>("RunnerName").Text.Contains(names[8]),"active bib and device time paired");
+            now+=6000000;PumpClock();
+            Check(Find<TextBlock>("RunnerState").Text=="走时待核验","stale Timy clock visibly flagged");
+            now+=12230000;Signal("TIMY: 437165700\r");PumpClock();
+            hub.ToggleRotation(d.Name);
+            Signal("0009 C1 12:08:18.3400 00");Pump();
+            var h=hub.Engine.ActiveHeat!;
+            hub.IgnoreFinish(h.Id,h.Finishes.Single().Id,h.Version,true,"误触测试");
+            Signal("0009 C1 12:08:36.5700 00");Pump();
+            w.Width=1120;w.Height=780;Save("race-signals");
+            Check(Find<DataGrid>("DeskSignals").Items.Count==2 && Find<DataGrid>("DeskRanks").Items.Count==8,"ignored and pending signals excluded from standings");
+            Find<DataGrid>("DeskSignals").SelectedIndex=0;
+            Find<Button>("InspectSignal").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            Check(Find<Grid>("FieldPanels").IsVisible && Find<DataGrid>("FinishGrid").SelectedIndex==1,"review opens precise matching impulse");
+            Signal("0010 C0 12:08:37.0000 00");Pump();
+            Find<Button>("DeskToggle").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            Check(Find<DataGrid>("DeskSignals").Items.Count==3 && Find<DataGrid>("DeskRanks").Items.Count==8,"unlinked extra start is visible and never becomes a time");
+        }
+        finally{CloseBeforeDispose(w);hub.DisposeAsync().AsTask().GetAwaiter().GetResult();}
+    }
+
+    private static void OverviewChecks(string dir,string output)
+    {
+        var hub=new TimingHub(dir,38152,true,true);
+        var info=CompetitionInformation.Empty with {Name="青少年障碍追逐锦标赛",SnowboardCross=true,SnowboardMixedTeam=true,Quota=32,SmallFinal=true};
+        hub.SaveCompetitionInformation(info);
+        var engine=hub.Engine;
+        var groups=new[]{"甲组男子","甲组女子","乙组男子","乙组女子","丙组男子","丙组女子"};
+        var roster=groups.SelectMany((name,i)=>Enumerable.Range(1,new[]{32,16,14,12,8,8}[i]).Select(n=>
+            new Athlete(Wire.Id(),(100*i+n).ToString(),"选手"+n,"代表队"+n,name))).ToArray();
+        hub.ImportRoster(roster);
+        hub.SaveDraw(roster.Where(a=>a.Division!=groups[^1]).Select(a=>a.Id).ToArray(),scoped:true);
+        var lookup=roster.ToDictionary(a=>a.Id);
+        Heat Add(string[] ids,HeatPhase phase,MixedSlot? slot=null)
+        {
+            var heat=new Heat {State=HeatState.Closed,Phase=phase,Name=slot?.Label??"资格赛",Mixed=slot,Profile=new(10000,RoundingMode.Cut,true)};
+            engine.Heats.Add(heat);
+            foreach(var id in ids)
+            {
+                var r=new RaceRun {HeatId=heat.Id,Athlete=lookup[id],Profile=heat.Profile,TimingMethod="timy-device",
+                    OfficialSource="manual-entry",State=RunState.Confirmed,
+                    Revisions=[new(1,"","confirmed",30000000+int.Parse(lookup[id].Bib)*10000L,null,null,null,"",DateTimeOffset.Now)]};
+                engine.Runs.Add(r);
+                heat.RunIds.Add(r.Id);
+            }
+            return heat;
+        }
+        foreach(var d in engine.Divisions.Take(4))
+        {
+            int n=d.Name==groups[3]?17:d.Starts.Length;
+            foreach(string id in d.Starts.Take(n)) d.Qualifiers.Add(Add([id],HeatPhase.Qualification).Id);
+            if(d.Name==groups[2] || d.Name==groups[3]) continue;
+            var table=QualificationPlace.Calculate(engine.Heats,engine.Runs,d.Quota,d);
+            d.Seed(d.OriginalStarts,table);
+            while(d.Next is {} m && (d.Name==groups[1] || m.Size>8 || m.Number==1 && m.Size==8))
+            {
+                m.HeatId=Add(m.Ids,HeatPhase.Knockout).Id;
+                d.Advance(m.Ids);
+            }
+        }
+        foreach(var age in new[]{"甲组","乙组","丙组"})
+        {
+            var teams=Enumerable.Range(1,6).Select(i=>new MixedEntry("代表队"+i,age,
+                roster.First(a=>a.Division==age+"男子" && a.Name=="选手"+i).Id,
+                roster.First(a=>a.Division==age+"女子" && a.Name=="选手"+i).Id,
+                (i+1)/2,age=="甲组" && i<=4?i:0)).ToArray();
+            engine.Teams.AddRange(teams);
+            if(age=="丙组") continue;
+            foreach(var g in teams.GroupBy(t=>t.Group))
+            {
+                Add(g.Select(t=>t.Man).ToArray(),HeatPhase.MixedTeam,new(age,g.Key,false,false));
+                Add(g.Select(t=>t.Woman).ToArray(),HeatPhase.MixedTeam,new(age,g.Key,true,false));
+            }
+            if(age=="甲组")
+            {
+                Add(teams.Take(4).Select(t=>t.Man).ToArray(),HeatPhase.MixedTeam,new(age,1,false,true));
+                Add(teams.Take(4).Select(t=>t.Woman).ToArray(),HeatPhase.MixedTeam,new(age,1,true,true));
+            }
+        }
+        var first=engine.Divisions[0];
+        var now=Add(first.Next!.Ids,HeatPhase.Knockout);
+        now.State=HeatState.Running;
+        now.Name="甲组男子 半决赛 第2组";
+        now.FinishAuthority="video-order";
+        first.Next.HeatId=now.Id;
+        OverviewSection[] Read()=>CompetitionOverview.Build(info,roster,engine.Divisions.ToArray(),engine.Teams.ToArray(),engine.Heats,engine.Runs);
+        var state=Read();
+        Check(state[0].Groups.Length==6 && state[1].Groups.Length==3,"one overview row per division and team age");
+        Check(state[0].Groups[0].Phases.Single(p=>p.Name=="半决赛").Progress=="1 / 2" &&
+            state[0].Groups[0].Detail.Contains("第2组"),"current semifinal and confirmed heats");
+        Check(state[0].Groups[1].State==OverviewState.Complete && state[0].Groups[1].Phases[2].Total==0 &&
+            state[0].Groups[1].Phases[^2].Done==1,"16 seeds skip round of 32 and finish consolation");
+        Check(state[0].Groups[2].Status=="待确认晋级" && state[0].Groups[3].Phases[1].Done==5 &&
+            state[0].Groups[5].Status=="待抽签","qualification rounds and unscheduled divisions");
+        Check(state[1].Groups[0].State==OverviewState.Complete && state[1].Groups[1].Status=="待确认晋级" &&
+            state[1].Groups[2].State==OverviewState.Waiting,"mixed finals, advancement and upcoming heats");
+        now.RecordingStopped=true;
+        Check(Read()[0].Groups[0].Status=="等待原片" &&
+            CompetitionOverview.Build(info,roster,engine.Divisions.ToArray(),engine.Teams.ToArray(),engine.Heats,engine.Runs,now.Id)[0].Groups[0].Status=="待判读",
+            "distinguish pending upload from a recording ready to judge");
+        Check(state[0].Groups.Count(r=>r.State==OverviewState.Live)==1 && !state[0].Groups[3].CanOpen,
+            "only the active heat is live and timing cannot be switched mid-run");
+        now.RecordingStopped=false;
+        var five=roster.Take(5).ToArray();
+        var one=new Division {Name=groups[0],Quota=16,Starts=five.Select(a=>a.Id).ToArray(),OriginalStarts=five.Select(a=>a.Id).ToArray()};
+        var legs=engine.Heats.Take(5).ToArray();
+        one.Qualifiers=legs.Select(h=>h.Id).ToList();
+        var singleInfo=info with {SnowboardCross=false,SkiCross=true,SmallFinal=false,Quota=16};
+        one.Seed(one.Starts,QualificationPlace.Calculate(legs,engine.Runs,16,one),5);
+        var qhr=CompetitionOverview.Build(singleInfo,five,[one],[],legs,engine.Runs)[0];
+        Check(qhr.Headers.Contains("QHR") && !qhr.Headers.Contains("资格赛 2") &&
+            qhr.Groups.Single().Phases.Single(p=>p.Name=="QHR").Total==1,"one qualifying round and QHR shown only where applicable");
+        var old=new Heat {Name="原组",ReplacedByHeatId=legs[0].Id,Phase=HeatPhase.MixedTeam,Mixed=new("甲组",1,false,false)};
+        var retired=new Heat {Name="已删除",Deleted=true};
+        var current=CompetitionOverview.Build(singleInfo,five,[one],[],[..legs,old,retired],engine.Runs);
+        Check(current.Length==1 && current[0].Groups.Length==1,"deleted and superseded heats never create extra rows");
+        Check(CompetitionOverview.Build(info,[],[],[],[],[]).Length==0,"empty event has no phantom groups");
+        var w=new MainWindow(hub){Left=-10000,Top=-10000,ShowInTaskbar=false,Width=1360,Height=900};
+        T Find<T>(string name)=>(T)w.FindName(name);
+        void Capture(string name)
+        {
+            Pump();w.UpdateLayout();
+            var area=(FrameworkElement)w.Content;
+            var bmp=new RenderTargetBitmap((int)area.ActualWidth,(int)area.ActualHeight,96,96,PixelFormats.Pbgra32);
+            bmp.Render(w);
+            var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bmp));
+            using var file=File.Create(Path.Combine(output,name+".png"));png.Save(file);
+        }
+        try
+        {
+            w.Show(); Pump();
+            Find<TabItem>("OverviewTab").IsSelected=true; Pump();
+            var sections=Find<ItemsControl>("OverviewSections");
+            Check(sections.Items.Count==2 && Descendants<Button>(sections).Count(b=>b.DataContext is OverviewGroup)==9,
+                "overview renders nine groups, not hundreds of starts");
+            Capture("overview");
+            w.Width=1120; w.Height=780;
+            Capture("overview-small");
+            var filters=Find<ListBox>("OverviewFilters");
+            filters.SelectedIndex=2; Pump();
+            Check(sections.Items.Cast<OverviewSection>().SelectMany(s=>s.Groups).Count()==3,"pending filter selects both disciplines");
+            Capture("overview-pending");
+            filters.SelectedIndex=4; Pump();
+            var done=Descendants<Button>(sections).First(b=>b.DataContext is OverviewGroup {Target:OverviewTarget.Bracket});
+            done.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump();
+            var tree=w.OwnedWindows.OfType<BracketWindow>().Single();
+            Check(tree.Title.Contains("甲组女子") && engine.ActiveHeat==now,"inspect completed bracket without switching active timing");
+            tree.Close();
+            filters.SelectedIndex=1; Pump();
+            var live=Descendants<Button>(sections).First(b=>b.DataContext is OverviewGroup {HeatId:not null});
+            live.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump();
+            Check(Find<TabItem>("FieldTab").IsSelected && engine.ActiveHeat==now,"live action returns to current heat without mutation");
+        }
+        finally{CloseBeforeDispose(w);hub.DisposeAsync().AsTask().GetAwaiter().GetResult();}
     }
 
     private static void ScheduledRace(string dir)
@@ -403,7 +704,14 @@ internal static class Program
             Check(hub.Engine.ActiveHeat?.State==HeatState.Armed,"automatic first start armed");
             void Signal(string line)=>typeof(TimingHub).GetMethod("HandleLine",BindingFlags.Instance|BindingFlags.NonPublic)!
                 .Invoke(hub,[line,"test","wire",Wire.NowUs(),"timy"]);
-            Signal("0001 C0 12:11:00.0000 00");Signal("0001 C1 12:11:30.0000 00"); Pump();
+            Signal("0001 C0 12:11:00.0000 00");Pump();
+            Check(Find<DataGrid>("StartOrder").Items.Count==1 && Find<Grid>("RaceDesk").IsVisible,"only upcoming athletes in this round");
+            Check(Find<TextBlock>("RunnerName").Text.Contains(hub.Engine.Members(hub.Engine.ActiveHeat!).Single().Athlete.Name),"timer follows active start");
+            Signal("0001 C1 12:11:30.0000 00"); Pump();
+            Check(Find<DataGrid>("DeskRanks").Items.Count==1,"first confirmed time added to live ranks");
+            Check(Find<DataGrid>("StartOrder").Items.Count==0 && Find<TextBlock>("RunnerName").Text.Contains(hub.Engine.Members(hub.Engine.ActiveHeat!).Single().Athlete.Name),"finish immediately replaces pinned starter");
+            Click("DeskToggle");Check(Find<Grid>("FieldPanels").IsVisible,"full controls accessible from desk");
+            Click("DeskToggle");Check(Find<Grid>("RaceDesk").IsVisible,"return from signal controls");
             Check(hub.Engine.Heats.Count==2 && hub.Engine.ActiveHeat?.State==HeatState.Armed &&
                 Find<TextBlock>("FlightStatus").Text.Contains("1/2"),"STOP changes selected runner and arms next one");
             Click("PauseRotation");
@@ -419,6 +727,8 @@ internal static class Program
             Check(best.Length==2 && best[0].Run.ElapsedUs==9000000 && best[1].Run.ElapsedUs==17000000,"best run per athlete");
             Check(hub.Engine.ActiveHeat==null && Find<TextBlock>("FlightStatus").Text.Contains("2/2"),"last STOP closes only the selected division");
             Find<CheckBox>("QualificationOnly").IsChecked=true;Pump();
+            Check(Find<DataGrid>("DeskRanks").Items.Count==2,"best time per athlete on desk");
+            Check(Find<DataGrid>("StartOrder").Items.Count==0 && Find<TextBlock>("RunnerName").Text=="本轮已结束","last finisher never remains pinned");
             var reportRows=typeof(MainWindow).GetMethod("QualificationRows",BindingFlags.NonPublic|BindingFlags.Instance)!.Invoke(window,null);
             string report=(string)typeof(MainWindow).GetMethod("QualificationHtml",BindingFlags.NonPublic|BindingFlags.Instance)!.Invoke(window,[reportRows])!;
             Check(report.Contains("第一轮") && report.Contains("第二轮") && report.Contains("最佳") && report.Contains("30.00") && report.Contains("17.00"),"SBX sheet has both times and best");
@@ -432,7 +742,7 @@ internal static class Program
             Check(hub.Engine.ActiveHeat?.Id==rerun && hub.Engine.GetHeat(rerun).Finishes.Single().RunId==null &&
                 hub.Engine.Members(first).Single().ElapsedUs==30000000,"extra START blocks automatic assignment and rerun keeps original evidence");
         }
-        finally{window.Close();hub.DisposeAsync().AsTask().GetAwaiter().GetResult();}
+        finally{CloseBeforeDispose(window);hub.DisposeAsync().AsTask().GetAwaiter().GetResult();}
     }
     private static int checks;
     private static void Check(bool condition,string message){if(!condition){Console.WriteLine("::error::FAIL: "+message);throw new Exception(message);}Console.WriteLine("PASS "+message);checks++;}
@@ -440,6 +750,19 @@ internal static class Program
     private static void PumpClock(){var frame=new DispatcherFrame();var timer=new DispatcherTimer(DispatcherPriority.Background){Interval=TimeSpan.FromMilliseconds(80)};timer.Tick+=(_,_)=>{timer.Stop();frame.Continue=false;};timer.Start();Dispatcher.PushFrame(frame);}
     [STAThread]
     private static int Main(){
+        using (var process=System.Diagnostics.Process.GetCurrentProcess())
+        {
+            var initial=process.PriorityClass;
+            var scope=typeof(TimingHub).Assembly.GetType("ObstacleTimer.Desktop.UsbTimingScope",true)!;
+            using var first=(IDisposable)Activator.CreateInstance(scope,true)!;
+            process.Refresh();
+            var active=process.PriorityClass;
+            using var replacement=(IDisposable)Activator.CreateInstance(scope,true)!;
+            first.Dispose(); first.Dispose(); process.Refresh();
+            Check(process.PriorityClass==active,"reconnecting USB keeps timing priority while the replacement is active");
+            replacement.Dispose(); process.Refresh();
+            Check(process.PriorityClass==initial,"last USB disconnect restores the previous process priority");
+        }
         var data=Path.Combine(Path.GetTempPath(),"ObstacleTimer-native-"+Guid.NewGuid().ToString("N"));
         var output=Environment.GetEnvironmentVariable("E2E_OUTPUT")??Path.Combine(data,"screenshots");Directory.CreateDirectory(output);
         // App's constructor queues its production OnStartup even without Run().
@@ -462,6 +785,21 @@ internal static class Program
         var refresh=typeof(MainWindow).GetMethod("Refresh",BindingFlags.NonPublic|BindingFlags.Instance)!;
         void Refresh(){refresh.Invoke(window,null);Pump();}
         try{
+            OverviewChecks(Path.Combine(data,"overview"),output);
+            static double Luminance(Brush brush)
+            {
+                var c=((SolidColorBrush)brush).Color;
+                static double Linear(double channel) => channel<=0.04045 ? channel/12.92 : Math.Pow((channel+0.055)/1.055,2.4);
+                return 0.2126*Linear(c.R/255d)+0.7152*Linear(c.G/255d)+0.0722*Linear(c.B/255d);
+            }
+            Brush Palette(string name) => (Brush)window.FindResource(name);
+            void Contrast(Brush light, Brush dark, string name) =>
+                Check((Luminance(light)+0.05)/(Luminance(dark)+0.05)>=4.5,"text contrast "+name);
+            foreach(string key in new[]{"StatusOk","StatusPending","StatusError","StatusIdle","WorkspaceMuted","WorkspaceInk"})
+                Contrast(Palette("WorkspacePaper"),Palette(key),key);
+            Contrast(Brushes.White,Palette("WorkspaceBlue"),"primary action");
+            Contrast(Palette("RaceGold"),Palette("WorkspaceInstrument"),"running time");
+            Contrast(Palette("TimingConfirmedSurface"),Palette("TimingConfirmedInk"),"confirmed time");
             Check(app.GetType()==typeof(Application)&&ReferenceEquals(app.MainWindow,window),"native regression startup never creates a production server, USB bridge or real-data window");
             Check(LiveRaceClock.Format(62_345_678)=="01:02.34"&&LiveRaceClock.Format(3_723_450_000)=="01:02:03.45","live clock formats hundredths and hours without wrapping");
             Check(new LiveRaceClock().Read(h,"different-session",clockNow).Text=="—","restart does not invent live elapsed from a previous clock session");
@@ -586,9 +924,9 @@ internal static class Program
             Check(Find<Button>("ReviewTodoButton").Content.ToString()=="待判 2 ／ 待采用 0"&&
                 fieldSummary.ToolTip is string details&&details.Contains("队列 未知")&&!Find<Button>("ArmButton").IsEnabled,
                 "same desktop summary reports the running group's pending counts, unknown queue and start block");
-            Check(fieldSummary.TextWrapping==TextWrapping.NoWrap&&fieldSummary.TextTrimming==TextTrimming.CharacterEllipsis&&
-                !fieldSummary.Text.Contains('\n')&&fieldSummary.Text.Contains("采集组 现场回归")&&fieldSummary.Text.Contains("已起跑"),
-                "field summary fits a single line with the active group and start state");
+            Check(fieldSummary.Text=="现场信号" && fieldSummary.ToolTip is string hover &&
+                hover.Contains("采集组 现场回归") && hover.Contains("已起跑"),
+                "signal heading stays concise and group and start state remain available on hover");
             Check(note.Text=="正在输入的裁判原因"&&note.CaretIndex==4,"heartbeat never resets typed judge reason or caret");
             Check(Find<Button>("AssignFinishButton").IsEnabled&&!Find<Button>("UndoFinishButton").IsEnabled,"finish actions reflect unbound selection");
             var injection=Task.Run(()=>{
@@ -625,7 +963,7 @@ internal static class Program
             members.SelectedIndex=1;Refresh();
             Check(Find<Button>("RestoreButton").IsEnabled&&!Find<Button>("AssignFinishButton").IsEnabled,
                 "closed DNF runner requires explicit restoration before matching");
-            Check(Find<TextBlock>("FieldStatusText").Text.Contains("等待手机保存确认"),"stop request is visibly distinct from phone save acknowledgment");
+            Check(fieldSummary.Text=="现场信号" && fieldSummary.ToolTip is string pendingSave && pendingSave.Contains("等待手机保存确认"),"signal tooltip distinguishes a stop request from phone save acknowledgment");
             Check(window.Title.Contains(Find<TextBlock>("CurrentCompetitionLabel").Text),"Windows title shows the current competition");
             var monitor=Find<EmbeddedMonitor>("PhoneMonitor");
             var fullscreen=typeof(EmbeddedMonitor).GetMethod("SetPresentationFullscreen",BindingFlags.NonPublic|BindingFlags.Instance)!;
@@ -669,6 +1007,8 @@ internal static class Program
             Check(Find<TextBlock>("LiveClockText").Text==frozen,"switching back to a closed group preserves its frozen display");
             h.Start=h.Start! with{ConnectionId="prior-usb-connection"};Refresh();
             Check(Find<TextBlock>("DeviceClockText").Text=="12:01:02.50","historical group selection cannot hide the currently connected device clock");
+            FieldDeskChecks(Path.Combine(data,"desk"),output);
+            KnockoutDeskChecks(Path.Combine(data,"pk-desk"),output);
             FieldPanelChecks(output);
             HeatManagerChecks(output);
             ConfirmDrawChecks(Path.Combine(data,"confirm-draw"));
@@ -679,7 +1019,7 @@ internal static class Program
             BracketChecks(output);
             Console.WriteLine($"{checks} native Windows UI checks passed; simulation only.");return 0;
         }catch(Exception ex){Console.Error.WriteLine(ex);return 1;}
-        finally{window.Close();hub.DisposeAsync().AsTask().GetAwaiter().GetResult();app.Shutdown();}
+        finally{CloseBeforeDispose(window);hub.DisposeAsync().AsTask().GetAwaiter().GetResult();app.Shutdown();}
     }
     private static void FieldPanelChecks(string output)
     {
@@ -705,7 +1045,10 @@ internal static class Program
                 window.Width=size.Item1;window.Height=size.Item2;Settle();
                 var nav=Find<ListBox>("WorkspaceNavigation");
                 var items=nav.Items.Cast<ListBoxItem>().ToArray();
-                Check(items.Length==9 && items.All(item=>item.IsVisible && Math.Abs(item.TranslatePoint(new Point(),nav).Y)<2
+                Check(items.All(item=>item.Content is TextBlock) && nav.ActualWidth<window.ActualWidth*.73 &&
+                    Math.Abs(nav.TranslatePoint(new Point(),window).X+nav.ActualWidth/2-window.ActualWidth/2)<16,
+                    $"compact centered text navigation at {size.Item1}");
+                Check(items.Length==8 && items.All(item=>item.IsVisible && Math.Abs(item.TranslatePoint(new Point(),nav).Y)<2
                     && item.TranslatePoint(new Point(),nav).X+item.ActualWidth<=nav.ActualWidth+1
                     && ((FrameworkElement)item.Content).DesiredSize.Width+6<=item.ActualWidth+1),
                     $"all workspace items fit one row at {size.Item1}");
@@ -779,7 +1122,7 @@ internal static class Program
             popup.IsOpen=false;
             File.WriteAllText(Path.Combine(output,"field-layout-geometry.json"),System.Text.Json.JsonSerializer.Serialize(geometry,new System.Text.Json.JsonSerializerOptions{WriteIndented=true}));
         }
-        finally{window.Close();hub.DisposeAsync().AsTask().GetAwaiter().GetResult();}
+        finally{CloseBeforeDispose(window);hub.DisposeAsync().AsTask().GetAwaiter().GetResult();}
     }
     private static void HeatManagerChecks(string output)
     {

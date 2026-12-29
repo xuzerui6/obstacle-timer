@@ -58,11 +58,12 @@ public sealed partial class TimingHub
             label=usb?"USB有线（Apple设备以太网）":nic?.NetworkInterfaceType==NetworkInterfaceType.Wireless80211?"Wi-Fi":"本机网络接口未确认",
             localAddress=address?.ToString(),interfaceDescription=description};
     }
+    internal volatile bool LocalRecordingOnly;
     private void MapNativePhone(WebApplication app)
     {
         MapNativeLifecycle(app);
         app.MapGet("/api/native/session",(HttpContext c)=>Results.Json(new{protocol=1,nativeApiVersion=2,appVersion=Wire.AppVersion,features=new[]{"capture-state-v1","fixed-zero-pts-v1","manual-video-adoption-v1","native-status-v1","native-auto-sync-v1","native-clock-gate-initial-v1"},sessionId=Engine.SessionId,computerId=ComputerId,
-            stopRequests=NativeStopRequests(Device(c)),transport=NativeTransport(c),previewWanted=liveViewer?.PhoneId==Device(c)||hfrViewer!=null},Wire.Json));
+            stopRequests=NativeStopRequests(Device(c)),transport=NativeTransport(c),previewWanted=!LocalRecordingOnly && (liveViewer?.PhoneId==Device(c)||hfrViewer!=null)},Wire.Json));
         app.MapPost("/api/native/preview",async(HttpContext c)=>{
             string device=Device(c),session=c.Request.Query["sessionId"].ToString();
             if(session!=Engine.SessionId||device!=Engine.OnlinePhone)throw new DomainException("预览会话已失效");

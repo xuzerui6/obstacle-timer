@@ -1,4 +1,4 @@
-<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:local="clr-namespace:ObstacleTimer.Desktop" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="ObstacleTimer.Desktop.MainWindow" Title="障碍竞速 · Timy3 多人计时" Width="1420" Height="950" MinWidth="1120" MinHeight="780" WindowStartupLocation="CenterScreen" Background="#F4F6F9" Foreground="#152132" FontFamily="Microsoft YaHei UI" FontSize="13">
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:local="clr-namespace:ObstacleTimer.Desktop" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="ObstacleTimer.Desktop.MainWindow" Title="障碍竞速 · Timy3 多人计时" Width="1420" Height="950" MinWidth="1120" MinHeight="780" WindowStartupLocation="CenterScreen" Background="#EEF3F8" Foreground="#172F49" FontFamily="Microsoft YaHei UI" FontSize="13">
  <Window.Resources>
   <ResourceDictionary>
    <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="RaceWorkspaceStyles.xaml" /></ResourceDictionary.MergedDictionaries>
@@ -7,10 +7,10 @@
        <Setter Property="Margin" Value="6,0"/>
        <Style.Triggers>
         <DataTrigger Binding="{Binding Advancement}" Value="晋级">
-         <Setter Property="Foreground" Value="#047857"/><Setter Property="FontWeight" Value="Bold"/>
+         <Setter Property="Foreground" Value="#006849"/><Setter Property="FontWeight" Value="Bold"/>
         </DataTrigger>
         <DataTrigger Binding="{Binding Advancement}" Value="并列待裁定">
-         <Setter Property="Foreground" Value="#A54B00"/><Setter Property="FontWeight" Value="Bold"/>
+         <Setter Property="Foreground" Value="#914700"/><Setter Property="FontWeight" Value="Bold"/>
         </DataTrigger>
        </Style.Triggers>
       </Style>
@@ -18,7 +18,7 @@
  </Window.Resources>
  <Grid>
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-  <Border x:Name="PhoneAlert" Visibility="Collapsed" Padding="20,12" Background="#B42318"
+  <Border x:Name="PhoneAlert" Visibility="Collapsed" Padding="20,12" Background="#B12736"
           TextElement.Foreground="White" AutomationProperties.LiveSetting="Assertive">
    <DockPanel>
     <TextBlock Text="!" FontWeight="Bold" FontSize="26" Margin="0,0,16,0" VerticalAlignment="Center"/>
@@ -26,60 +26,68 @@
     <TextBlock x:Name="PhoneAlertDetail" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
    </DockPanel>
   </Border>
-  <Border Grid.Row="1" Background="White" BorderBrush="{StaticResource WorkspaceLine}" BorderThickness="0,0,0,1" Padding="12,0">
-   <DockPanel>
+  <Border Grid.Row="1" Padding="12,0" BorderThickness="0,0,0,1" BorderBrush="#244666">
+   <Border.Background>
+    <LinearGradientBrush StartPoint="0,0" EndPoint="1,0.25">
+     <GradientStop Color="#102E50" Offset="0"/>
+     <GradientStop Color="#1C4874" Offset="0.5"/>
+     <GradientStop Color="#102E50" Offset="1"/>
+    </LinearGradientBrush>
+   </Border.Background>
+   <Grid>
+    <Grid.ColumnDefinitions>
+     <ColumnDefinition Width="*" MinWidth="164"/>
+     <ColumnDefinition Width="Auto"/>
+     <ColumnDefinition Width="*"/>
+    </Grid.ColumnDefinitions>
     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
-      <Border Background="{StaticResource WorkspaceInstrument}" CornerRadius="8" Width="34" Height="34" Margin="0,0,8,0">
-       <Path Data="{StaticResource IconBrand}" Stroke="White" StrokeThickness="1.5" StrokeStartLineCap="Round"
-             StrokeEndLineCap="Round" StrokeLineJoin="Round" Stretch="Uniform" Width="16" Height="16" />
-      </Border>
-     <TextBlock Text="Obstacle Timer" FontSize="14" FontWeight="Bold" VerticalAlignment="Center" />
+      <Viewbox Width="40" Height="28" Margin="0,0,6,0">
+       <Canvas Width="74" Height="48">
+        <Canvas.RenderTransform><MatrixTransform Matrix="1 0 -0.21 1 5 0"/></Canvas.RenderTransform>
+        <Path Fill="White" Data="{StaticResource IconBrand}"/>
+        <Path Fill="{StaticResource RaceGold}" Data="{StaticResource IconNeedle}"/>
+       </Canvas>
+      </Viewbox>
+      <TextBlock Text="Obstacle Timer" FontSize="14" FontWeight="Bold" Foreground="White" VerticalAlignment="Center"/>
     </StackPanel>
+    <Border Grid.Column="1" Margin="0,5" Padding="3" CornerRadius="21" BorderThickness="1"
+            BorderBrush="{StaticResource GlassEdge}" Background="{StaticResource NavigationGlass}">
     <ListBox x:Name="WorkspaceNavigation" SelectionChanged="WorkspaceNavigationChanged"
              SelectedValuePath="Tag" ItemContainerStyle="{StaticResource WorkspaceNavigationItem}"
              BorderThickness="0" Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
              ScrollViewer.VerticalScrollBarVisibility="Disabled" KeyboardNavigation.TabNavigation="Once" AutomationProperties.Name="赛事工作区">
-     <ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1"/></ItemsPanelTemplate></ListBox.ItemsPanel>
-     <ListBoxItem Tag="OverviewTab" AutomationProperties.Name="赛务总览">
-      <StackPanel Orientation="Horizontal"><Path Style="{StaticResource WorkspaceNavIcon}" Data="{StaticResource IconOverview}" /><TextBlock Text="赛务总览" /></StackPanel>
+     <ListBox.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate></ListBox.ItemsPanel>
+     <ListBoxItem Tag="OverviewTab" AutomationProperties.Name="赛事总览">
+      <TextBlock Text="赛事总览" TextWrapping="NoWrap" />
      </ListBoxItem>
      <ListBoxItem Tag="RosterTab" AutomationProperties.Name="选手与队伍">
-      <StackPanel Orientation="Horizontal"><Path Style="{StaticResource WorkspaceNavIcon}" Data="{StaticResource IconRoster}" /><TextBlock Text="选手与队伍" /></StackPanel>
+      <TextBlock Text="选手与队伍" TextWrapping="NoWrap" />
      </ListBoxItem>
      <ListBoxItem Tag="PlanningTab" AutomationProperties.Name="竞赛编排">
-      <StackPanel Orientation="Horizontal"><Path Style="{StaticResource WorkspaceNavIcon}" Data="{StaticResource IconPlanning}" /><TextBlock Text="竞赛编排" /></StackPanel>
+      <TextBlock Text="竞赛编排" TextWrapping="NoWrap" />
      </ListBoxItem>
      <ListBoxItem Tag="FieldTab" AutomationProperties.Name="现场计时">
-      <StackPanel Orientation="Horizontal"><Path Style="{StaticResource WorkspaceNavIcon}" Data="{StaticResource IconTiming}" /><TextBlock Text="现场计时" /></StackPanel>
-     </ListBoxItem>
-     <ListBoxItem Tag="MonitorTab" AutomationProperties.Name="终点判读">
-      <StackPanel Orientation="Horizontal"><Path Style="{StaticResource WorkspaceNavIcon}" Data="{StaticResource IconVideo}" /><TextBlock Text="终点判读" /></StackPanel>
+      <TextBlock Text="现场计时" TextWrapping="NoWrap" />
      </ListBoxItem>
      <ListBoxItem Tag="HistoryTab" AutomationProperties.Name="成绩与历史">
-      <StackPanel Orientation="Horizontal"><Path Style="{StaticResource WorkspaceNavIcon}" Data="{StaticResource IconResults}" /><TextBlock Text="成绩与历史" /></StackPanel>
+      <TextBlock Text="成绩与历史" TextWrapping="NoWrap" />
      </ListBoxItem>
      <ListBoxItem Tag="PrintTab" AutomationProperties.Name="打印中心">
-      <StackPanel Orientation="Horizontal"><Path Style="{StaticResource WorkspaceNavIcon}" Data="M5,8 V2 H19 V8 M5,17 H2 V8 H22 V17 H19 M5,14 H19 V22 H5 Z" /><TextBlock Text="打印中心" /></StackPanel>
+      <TextBlock Text="打印中心" TextWrapping="NoWrap" />
      </ListBoxItem>
      <ListBoxItem Tag="DevicesTab" AutomationProperties.Name="设备管理">
-      <StackPanel Orientation="Horizontal"><Path Style="{StaticResource WorkspaceNavIcon}" Data="M2,3 H22 V17 H2 Z M12,17 V21 M7,21 H17" /><TextBlock Text="设备管理" /></StackPanel>
+      <TextBlock Text="设备管理" TextWrapping="NoWrap" />
      </ListBoxItem>
      <ListBoxItem Tag="WorkspaceSettingsTab" AutomationProperties.Name="赛事设置">
-      <StackPanel Orientation="Horizontal"><Path Style="{StaticResource WorkspaceNavIcon}" Data="{StaticResource IconSetup}" /><TextBlock Text="赛事设置" /></StackPanel>
+      <TextBlock Text="赛事设置" TextWrapping="NoWrap" />
      </ListBoxItem>
     </ListBox>
-   </DockPanel>
+    </Border>
+   </Grid>
   </Border>
   <Grid Grid.Row="2" Margin="14,4,14,6"><Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
   <DockPanel Margin="0,0,0,6">
-   <Button DockPanel.Dock="Right" x:Name="CloudStatusButton" Click="OpenCloud" Style="{StaticResource WorkspaceSecondaryButton}" Padding="10,4" Margin="6,0,0,0">
-    <StackPanel Orientation="Horizontal">
-     <TextBlock x:Name="CloudSummary" Text="微信观赛 · 未开启" FontWeight="SemiBold" />
-     <TextBlock x:Name="CloudDetail" FontSize="11" Foreground="{StaticResource WorkspaceMuted}" Margin="8,0,0,0" VerticalAlignment="Center" />
-    </StackPanel>
-   </Button>
-   <Button DockPanel.Dock="Right" Content="本机成绩网页" Click="OpenLiveResults" ToolTip="仅本机可见 · 确认成绩后自动更新" Style="{StaticResource WorkspaceSecondaryButton}" Margin="6,0,0,0" />
-   <Button DockPanel.Dock="Right" Content="手机预览" ToolTip="实时预览与画面方向" Click="OpenLivePreview" Style="{StaticResource WorkspaceSecondaryButton}" Margin="6,0,0,0" />
+   <Button DockPanel.Dock="Right" x:Name="MoreTiming" Content="更多操作  ▾" Click="ToggleTimingTools" Visibility="Collapsed" Style="{StaticResource WorkspaceSecondaryButton}" Margin="6,0,0,0"/>
    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Visibility="Collapsed" x:Name="FieldActions">
       <Button Content="轮次名单" Click="ViewRounds"/>
       <Button Content="手动补录" Click="EnterScore" Style="{StaticResource WorkspaceSecondaryButton}"/>
@@ -90,21 +98,19 @@
    </StackPanel>
    <Grid VerticalAlignment="Center">
     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" MaxWidth="320"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-    <TextBlock x:Name="CurrentCompetitionLabel" Text="未命名赛事" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" FontWeight="SemiBold" FontSize="16" />
+    <TextBlock x:Name="CurrentCompetitionLabel" Text="未命名赛事" Foreground="{StaticResource WorkspaceInstrument}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" FontWeight="SemiBold" FontSize="16" />
     <TextBlock Grid.Column="1" Margin="14,0,6,0" x:Name="QualityLabel" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}"
                FontSize="12" Foreground="{StaticResource WorkspaceMuted}" VerticalAlignment="Center" />
    </Grid>
   </DockPanel>
   <Border x:Name="TimingSummary" Grid.Row="1" Background="{StaticResource WorkspaceInstrument}"
-          CornerRadius="10" Padding="12,6" Margin="0,0,0,8" TextElement.Foreground="{StaticResource WorkspaceInstrumentText}">
+          CornerRadius="4" BorderBrush="{StaticResource RaceGold}" BorderThickness="4,0,0,0" Padding="12,5" Margin="0,0,0,8" TextElement.Foreground="{StaticResource WorkspaceInstrumentText}">
    <Grid>
     <Grid.ColumnDefinitions>
      <ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" />
     </Grid.ColumnDefinitions>
-    <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
-     <TextBlock Text="现场信号" Foreground="{StaticResource WorkspaceInstrumentMuted}" FontSize="11" />
-     <TextBlock x:Name="FieldStatusText" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
-    </StackPanel>
+    <TextBlock x:Name="FieldStatusText" Text="现场信号" VerticalAlignment="Center" HorizontalAlignment="Left"
+               FontSize="14" FontWeight="SemiBold" Margin="0,0,12,0" />
     <StackPanel Grid.Column="1" VerticalAlignment="Center" MinWidth="112" Margin="0,0,12,0">
      <TextBlock Text="Timy3 设备时钟" Foreground="{StaticResource WorkspaceInstrumentMuted}" FontSize="11"
                 ToolTip="{Binding Text, ElementName=DeviceClockStatus}" />
@@ -113,15 +119,20 @@
      <TextBlock x:Name="DeviceClockStatus" Text="等待 USB 设备时钟" Visibility="Collapsed" />
      <TextBlock x:Name="DeviceClockRaw" Visibility="Collapsed" Text="USB原始读数：—" />
     </StackPanel>
-    <Border Grid.Column="2" BorderBrush="#3C5475" BorderThickness="1,0,0,0" Padding="12,0,0,0" Margin="0,0,12,0">
+    <Border Grid.Column="2" BorderBrush="#527291" BorderThickness="1,0,0,0" Padding="12,0,0,0" Margin="0,0,12,0">
+     <Border.Style>
+      <Style TargetType="Border"><Style.Triggers>
+       <DataTrigger Binding="{Binding IsVisible, ElementName=RaceDesk}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+      </Style.Triggers></Style>
+     </Border.Style>
      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-      <StackPanel VerticalAlignment="Center" Margin="0,0,12,0" Width="88">
+      <StackPanel VerticalAlignment="Center" Margin="0,0,12,0" Width="208">
        <TextBlock Text="现场走时" Foreground="{StaticResource WorkspaceInstrumentMuted}" FontSize="11" />
        <TextBlock x:Name="LiveClockStatus" Text="等待 Timy3 起跑" TextTrimming="CharacterEllipsis"
                   ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}" Foreground="{StaticResource WorkspaceInstrumentMuted}" FontSize="11" />
       </StackPanel>
       <TextBlock x:Name="LiveClockText" AutomationProperties.Name="本组实时走时" Text="00:00.00"
-                 Style="{StaticResource WorkspaceTimingNumber}" FontSize="27" Foreground="#ACD3FF" MinWidth="122" />
+                 Style="{StaticResource WorkspaceTimingNumber}" FontSize="32" Foreground="{StaticResource RaceGold}" MinWidth="144" />
      </StackPanel>
     </Border>
     <Button x:Name="ReviewTodoButton" Grid.Column="3" Click="ShowReviewTodo" VerticalAlignment="Center"
@@ -134,7 +145,7 @@
      <ContentPresenter x:Name="PART_SelectedContentHost" ContentSource="SelectedContent" KeyboardNavigation.TabNavigation="Local" />
     </ControlTemplate>
    </TabControl.Template>
-   <TabItem x:Name="FieldTab" Header="现场计时" KeyDown="FieldLayoutKeyDown"><Grid TextElement.Foreground="#152132">
+   <TabItem x:Name="FieldTab" Header="现场计时" KeyDown="FieldLayoutKeyDown"><Grid TextElement.Foreground="#172F49">
 <Grid.Resources>
 <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Setter Property="Padding" Value="8,4"/><Setter Property="Margin" Value="0,2,4,2"/></Style>
 <Style TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}"><Setter Property="Padding" Value="8,4"/><Setter Property="Margin" Value="0,2,4,2"/></Style>
@@ -143,22 +154,23 @@
 <Style TargetType="DataGrid" BasedOn="{StaticResource {x:Type DataGrid}}"><Setter Property="RowHeight" Value="26"/><Setter Property="MinHeight" Value="100"/></Style>
 <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource {x:Type DataGridColumnHeader}}"><Setter Property="Padding" Value="6,4"/></Style>
 </Grid.Resources><Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-    <Border Background="White" BorderBrush="{StaticResource WorkspaceLine}" BorderThickness="1"
+    <Border x:Name="TimingTools" Background="White" BorderBrush="{StaticResource WorkspaceLine}" BorderThickness="1"
             CornerRadius="9" Padding="8,4" Margin="0,0,0,5">
      <WrapPanel>
       <WrapPanel x:Name="FlowControls" Visibility="Collapsed">
        <TextBlock Text="比赛小项" VerticalAlignment="Center" Margin="0,0,5,0"/>
-       <ComboBox x:Name="FieldFlight" Width="135" ToolTip="按组别、性别选择比赛小项" SelectionChanged="FlightChanged"/>
+       <ComboBox x:Name="FieldFlight" Width="114" ToolTip="按组别、性别选择比赛小项" SelectionChanged="FlightChanged"/>
        <Button x:Name="FlightStart" Click="StartFlight" Content="开始资格赛"/>
-       <Button x:Name="PauseRotation" Click="PauseFlight" Content="暂停轮转"/>
-       <Button x:Name="RepeatFlight" Content="安排重跑" Click="RepeatStart"/>
-       <Button x:Name="ReviewSeeds" Click="CheckSeeds" Content="核对晋级"/>
+       <Button x:Name="RepeatFlight" Style="{StaticResource WorkspaceSecondaryButton}" Content="安排重跑" Click="RepeatStart"/>
+       <Button x:Name="ReviewSeeds" Style="{StaticResource WorkspaceSecondaryButton}" Click="CheckSeeds" Content="核对晋级"/>
        <TextBlock x:Name="FlightStatus" VerticalAlignment="Center" FontWeight="SemiBold" TextWrapping="Wrap"/>
       </WrapPanel>
       <Button x:Name="RestoreFieldButton" Click="RestoreFieldLayout" Content="← 返回四格 (Esc)" Visibility="Collapsed" FontWeight="SemiBold" Margin="0,2,12,2" />
+      <WrapPanel x:Name="GroupTools">
       <TextBlock Text="组次" VerticalAlignment="Center" Margin="0,0,8,0" />
       <ComboBox x:Name="HeatList" Width="104" DisplayMemberPath="Name" SelectionChanged="HeatSelected" />
       <Button Content="管理组次" Click="ManageGroups" Style="{StaticResource WorkspaceSecondaryButton}" />
+      </WrapPanel>
       <Button x:Name="AutoQualification" Content="开启自动轮转" Visibility="Collapsed" Click="EnableRotation"/>
       <WrapPanel x:Name="ManualHeatControls">
       <TextBlock Text="新建" VerticalAlignment="Center" Margin="8,0,8,0" />
@@ -184,13 +196,13 @@
     <Grid Grid.Row="1" Margin="0,0,0,8">
      <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
      <StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
-      <StackPanel Orientation="Horizontal">
+      <DockPanel>
        <Border Style="{StaticResource TimingPhaseTag}" Margin="0,0,8,0">
         <TextBlock x:Name="TimingPhaseLabel" Text="资格赛" />
        </Border>
        <TextBlock x:Name="HeatLabel" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                   ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
-      </StackPanel>
+      </DockPanel>
       <TextBlock x:Name="RunStatus" TextTrimming="CharacterEllipsis" Foreground="{StaticResource WorkspaceMuted}" Margin="0,4,0,0"
                  AutomationProperties.LiveSetting="Polite" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
      </StackPanel>
@@ -203,41 +215,219 @@
       </StackPanel>
      </Border>
      <WrapPanel Grid.Column="2" VerticalAlignment="Center">
-      <Button x:Name="ShowQualificationList" Content="资格赛排名与晋级" Click="OpenQualificationList" Visibility="Collapsed" />
+       <StackPanel x:Name="QualificationAction">
+      <Button x:Name="ShowQualificationList" Style="{StaticResource WorkspaceSecondaryButton}" Content="资格赛排名与晋级" Click="OpenQualificationList" Visibility="Collapsed" />
+      </StackPanel>
+      <CheckBox x:Name="LocalOnly" Content="暂停监看" VerticalAlignment="Center" Margin="6,0,10,0" Visibility="Collapsed" ToolTip="减少手机传输负担。原片仍会在停录后回传，约 2 秒生效。" Click="ToggleLocalOnly"/>
+      <Button x:Name="FinishSwitch" Visibility="Collapsed" Click="SwitchFinish" Style="{StaticResource WorkspaceSecondaryButton}" Content="名单与信号"/>
+      <WrapPanel x:Name="HeatActions">
+      <Button Visibility="Collapsed" x:Name="PauseRotation" Click="PauseFlight" Content="暂停轮转"/>
+      <Button x:Name="DeskToggle" Visibility="Collapsed" Click="ToggleDesk" Content="名单与信号操作" Style="{StaticResource WorkspaceSecondaryButton}"/>
+      <StackPanel x:Name="ArmAction">
       <Button x:Name="ArmButton" Content="进入待发令" Click="ArmGroup"  Padding="8,4" Margin="0,2,4,2" />
+      </StackPanel>
       <Button x:Name="RepeatMixedButton" Content="本组重跑" Visibility="Collapsed" Click="RepeatMixedGroup" Style="{StaticResource WorkspaceSecondaryButton}" Padding="8,4" Margin="0,2,4,2" />
       <Button x:Name="CloseGroupButton" Content="结束本组" Click="CloseGroup" Style="{StaticResource WorkspaceSecondaryButton}"  Padding="8,4" Margin="0,2,4,2" />
+      <StackPanel x:Name="CancelAction">
       <Button x:Name="CancelGroupButton" Content="取消未发令组" Click="CancelGroup" Style="{StaticResource WorkspaceQuietButton}" />
+      </StackPanel>
+      </WrapPanel>
      </WrapPanel>
+    </Grid>
+    <Grid x:Name="RaceDesk" Grid.Row="2" Visibility="Collapsed">
+     <Grid.Resources>
+      <Style TargetType="DataGrid" BasedOn="{StaticResource {x:Type DataGrid}}">
+       <Setter Property="RowHeight" Value="34"/><Setter Property="MinHeight" Value="0"/>
+       <Setter Property="CanUserSortColumns" Value="False"/><Setter Property="CanUserReorderColumns" Value="False"/>
+       <Setter Property="FontSize" Value="14"/>
+      </Style>
+      <Style x:Key="DeskTitle" TargetType="TextBlock">
+       <Setter Property="FontSize" Value="16"/><Setter Property="Foreground" Value="#102E50"/>
+       <Setter Property="FontWeight" Value="Bold"/><Setter Property="VerticalAlignment" Value="Center"/>
+      </Style>
+      <Style x:Key="DeskName" TargetType="TextBlock">
+       <Setter Property="VerticalAlignment" Value="Center"/><Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+       <Setter Property="ToolTip" Value="{Binding Text,RelativeSource={RelativeSource Self}}"/>
+      </Style>
+      <Style x:Key="DeskState" TargetType="TextBlock" BasedOn="{StaticResource DeskName}">
+       <Setter Property="Foreground" Value="{Binding Ink}"/><Setter Property="FontWeight" Value="Bold"/>
+       <Style.Triggers><DataTrigger Binding="{Binding IsSelected,RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True"><Setter Property="Foreground" Value="White"/></DataTrigger></Style.Triggers>
+      </Style>
+     </Grid.Resources>
+     <Grid.ColumnDefinitions><ColumnDefinition Width="38*"/><ColumnDefinition Width="10"/><ColumnDefinition Width="62*"/></Grid.ColumnDefinitions>
+     <Grid.RowDefinitions><RowDefinition Height="132"/><RowDefinition Height="*"/><RowDefinition x:Name="SignalHeight" Height="134"/></Grid.RowDefinitions>
+     <Border Background="#FFF4D5" BorderBrush="#FFCF45" BorderThickness="5,0,0,0" CornerRadius="4" Padding="14,7" Margin="0,0,0,8">
+      <StackPanel VerticalAlignment="Center">
+       <DockPanel>
+        <TextBlock x:Name="StartProgress" DockPanel.Dock="Right" Foreground="#475F78" VerticalAlignment="Center"/>
+        <TextBlock Text="出发顺序" Style="{StaticResource DeskTitle}"/>
+       </DockPanel>
+       <TextBlock x:Name="RunnerName" Foreground="#102E50" Style="{StaticResource DeskName}" FontSize="34" FontWeight="Bold" Margin="0,3" AutomationProperties.LiveSetting="Polite"/>
+       <TextBlock x:Name="RunnerTeam" Style="{StaticResource DeskName}" Foreground="#475F78"/>
+      </StackPanel>
+     </Border>
+     <Border Grid.Row="1" Style="{StaticResource WorkspaceCard}" Padding="10,6,10,8">
+      <DockPanel>
+       <DockPanel DockPanel.Dock="Top" Margin="0,1,0,7">
+        <TextBlock x:Name="QueueCount" DockPanel.Dock="Right" VerticalAlignment="Center" Foreground="#475F78"/>
+        <TextBlock Text="后续出发" Style="{StaticResource DeskTitle}"/>
+       </DockPanel>
+       <Grid>
+        <DataGrid x:Name="StartOrder" AutomationProperties.Name="本轮待出发名单" HorizontalScrollBarVisibility="Disabled">
+         <DataGrid.Columns>
+          <DataGridTextColumn Header="顺序" Binding="{Binding Slot}" Width="55"/>
+          <DataGridTextColumn Header="号码" Binding="{Binding Bib}" Width="60"/>
+          <DataGridTextColumn Header="姓名" Binding="{Binding Name}" Width="*" MinWidth="78" ElementStyle="{StaticResource DeskName}"/>
+          <DataGridTextColumn Header="队伍" Binding="{Binding Team}" Width="*" MinWidth="68" ElementStyle="{StaticResource DeskName}"/>
+          <DataGridTextColumn Header="状态" Binding="{Binding Status}" Width="68" ElementStyle="{StaticResource DeskState}"/>
+         </DataGrid.Columns>
+        </DataGrid>
+        <TextBlock x:Name="QueueEmpty" Margin="4,26,4,0" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#475F78" TextWrapping="Wrap"/>
+       </Grid>
+      </DockPanel>
+     </Border>
+     <Border Grid.Column="2" Background="#102E50" Padding="16,8" CornerRadius="5" Margin="0,0,0,8" TextElement.Foreground="White">
+      <Grid>
+       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+       <StackPanel VerticalAlignment="Center">
+        <StackPanel Orientation="Horizontal">
+         <Border x:Name="RunnerBadge" Padding="10,3" Background="#FFCF45" CornerRadius="3">
+          <TextBlock x:Name="RunnerState" Foreground="#102E50" FontWeight="Bold" AutomationProperties.LiveSetting="Polite"/>
+         </Border>
+         <TextBlock x:Name="RunnerPosition" VerticalAlignment="Center" Margin="10,0" Foreground="#DEECFF"/>
+        </StackPanel>
+        <TextBlock Text="实时成绩" FontSize="20" Margin="0,4" FontWeight="SemiBold"/>
+        <TextBlock x:Name="LastTime" Style="{StaticResource DeskName}" Foreground="#DEECFF"/>
+       </StackPanel>
+       <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="12,0,0,0">
+        <TextBlock x:Name="RunnerTime" AutomationProperties.Name="本次走时或已确认用时" FontFamily="Consolas" FontWeight="Bold" Foreground="#FFCF45" FontSize="68" TextAlignment="Right"/>
+        <TextBlock x:Name="RunnerHint" HorizontalAlignment="Right" Foreground="#DEECFF" FontSize="13"/>
+       </StackPanel>
+      </Grid>
+     </Border>
+     <Border Grid.Column="2" Grid.Row="1" Style="{StaticResource WorkspaceCard}" Padding="10,6,10,8">
+      <DockPanel>
+       <DockPanel DockPanel.Dock="Top" Margin="0,1,0,7">
+        <TextBlock x:Name="RankCount" DockPanel.Dock="Right" Foreground="#475F78" VerticalAlignment="Center"/>
+        <TextBlock Text="实时排名" FontSize="18" Style="{StaticResource DeskTitle}"/>
+       </DockPanel>
+       <Grid>
+        <DataGrid x:Name="DeskRanks" AutomationProperties.Name="已确认成绩实时排名">
+         <DataGrid.Columns>
+          <DataGridTextColumn Header="名次" Binding="{Binding Rank}" Width="55"/>
+          <DataGridTextColumn Header="号码" Binding="{Binding Bib}" Width="60"/>
+          <DataGridTextColumn Header="姓名" Binding="{Binding Name}" Width="*" MinWidth="75" ElementStyle="{StaticResource DeskName}"/>
+          <DataGridTextColumn Header="队伍" Binding="{Binding Team}" Width="*" MinWidth="65" ElementStyle="{StaticResource DeskName}"/>
+          <DataGridTextColumn x:Name="DeskBest" Header="用时 / 秒" Binding="{Binding Time}" Width="98" ElementStyle="{StaticResource QualifierTimeCell}"/>
+          <DataGridTextColumn Header="距首位" Binding="{Binding Gap}" Width="82" ElementStyle="{StaticResource WorkspaceTimingNumber}"/>
+          <DataGridTextColumn Header="状态" Binding="{Binding Advancement}" Width="92" ElementStyle="{StaticResource AdvancementCell}"/>
+         </DataGrid.Columns>
+        </DataGrid>
+        <TextBlock x:Name="RanksEmpty" Text="暂无已确认成绩" Margin="0,22,0,0" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#475F78" IsHitTestVisible="False"/>
+       </Grid>
+      </DockPanel>
+     </Border>
+     <Border Grid.Row="2" Grid.ColumnSpan="3" Margin="0,8,0,0" Style="{StaticResource WorkspaceCard}" Padding="10,5">
+      <DockPanel>
+       <DockPanel DockPanel.Dock="Top" Margin="0,0,0,3">
+        <Button DockPanel.Dock="Right" x:Name="InspectSignal" Content="核对所选信号" Click="InspectDeskSignal" IsEnabled="False" Style="{StaticResource WorkspaceSecondaryButton}"/>
+        <TextBlock Text="Timy3 误触与待核验" Style="{StaticResource DeskTitle}"/>
+        <TextBlock x:Name="SignalCount" VerticalAlignment="Center" Margin="14,0" FontWeight="SemiBold"/>
+       </DockPanel>
+       <Grid>
+        <DataGrid x:Name="DeskSignals" RowHeight="24" AutomationProperties.Name="误触及未匹配信号" SelectionChanged="DeskSignalSelected">
+         <DataGrid.Columns>
+          <DataGridTextColumn Header="设备时刻" Binding="{Binding Time}" Width="155" ElementStyle="{StaticResource WorkspaceTimingNumber}"/>
+          <DataGridTextColumn Header="组次" Binding="{Binding Heat}" Width="2*" ElementStyle="{StaticResource DeskName}"/>
+          <DataGridTextColumn Header="状态" Binding="{Binding Status}" Width="120" ElementStyle="{StaticResource DeskState}"/>
+          <DataGridTextColumn Header="说明" Binding="{Binding Note}" Width="3*" ElementStyle="{StaticResource DeskName}"/>
+         </DataGrid.Columns>
+        </DataGrid>
+        <TextBlock x:Name="SignalsEmpty" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#475F78" Text="暂无误触或待核验信号"/>
+       </Grid>
+      </DockPanel>
+     </Border>
     </Grid>
     <Grid x:Name="FieldPanels" Grid.Row="2"><Grid.ColumnDefinitions><ColumnDefinition Width="1*"/><ColumnDefinition Width="8"/><ColumnDefinition Width="1.1*"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="1*"/><RowDefinition Height="8"/><RowDefinition Height="1*"/></Grid.RowDefinitions>
 <GridSplitter Grid.Row="1" Grid.ColumnSpan="3" Height="8" HorizontalAlignment="Stretch" Background="Transparent" ResizeDirection="Rows"/>
 <GridSplitter Grid.Column="1" Grid.RowSpan="3" Width="8" VerticalAlignment="Stretch" Background="Transparent" ResizeDirection="Columns"/>
      <GroupBox x:Name="AthletePanel"><GroupBox.Header><StackPanel Orientation="Horizontal"><TextBlock Text="勾选本组人员" Style="{StaticResource WorkspacePanelTitle}"/><Button Content="放大列表" Tag="AthletePanel" Click="ToggleFieldPanel" Style="{StaticResource WorkspaceQuietButton}" FontSize="11" Padding="6,2" Margin="8,0,0,0"/><Button x:Name="AddAthleteButton" Content="添加选手" Click="OpenAthleteEntry" Padding="8,3" Margin="8,0,0,0" Style="{StaticResource WorkspaceSecondaryButton}" />
 <Popup x:Name="AthleteEntryPopup" PlacementTarget="{Binding ElementName=AddAthleteButton}" Placement="Bottom" StaysOpen="False" AllowsTransparency="True" Opened="AthleteEntryOpened" KeyDown="AthleteEntryKeyDown">
- <Border Background="#FFFFFF" BorderBrush="#DCE3EB" BorderThickness="1" Padding="14" Width="325">
-  <StackPanel><DockPanel><Button DockPanel.Dock="Right" Content="关闭" Click="CloseAthleteEntry" Padding="7,3" Margin="8,0,0,0" Background="#EAF0F7" Foreground="#152132"/><TextBlock Text="添加选手" Foreground="#152132" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"/></DockPanel>
-   <TextBlock Text="号码" Foreground="#52647A" Margin="0,12,0,2"/><TextBox x:Name="BibInput" Text="1" ToolTip="选手号码"/>
-   <TextBlock Text="姓名" Foreground="#52647A" Margin="0,6,0,2"/><TextBox x:Name="NameInput" ToolTip="选手姓名"/>
-   <TextBlock Text="队伍（选填）" Foreground="#52647A" Margin="0,6,0,2"/><TextBox x:Name="TeamInput" ToolTip="队伍（选填）"/>
+ <Border Background="#FFFFFF" BorderBrush="#CBDAE8" BorderThickness="1" Padding="14" Width="325">
+  <StackPanel><DockPanel><Button DockPanel.Dock="Right" Content="关闭" Click="CloseAthleteEntry" Padding="7,3" Margin="8,0,0,0" Background="#DFEAF5" Foreground="#172F49"/><TextBlock Text="添加选手" Foreground="#172F49" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"/></DockPanel>
+   <TextBlock Text="号码" Foreground="#475F78" Margin="0,12,0,2"/><TextBox x:Name="BibInput" Text="1" ToolTip="选手号码"/>
+   <TextBlock Text="姓名" Foreground="#475F78" Margin="0,6,0,2"/><TextBox x:Name="NameInput" ToolTip="选手姓名"/>
+   <TextBlock Text="队伍（选填）" Foreground="#475F78" Margin="0,6,0,2"/><TextBox x:Name="TeamInput" ToolTip="队伍（选填）"/>
    <Button x:Name="SaveAthleteButton" Content="添加到人员名单" Click="AddAthlete" Margin="0,12,0,4"/>
-   <TextBlock x:Name="AthleteEntryStatus" Text="添加后，在左侧名单勾选本组参赛人员。" Foreground="#52647A" TextWrapping="Wrap" Margin="0,4,0,0"/>
+   <TextBlock x:Name="AthleteEntryStatus" Text="" Foreground="#475F78" TextWrapping="Wrap" Margin="0,4,0,0"/>
   </StackPanel>
  </Border>
-</Popup></StackPanel></GroupBox.Header><Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions><WrapPanel><TextBlock Text="找人" VerticalAlignment="Center" Margin="0,0,4,0"/><TextBox x:Name="AthleteSearch" Width="92" ToolTip="输入号码、姓名或队伍" AutomationProperties.Name="按号码、姓名或队伍查找选手" TextChanged="FilterAthletes"/><Button x:Name="SelectVisibleButton" Padding="5,4" Content="勾选当前列表" Click="SelectVisibleAthletes" Style="{StaticResource WorkspaceSecondaryButton}" /><Button Padding="5,4" Content="清空勾选" Click="ClearAthleteSelection" Style="{StaticResource WorkspaceSecondaryButton}" /><TextBlock x:Name="SelectedAthleteCount" VerticalAlignment="Center" Foreground="#124ECB"/></WrapPanel><DataGrid Grid.Row="1" x:Name="AthleteGrid"><DataGrid.Columns><DataGridTemplateColumn Header="选" Width="40"><DataGridTemplateColumn.CellTemplate><DataTemplate><CheckBox IsChecked="{Binding Selected,Mode=TwoWay,UpdateSourceTrigger=PropertyChanged}" Checked="AthletePickChanged" Unchecked="AthletePickChanged" HorizontalAlignment="Center" /></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn><DataGridTextColumn Header="号码" Binding="{Binding Athlete.Bib}" Width="65" /><DataGridTextColumn Header="姓名" Binding="{Binding Athlete.Name}" Width="*" /><DataGridTextColumn Header="队伍" Binding="{Binding Athlete.Team}" Width="100" /></DataGrid.Columns></DataGrid></Grid></GroupBox>
-     <GroupBox x:Name="MemberPanel" Grid.Column="2"><GroupBox.Header><StackPanel Orientation="Horizontal"><TextBlock Text="本组人员" Style="{StaticResource WorkspacePanelTitle}"/><Button Content="放大列表" Tag="MemberPanel" Click="ToggleFieldPanel" Style="{StaticResource WorkspaceQuietButton}" FontSize="11" Padding="6,2" Margin="8,0,0,0"/></StackPanel></GroupBox.Header><Grid><Grid.RowDefinitions><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions><DataGrid x:Name="MemberGrid" SelectionChanged="ActionSelectionChanged" SelectionMode="Extended"><DataGrid.Columns><DataGridTextColumn Header="号码" Binding="{Binding Bib}" Width="65" /><DataGridTextColumn Header="姓名" Binding="{Binding Name}" Width="*" MinWidth="80" /><DataGridTextColumn Header="状态" Binding="{Binding Status}" Width="90" /><DataGridTextColumn Header="采用用时" Binding="{Binding Time}" Width="100" ElementStyle="{StaticResource WorkspaceTimingNumber}" /></DataGrid.Columns></DataGrid><WrapPanel Grid.Row="1"><Button x:Name="DnsButton" Content="未出发" Click="DnsRun" Background="#EAF0F7" Foreground="#152132" /><Button x:Name="DnfButton" Content="未完成" Click="DnfRun" Background="#EAF0F7" Foreground="#152132" /><Button x:Name="DsqButton" Content="取消资格" Click="DsqRun" Background="#EAF0F7" Foreground="#152132" /><Button x:Name="RestoreButton" Content="恢复选手" Click="RestoreRun" Background="#EAF0F7" Foreground="#152132" /><Button x:Name="SwapButton" Content="交换两人备份" Click="SwapRuns" Style="{StaticResource WorkspaceSecondaryButton}" /></WrapPanel></Grid></GroupBox>
-     <GroupBox x:Name="FinishPanel" Grid.Row="2"><GroupBox.Header><StackPanel Orientation="Horizontal"><TextBlock x:Name="FinishPanelHeading" Text="光电门备份" Style="{StaticResource WorkspacePanelTitle}"/><Button Content="放大列表" Tag="FinishPanel" Click="ToggleFieldPanel" Style="{StaticResource WorkspaceQuietButton}" FontSize="11" Padding="6,2" Margin="8,0,0,0"/><Expander Margin="10,0,0,0" Header="异常处理" Foreground="#52647A"><WrapPanel><CheckBox x:Name="MidnightCheck" Content="确认终点为次日" VerticalAlignment="Center" Margin="5" /><Button x:Name="ReviewFinishButton" Content="核验异常事件" Click="ReviewEvent" Background="#EAF0F7" Foreground="#152132" /></WrapPanel></Expander></StackPanel></GroupBox.Header><Grid><Grid.RowDefinitions><RowDefinition Height="*" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions><DataGrid x:Name="FinishGrid" SelectionChanged="ActionSelectionChanged"><DataGrid.Columns><DataGridTextColumn Header="#" Binding="{Binding Number}" Width="35" /><DataGridTextColumn Header="设备终点时刻" Binding="{Binding DeviceTime}" Width="132" ElementStyle="{StaticResource WorkspaceTimingNumber}" /><DataGridTextColumn Header="匹配 / 状态" Binding="{Binding Status}" Width="*" /></DataGrid.Columns></DataGrid><WrapPanel Grid.Row="1"><Button x:Name="AssignFinishButton" Content="匹配所选号码" Click="AssignEvent"  Padding="8,4" Margin="0,2,4,2" /><Button x:Name="UndoFinishButton" Content="撤销匹配" Click="UnassignEvent" Background="#EAF0F7" Foreground="#152132" /><Button x:Name="IgnoreFinishButton" Content="标记/恢复误按" Click="IgnoreEvent" Background="#EAF0F7" Foreground="#152132" /></WrapPanel></Grid></GroupBox>
-     <GroupBox x:Name="ResultsPanel" Grid.Row="2" Grid.Column="2"><GroupBox.Header><StackPanel Orientation="Horizontal"><TextBlock x:Name="ResultsHeading" Text="当前采用成绩" Style="{StaticResource WorkspacePanelTitle}"/><Button Content="放大列表" Tag="ResultsPanel" Click="ToggleFieldPanel" Style="{StaticResource WorkspaceQuietButton}" FontSize="11" Padding="6,2" Margin="8,0,0,0"/></StackPanel></GroupBox.Header><Grid><Grid.RowDefinitions><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions><DataGrid x:Name="GroupResults"><DataGrid.Columns><DataGridTextColumn x:Name="FieldAdvancement" Header="晋级状态" Binding="{Binding Advancement}" Width="94" ElementStyle="{StaticResource AdvancementCell}" Visibility="Collapsed"/><DataGridTextColumn x:Name="HeatRankColumn" Header="用时排名" Binding="{Binding Rank}" Width="74" /><DataGridTextColumn Header="号码" Binding="{Binding Bib}" Width="65" /><DataGridTextColumn Header="姓名" Binding="{Binding Name}" Width="*" MinWidth="80" /><DataGridTextColumn x:Name="FieldOne" Header="第一轮" Binding="{Binding RoundOne}" Width="85" MinWidth="85" Visibility="Collapsed"/><DataGridTextColumn x:Name="FieldTwo" Header="第二轮" Binding="{Binding RoundTwo}" Width="85" MinWidth="85" Visibility="Collapsed"/><DataGridTextColumn x:Name="FieldElapsedColumn" Header="用时 / 秒" Binding="{Binding Time}" Width="100" ElementStyle="{StaticResource QualifierTimeCell}" /><DataGridTextColumn x:Name="CandidateColumn" Header="视频候选" Binding="{Binding Video}" Width="95" /><DataGridTextColumn x:Name="ManualColumn" Header="最新人工判读" Binding="{Binding Manual}" Width="150" /><DataGridTextColumn x:Name="BackupColumn" Header="光电备份" Binding="{Binding Backup}" Width="95" /><DataGridTextColumn x:Name="DeltaColumn" Header="视频−光电" Binding="{Binding Delta}" Width="95" /><DataGridTextColumn x:Name="FieldSourceColumn" Header="采用来源" Binding="{Binding Source}" Width="100" /><DataGridTextColumn x:Name="ReviewCountColumn" Header="判读次数" Binding="{Binding Reviews}" Width="75" /></DataGrid.Columns></DataGrid><WrapPanel Grid.Row="1"><Button x:Name="RecordingLostButton" Content="记录录像缺失" Click="RecordingLost" Background="#EAF0F7" Foreground="#152132" /><Button x:Name="ReopenButton" Content="重开组次复核" Click="ReopenGroup" Background="#EAF0F7" Foreground="#152132" /></WrapPanel></Grid></GroupBox>
-    </Grid><WrapPanel Grid.Row="3"><Expander Header="备注（选填）" Foreground="#52647A"><TextBox x:Name="StatusNote" Width="440" ToolTip="留空也可操作，历史自动保留"/></Expander></WrapPanel>
-   </Grid></TabItem>
-   <TabItem x:Name="MonitorTab" Header="终点判读"><Grid Margin="0,10,0,0"><Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions><WrapPanel><Button Content="录像回放" ToolTip="打开录像手动复核，无需检测" Click="OpenRecordingReview" Style="{StaticResource WorkspacePrimaryButton}" /><Button Content="重连画面" Click="ReloadMonitor" Style="{StaticResource WorkspaceSecondaryButton}" /></WrapPanel><local:EmbeddedMonitor x:Name="PhoneMonitor" Grid.Row="1" /><TextBlock x:Name="OfflinePreviewHint" Grid.Row="1" Visibility="Collapsed" Text="离线预览未启动录像服务。请在 Windows 完整模式中打开回放。" Margin="16" TextWrapping="Wrap" /><Expander Foreground="#52647A" Header="辅助：自动检测候选与光电门来源操作" Grid.Row="2" Margin="0,8,0,0"><ScrollViewer MaxHeight="360" VerticalScrollBarVisibility="Auto"><Grid Margin="0,12,0,0" TextElement.Foreground="#152132" Height="620"><Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-    <StackPanel><WrapPanel><TextBlock Text="查看组次" VerticalAlignment="Center" /><ComboBox x:Name="VisionHeatList" Width="180" DisplayMemberPath="Name" SelectionChanged="VisionHeatSelected" /><Button x:Name="CloseGroupButton2" Content="结束本组" Click="CloseGroup" /></WrapPanel><TextBlock x:Name="VisionPipelineStatus" TextWrapping="Wrap" Foreground="#52647A" Margin="0,4,0,8" /><TextBlock x:Name="VisionEmptyState" TextWrapping="Wrap" Foreground="#865608" Margin="0,0,0,12" /></StackPanel>
+</Popup></StackPanel></GroupBox.Header><Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions><WrapPanel><TextBlock Text="找人" VerticalAlignment="Center" Margin="0,0,4,0"/><TextBox x:Name="AthleteSearch" Width="92" ToolTip="输入号码、姓名或队伍" AutomationProperties.Name="按号码、姓名或队伍查找选手" TextChanged="FilterAthletes"/><Button x:Name="SelectVisibleButton" Padding="5,4" Content="勾选当前列表" Click="SelectVisibleAthletes" Style="{StaticResource WorkspaceSecondaryButton}" /><Button Padding="5,4" Content="清空勾选" Click="ClearAthleteSelection" Style="{StaticResource WorkspaceSecondaryButton}" /><TextBlock x:Name="SelectedAthleteCount" VerticalAlignment="Center" Foreground="#075BB7"/></WrapPanel><DataGrid Grid.Row="1" x:Name="AthleteGrid"><DataGrid.Columns><DataGridTemplateColumn Header="选" Width="40"><DataGridTemplateColumn.CellTemplate><DataTemplate><CheckBox IsChecked="{Binding Selected,Mode=TwoWay,UpdateSourceTrigger=PropertyChanged}" Checked="AthletePickChanged" Unchecked="AthletePickChanged" HorizontalAlignment="Center" /></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn><DataGridTextColumn Header="号码" Binding="{Binding Athlete.Bib}" Width="65" /><DataGridTextColumn Header="姓名" Binding="{Binding Athlete.Name}" Width="*" /><DataGridTextColumn Header="队伍" Binding="{Binding Athlete.Team}" Width="100" /></DataGrid.Columns></DataGrid></Grid></GroupBox>
+     <GroupBox x:Name="MemberPanel" Grid.Column="2"><GroupBox.Header><StackPanel Orientation="Horizontal"><TextBlock Text="本组人员" Style="{StaticResource WorkspacePanelTitle}"/><Button Content="放大列表" Tag="MemberPanel" Click="ToggleFieldPanel" Style="{StaticResource WorkspaceQuietButton}" FontSize="11" Padding="6,2" Margin="8,0,0,0"/></StackPanel></GroupBox.Header><Grid><Grid.RowDefinitions><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions><DataGrid x:Name="MemberGrid" SelectionChanged="ActionSelectionChanged" SelectionMode="Extended"><DataGrid.Columns><DataGridTextColumn Header="号码" Binding="{Binding Bib}" Width="65" /><DataGridTextColumn Header="姓名" Binding="{Binding Name}" Width="*" MinWidth="80" /><DataGridTextColumn Header="状态" Binding="{Binding Status}" Width="90" /><DataGridTextColumn Header="采用用时" Binding="{Binding Time}" Width="100" ElementStyle="{StaticResource WorkspaceTimingNumber}" /></DataGrid.Columns></DataGrid><WrapPanel Grid.Row="1"><Button x:Name="DnsButton" Content="未出发" Click="DnsRun" Background="#DFEAF5" Foreground="#172F49" /><Button x:Name="DnfButton" Content="未完成" Click="DnfRun" Background="#DFEAF5" Foreground="#172F49" /><Button x:Name="DsqButton" Content="取消资格" Click="DsqRun" Background="#DFEAF5" Foreground="#172F49" /><Button x:Name="RestoreButton" Content="恢复选手" Click="RestoreRun" Background="#DFEAF5" Foreground="#172F49" /><Button x:Name="SwapButton" Content="交换两人备份" Click="SwapRuns" Style="{StaticResource WorkspaceSecondaryButton}" /></WrapPanel></Grid></GroupBox>
+     <GroupBox x:Name="FinishPanel" Grid.Row="2"><GroupBox.Header><StackPanel Orientation="Horizontal"><TextBlock x:Name="FinishPanelHeading" Text="光电门备份" Style="{StaticResource WorkspacePanelTitle}"/><Button Content="放大列表" Tag="FinishPanel" Click="ToggleFieldPanel" Style="{StaticResource WorkspaceQuietButton}" FontSize="11" Padding="6,2" Margin="8,0,0,0"/><Expander Margin="10,0,0,0" Header="异常处理" Foreground="#475F78"><WrapPanel><CheckBox x:Name="MidnightCheck" Content="确认终点为次日" VerticalAlignment="Center" Margin="5" /><Button x:Name="ReviewFinishButton" Content="核验异常事件" Click="ReviewEvent" Background="#DFEAF5" Foreground="#172F49" /></WrapPanel></Expander></StackPanel></GroupBox.Header><Grid><Grid.RowDefinitions><RowDefinition Height="*" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions><DataGrid x:Name="FinishGrid" SelectionChanged="ActionSelectionChanged"><DataGrid.Columns><DataGridTextColumn Header="#" Binding="{Binding Number}" Width="35" /><DataGridTextColumn Header="设备终点时刻" Binding="{Binding DeviceTime}" Width="132" ElementStyle="{StaticResource WorkspaceTimingNumber}" /><DataGridTextColumn Header="匹配 / 状态" Binding="{Binding Status}" Width="*" /></DataGrid.Columns></DataGrid><WrapPanel Grid.Row="1"><Button x:Name="AssignFinishButton" Content="匹配所选号码" Click="AssignEvent"  Padding="8,4" Margin="0,2,4,2" /><Button x:Name="UndoFinishButton" Content="撤销匹配" Click="UnassignEvent" Background="#DFEAF5" Foreground="#172F49" /><Button x:Name="IgnoreFinishButton" Content="标记/恢复误按" Click="IgnoreEvent" Background="#DFEAF5" Foreground="#172F49" /></WrapPanel></Grid></GroupBox>
+     <GroupBox x:Name="ResultsPanel" Grid.Row="2" Grid.Column="2"><GroupBox.Header><StackPanel Orientation="Horizontal"><TextBlock x:Name="ResultsHeading" Text="当前采用成绩" Style="{StaticResource WorkspacePanelTitle}"/><Button Content="放大列表" Tag="ResultsPanel" Click="ToggleFieldPanel" Style="{StaticResource WorkspaceQuietButton}" FontSize="11" Padding="6,2" Margin="8,0,0,0"/></StackPanel></GroupBox.Header><Grid><Grid.RowDefinitions><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions><DataGrid x:Name="GroupResults" FrozenColumnCount="4" RowHeight="23" HorizontalScrollBarVisibility="Auto"><DataGrid.Columns><DataGridTextColumn x:Name="FieldAdvancement" Header="晋级状态" Binding="{Binding Advancement}" Width="94" MinWidth="94" ElementStyle="{StaticResource AdvancementCell}" Visibility="Collapsed"/><DataGridTextColumn x:Name="HeatRankColumn" Header="用时排名" Binding="{Binding Rank}" Width="74" MinWidth="74" /><DataGridTextColumn Header="号码" Binding="{Binding Bib}" Width="65" MinWidth="65" /><DataGridTextColumn Header="姓名" Binding="{Binding Name}" Width="105" MinWidth="90" /><DataGridTextColumn x:Name="FieldOne" Header="第一轮" Binding="{Binding RoundOne}" Width="85" MinWidth="85" Visibility="Collapsed"/><DataGridTextColumn x:Name="FieldTwo" Header="第二轮" Binding="{Binding RoundTwo}" Width="85" MinWidth="85" Visibility="Collapsed"/><DataGridTextColumn x:Name="FieldElapsedColumn" Header="用时 / 秒" Binding="{Binding Time}" Width="100" MinWidth="100" ElementStyle="{StaticResource QualifierTimeCell}" /><DataGridTextColumn x:Name="CandidateColumn" Header="视频候选" Binding="{Binding Video}" Width="95" MinWidth="95" /><DataGridTextColumn x:Name="ManualColumn" Header="最新人工判读" Binding="{Binding Manual}" Width="150" MinWidth="150" /><DataGridTextColumn x:Name="BackupColumn" Header="光电备份" Binding="{Binding Backup}" Width="95" MinWidth="95" /><DataGridTextColumn x:Name="DeltaColumn" Header="视频−光电" Binding="{Binding Delta}" Width="95" MinWidth="95" /><DataGridTextColumn x:Name="FieldSourceColumn" Header="采用来源" Binding="{Binding Source}" Width="100" MinWidth="100" /><DataGridTextColumn x:Name="ReviewCountColumn" Header="判读次数" Binding="{Binding Reviews}" Width="75" MinWidth="75" /></DataGrid.Columns></DataGrid><WrapPanel Grid.Row="1"><Button x:Name="RecordingLostButton" Content="记录录像缺失" Click="RecordingLost" Background="#DFEAF5" Foreground="#172F49" /><Button x:Name="ReopenButton" Content="重开组次复核" Click="ReopenGroup" Background="#DFEAF5" Foreground="#172F49" /></WrapPanel></Grid></GroupBox>
+    </Grid><WrapPanel Grid.Row="3"><Expander Header="备注（选填）" Foreground="#475F78"><TextBox x:Name="StatusNote" Width="440" ToolTip="留空也可操作，历史自动保留"/></Expander></WrapPanel>
+    <Grid x:Name="FinishDesk" Grid.Row="2" Visibility="Collapsed">
+     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+     <Border x:Name="FinishRail" Width="238" Margin="0,0,8,0" Background="White" BorderBrush="#CBDAE8" BorderThickness="1" CornerRadius="5">
+      <DockPanel>
+       <Border DockPanel.Dock="Top" Background="#102E50" Padding="12,10">
+        <TextBlock x:Name="FinishHeading" Foreground="White" FontSize="16" FontWeight="Bold"/>
+       </Border>
+       <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel>
+         <ItemsControl x:Name="FinishEntries" HorizontalContentAlignment="Stretch">
+          <ItemsControl.ItemTemplate><DataTemplate>
+           <Button Click="PickFinishRunner" Tag="{Binding Id}" Background="#F5F8FC" Foreground="#102E50" BorderBrush="{Binding Ink}" BorderThickness="5,0,0,0" HorizontalContentAlignment="Stretch" Margin="5,4,5,0" Padding="8,7" ToolTip="在本组回放中选择运动员">
+            <Button.Template><ControlTemplate TargetType="Button">
+             <Border x:Name="Stripe" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}" Background="{TemplateBinding Background}">
+              <ContentPresenter/>
+             </Border>
+             <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Stripe" Property="Background" Value="#DEECFF"/></Trigger>
+              <Trigger Property="IsPressed" Value="True"><Setter TargetName="Stripe" Property="Background" Value="#FFE593"/></Trigger>
+             </ControlTemplate.Triggers>
+            </ControlTemplate></Button.Template>
+            <StackPanel>
+             <TextBlock Text="{Binding Identity}" FontSize="17" FontWeight="Bold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Identity}"/>
+             <TextBlock Text="{Binding Detail}" FontSize="13" Foreground="#385779" TextWrapping="Wrap" Margin="0,3,0,0"/>
+            </StackPanel>
+           </Button>
+          </DataTemplate></ItemsControl.ItemTemplate>
+         </ItemsControl>
+         <TextBlock x:Name="TeamTotalsHeading" Text="团体成绩" Margin="12,14,0,4" FontWeight="Bold" FontSize="15"/>
+         <ItemsControl x:Name="FinishTeams"><ItemsControl.ItemTemplate><DataTemplate>
+          <StackPanel Margin="12,5">
+           <TextBlock Text="{Binding Identity}" FontWeight="Bold" TextWrapping="Wrap" Foreground="#102E50"/>
+           <TextBlock Text="{Binding Detail}" FontSize="12" Foreground="#385779" TextWrapping="Wrap"/>
+          </StackPanel>
+         </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+        </StackPanel>
+       </ScrollViewer>
+      </DockPanel>
+     </Border>
+     <Grid Grid.Column="1"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <DockPanel Margin="0,0,0,4">
+       <Button x:Name="DeskReconnect" DockPanel.Dock="Right" Content="重连画面" Click="ReloadMonitor" Style="{StaticResource WorkspaceSecondaryButton}"/>
+       <Button DockPanel.Dock="Right" Content="录像回放" Click="OpenRecordingReview" Style="{StaticResource WorkspaceSecondaryButton}"/>
+       <Button DockPanel.Dock="Right" Content="实时画面" Click="OpenLivePreview" Style="{StaticResource WorkspaceSecondaryButton}"/>
+       <Border x:Name="RoundNotice" DockPanel.Dock="Left" Visibility="Collapsed" Background="#006849" Padding="10,5" Margin="0,0,10,0" CornerRadius="4">
+        <TextBlock x:Name="RoundNoticeText" FontWeight="Bold" FontSize="15" Foreground="White" AutomationProperties.LiveSetting="Assertive"/>
+       </Border>
+       <TextBlock x:Name="FinishTitle" Text="终点判读" FontSize="16" FontWeight="Bold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+      </DockPanel>
+      <local:EmbeddedMonitor x:Name="PhoneMonitor" Grid.Row="1" /><TextBlock x:Name="OfflinePreviewHint" Grid.Row="1" Visibility="Collapsed" Text="离线预览未启动录像服务。请在 Windows 完整模式中打开回放。" Margin="16" TextWrapping="Wrap" /><Expander x:Name="DetectionExtras" Foreground="#475F78" Header="检测与光电记录" Grid.Row="2" Margin="0,8,0,0"><ScrollViewer MaxHeight="360" VerticalScrollBarVisibility="Auto"><Grid Margin="0,12,0,0" TextElement.Foreground="#172F49" Height="620"><Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+    <StackPanel><WrapPanel><TextBlock Text="查看组次" VerticalAlignment="Center" /><ComboBox x:Name="VisionHeatList" Width="180" DisplayMemberPath="Name" SelectionChanged="VisionHeatSelected" /><Button x:Name="CloseGroupButton2" Content="结束本组" Click="CloseGroup" /></WrapPanel><TextBlock x:Name="VisionPipelineStatus" TextWrapping="Wrap" Foreground="#475F78" Margin="0,4,0,8" /><TextBlock x:Name="VisionEmptyState" TextWrapping="Wrap" Foreground="#914700" Margin="0,0,0,12" /></StackPanel>
     <DataGrid Grid.Row="1" x:Name="VisionGrid" SelectionChanged="VisionSelected"><DataGrid.Columns><DataGridTextColumn Header="轨迹" Binding="{Binding Track}" Width="95" /><DataGridTextColumn Header="号码" Binding="{Binding Bib}" Width="70" /><DataGridTextColumn Header="候选 / 秒" Binding="{Binding Time}" Width="100" /><DataGridTextColumn Header="核验状态" Binding="{Binding Status}" Width="*" /><DataGridTextColumn Header="版本" Binding="{Binding Revision}" Width="55" /></DataGrid.Columns></DataGrid>
-    <StackPanel Grid.Row="2"><TextBlock x:Name="VisionDetails" TextWrapping="Wrap" Foreground="#52647A" Margin="0,8" /><WrapPanel><ComboBox x:Name="VisionRunner" SelectionChanged="ActionSelectionChanged" Width="210" DisplayMemberPath="Label" /><Button x:Name="BindVisionButton" Content="绑定视频候选" Click="BindVision" /><Button x:Name="UndoVisionButton" Content="撤销视频绑定" Click="UndoVision" Style="{StaticResource WorkspaceSecondaryButton}" /><Button x:Name="IgnoreVisionButton" Content="忽略此候选" Click="IgnoreVision" Style="{StaticResource WorkspaceSecondaryButton}" /><Button x:Name="UseBackupButton" Content="启用已匹配光电门备份" Click="UseBackup" /><Button x:Name="UseCameraButton" Content="切回已核验视频" Click="UseCamera" /></WrapPanel><TextBox x:Name="VisionNote" ToolTip="备注选填，操作自动留存历史" Margin="0,8" /><TextBlock Text="备注用于上面的来源操作；匹配号码请到现场计时页操作。" Foreground="#52647A" /></StackPanel>
+    <StackPanel Grid.Row="2"><TextBlock x:Name="VisionDetails" TextWrapping="Wrap" Foreground="#475F78" Margin="0,8" /><WrapPanel><ComboBox x:Name="VisionRunner" SelectionChanged="ActionSelectionChanged" Width="210" DisplayMemberPath="Label" /><Button x:Name="BindVisionButton" Content="绑定视频候选" Click="BindVision" /><Button x:Name="UndoVisionButton" Content="撤销视频绑定" Click="UndoVision" Style="{StaticResource WorkspaceSecondaryButton}" /><Button x:Name="IgnoreVisionButton" Content="忽略此候选" Click="IgnoreVision" Style="{StaticResource WorkspaceSecondaryButton}" /><Button x:Name="UseBackupButton" Content="启用已匹配光电门备份" Click="UseBackup" /><Button x:Name="UseCameraButton" Content="切回已核验视频" Click="UseCamera" /></WrapPanel><TextBox x:Name="VisionNote" ToolTip="备注选填，操作自动留存历史" Margin="0,8" /><TextBlock Text="备注用于上面的来源操作；匹配号码请到现场计时页操作。" Foreground="#475F78" /></StackPanel>
     <GroupBox Grid.Row="3" Header="维护人员使用：精度检测报告"><StackPanel><TextBlock x:Name="ValidationLabel" TextWrapping="Wrap" /><WrapPanel><Button x:Name="ExportDraftButton" Content="导出精度检测资料" Click="ExportValidationDraft" Style="{StaticResource WorkspaceSecondaryButton}" /><Button Content="导入已审核的精度报告" Click="ImportValidation" Style="{StaticResource WorkspaceSecondaryButton}" /></WrapPanel></StackPanel></GroupBox>
-   </Grid></ScrollViewer></Expander></Grid></TabItem><TabItem x:Name="HistoryTab" Header="成绩与历史"><Grid Margin="0,10,0,0" TextElement.Foreground="#152132"><Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions><StackPanel Margin="0,4,0,10">
+   </Grid></ScrollViewer></Expander></Grid>
+    </Grid>
+   </Grid></TabItem>
+   <TabItem x:Name="HistoryTab" Header="成绩与历史"><Grid Margin="0,10,0,0" TextElement.Foreground="#172F49"><Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions><StackPanel Margin="0,4,0,10">
     <WrapPanel>
-     <CheckBox x:Name="QualificationOnly" Content="资格赛排名" VerticalAlignment="Center" FontWeight="SemiBold" Click="ChangeStandings" />
+     <Button x:Name="HistoryReview" Content="录像复核" Click="OpenArchive" Style="{StaticResource WorkspaceSecondaryButton}"/>
+      <CheckBox x:Name="QualificationOnly" Content="资格赛排名" VerticalAlignment="Center" FontWeight="SemiBold" Click="ChangeStandings" />
      <ComboBox x:Name="HistoryFlight" Visibility="Collapsed" Width="116" SelectionChanged="FlightChanged"/>
      <StackPanel x:Name="QualificationOptions" Orientation="Horizontal" Visibility="Collapsed">
       <TextBlock x:Name="QuotaLabel" Text="晋级名额" VerticalAlignment="Center" Margin="22,0,8,0"/>
@@ -252,11 +442,11 @@
      <Button x:Name="ReportButton" DockPanel.Dock="Right" Content="打印 / 导出 PDF" Click="ShowQualificationReport" Visibility="Collapsed"/>
      <TextBlock x:Name="HistoryHint" VerticalAlignment="Center" Foreground="{StaticResource WorkspaceMuted}" Margin="0,6,0,0" TextWrapping="Wrap"/>
     </DockPanel>
-    <Border x:Name="SheetHeader" Background="White" Padding="12,7" BorderBrush="#CBD5E1" BorderThickness="1" Visibility="Collapsed">
+    <Border x:Name="SheetHeader" Background="White" Padding="12,7" BorderBrush="#CBDAE8" BorderThickness="1" Visibility="Collapsed">
      <Grid>
       <Grid.ColumnDefinitions><ColumnDefinition Width="180"/><ColumnDefinition Width="*"/><ColumnDefinition Width="180"/></Grid.ColumnDefinitions>
       <StackPanel VerticalAlignment="Center">
-       <TextBlock x:Name="SheetDiscipline" Foreground="#164FC3" FontWeight="Bold"/>
+       <TextBlock x:Name="SheetDiscipline" Foreground="#075BB7" FontWeight="Bold"/>
        <TextBlock x:Name="SheetCount" Margin="0,4,0,0"/>
       </StackPanel>
       <StackPanel Grid.Column="1" VerticalAlignment="Center">
@@ -275,10 +465,10 @@
      <GroupStyle>
       <GroupStyle.HeaderTemplate>
        <DataTemplate>
-        <Border Background="#EDF3FB" Padding="10,4" BorderBrush="#CBD5E1" BorderThickness="0,1,0,0">
+        <Border Background="#DFEAF5" Padding="10,4" BorderBrush="#CBDAE8" BorderThickness="0,1,0,0">
          <StackPanel Orientation="Horizontal">
-          <TextBlock Text="{Binding Name}" FontWeight="Bold" Foreground="#12243C"/>
-          <TextBlock Margin="12,0,0,0" Text="{Binding ItemCount,StringFormat={}{0} 人}" Foreground="#526783"/>
+          <TextBlock Text="{Binding Name}" FontWeight="Bold" Foreground="#102E50"/>
+          <TextBlock Margin="12,0,0,0" Text="{Binding ItemCount,StringFormat={}{0} 人}" Foreground="#475F78"/>
          </StackPanel>
         </Border>
        </DataTemplate>
@@ -294,8 +484,79 @@
      <DataGridTextColumn x:Name="SheetYear" Header="出生年" Binding="{Binding Year}" Width="76" MinWidth="76" Visibility="Collapsed"/>
      <DataGridTextColumn x:Name="SheetOne" Header="第一轮" Binding="{Binding RoundOne}" Width="85" MinWidth="85" Visibility="Collapsed"/><DataGridTextColumn x:Name="SheetTwo" Header="第二轮" Binding="{Binding RoundTwo}" Width="85" MinWidth="85" Visibility="Collapsed"/><DataGridTextColumn x:Name="SheetBest" Header="用时 / 秒" Binding="{Binding Time}" Width="95" MinWidth="95" Visibility="Collapsed"/>
      <DataGridTextColumn Header="差距 / 秒" Binding="{Binding Gap}" Width="96" MinWidth="96" Visibility="Collapsed"/>
-     <DataGridTextColumn x:Name="QualificationColumn" ElementStyle="{StaticResource AdvancementCell}" Header="晋级状态" Binding="{Binding Advancement}" Width="100" MinWidth="100" Visibility="Collapsed"/><DataGridTextColumn Header="组次" Binding="{Binding Heat}" Width="100" MinWidth="100" /><DataGridTextColumn Header="用时排名" Binding="{Binding Rank}" Width="74" MinWidth="74" /><DataGridTextColumn Header="号码" Binding="{Binding Bib}" Width="60" MinWidth="60" /><DataGridTextColumn Header="姓名" Binding="{Binding Name}" Width="100" MinWidth="100" /><DataGridTextColumn Header="状态" Binding="{Binding Status}" Width="90" MinWidth="90" /><DataGridTextColumn Header="用时 / 秒" Binding="{Binding Time}" Width="100" MinWidth="100" /><DataGridTextColumn Header="修改次数" Binding="{Binding Revision}" Width="80" MinWidth="80" /><DataGridTextColumn Header="计时来源" Binding="{Binding Quality}" Width="*" MinWidth="130" /></DataGrid.Columns></DataGrid><StackPanel Grid.Row="2"><ScrollViewer MaxHeight="160" VerticalScrollBarVisibility="Auto"><TextBlock x:Name="RevisionDetails" TextWrapping="Wrap" Foreground="#52647A" Margin="0,8" /></ScrollViewer><WrapPanel><Button Content="导出全场成绩与记录" Click="Export" Style="{StaticResource WorkspaceSecondaryButton}" /><Button Content="导出详细历史" Click="ExportAudit" Style="{StaticResource WorkspaceSecondaryButton}" /><Button Content="备份比赛数据" Click="BackupWorkspace" Style="{StaticResource WorkspaceSecondaryButton}" /></WrapPanel></StackPanel></Grid></TabItem>
-   <TabItem x:Name="DevicesTab" Header="设备管理"><ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel><GroupBox Header="摄像设置"><WrapPanel><Button Content="终点线与场地预设" Click="OpenCameraOptions"/><TextBlock VerticalAlignment="Center" Text="在回放的「画面设置」调整终点线、保存或套用场地预设。" TextWrapping="Wrap"/></WrapPanel></GroupBox><Grid Margin="0,15,0,0" TextElement.Foreground="#152132"><Grid.ColumnDefinitions><ColumnDefinition Width="430" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions><GroupBox Header="终点手机 / 整组录像"><StackPanel><TextBlock Text="手机App0.5.5或更新版打开后插入USB线，软件自动识别并连接，无需扫码或选择模式。首次连接按苹果系统提示信任电脑。120fps录像、实时监看和原片补传保留。" TextWrapping="Wrap" /><TextBlock x:Name="PhoneUsbAutoStatus" FontSize="18" Foreground="#124ECB" TextWrapping="Wrap" Margin="0,12"/><Expander Header="网络配置 · 本机地址与手机配对" IsExpanded="True" Foreground="#52647A"><StackPanel><ComboBox x:Name="AddressList" SelectionChanged="AddressChanged" /><Border Background="White" Width="260" Height="260" HorizontalAlignment="Left" Margin="0,12"><Image x:Name="PairQr" /></Border><TextBox x:Name="PairText" IsReadOnly="True" TextWrapping="Wrap" /></StackPanel></Expander><TextBlock Text="手机自动连接后，无需开启相机即可发令。选手接近终点时，手机手动开启相机并录像。" TextWrapping="Wrap" Foreground="#52647A" Margin="0,12" /></StackPanel></GroupBox><GroupBox Grid.Column="1" Header="Timy3连接与记录"><StackPanel><TextBlock x:Name="UsbStatus" FontSize="22" /><TextBlock Text="资格赛采用 Timy3 起终点时间。PK 赛和混合团体赛由裁判确认视频成绩，光电记录作为备份。" TextWrapping="Wrap" Margin="0,15" /><TextBox x:Name="RawLine" IsReadOnly="True" FontFamily="Consolas" TextWrapping="Wrap" MinHeight="90" /><TextBlock Text="请核对 Timy3 的计时精度与取整方式。人工触发的结果会标明来源。" TextWrapping="Wrap" Foreground="#52647A" Margin="0,15" /><WrapPanel x:Name="SimulationControls" Visibility="Collapsed"><Button Content="模拟 C0 起跑" Click="SimulateStart" /><Button Content="模拟 C1 终点" Click="SimulateFinish" /></WrapPanel></StackPanel></GroupBox></Grid></StackPanel></ScrollViewer></TabItem>
+     <DataGridTextColumn x:Name="QualificationColumn" ElementStyle="{StaticResource AdvancementCell}" Header="晋级状态" Binding="{Binding Advancement}" Width="100" MinWidth="100" Visibility="Collapsed"/><DataGridTextColumn Header="组次" Binding="{Binding Heat}" Width="100" MinWidth="100" /><DataGridTextColumn Header="用时排名" Binding="{Binding Rank}" Width="74" MinWidth="74" /><DataGridTextColumn Header="号码" Binding="{Binding Bib}" Width="60" MinWidth="60" /><DataGridTextColumn Header="姓名" Binding="{Binding Name}" Width="100" MinWidth="100" /><DataGridTextColumn Header="状态" Binding="{Binding Status}" Width="90" MinWidth="90" /><DataGridTextColumn Header="用时 / 秒" Binding="{Binding Time}" Width="100" MinWidth="100" /><DataGridTextColumn Header="修改次数" Binding="{Binding Revision}" Width="80" MinWidth="80" /><DataGridTextColumn Header="计时来源" Binding="{Binding Quality}" Width="*" MinWidth="130" /></DataGrid.Columns></DataGrid><StackPanel Grid.Row="2"><ScrollViewer MaxHeight="160" VerticalScrollBarVisibility="Auto"><TextBlock x:Name="RevisionDetails" TextWrapping="Wrap" Foreground="#475F78" Margin="0,8" /></ScrollViewer><WrapPanel><Button Content="导出全场成绩与记录" Click="Export" Style="{StaticResource WorkspaceSecondaryButton}" /><Button Content="导出详细历史" Click="ExportAudit" Style="{StaticResource WorkspaceSecondaryButton}" /><Button Content="备份比赛数据" Click="BackupWorkspace" Style="{StaticResource WorkspaceSecondaryButton}" /></WrapPanel></StackPanel></Grid></TabItem>
+   <TabItem x:Name="DevicesTab" Header="设备管理">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+     <StackPanel MaxWidth="760" Margin="16,24" TextElement.Foreground="#172F49">
+      <DockPanel Margin="0,0,0,10">
+       <Button DockPanel.Dock="Right" Content="终点线与场地预设" Click="OpenCameraOptions" Style="{StaticResource WorkspaceSecondaryButton}"/>
+       <TextBlock Text="设备连接" FontWeight="Bold" FontSize="22" VerticalAlignment="Center"/>
+      </DockPanel>
+      <Border BorderBrush="#CBDAE8" BorderThickness="0,0,0,1" Padding="4,10">
+       <DockPanel>
+        <TextBlock Text="Timy3 USB" FontSize="16" Width="160" VerticalAlignment="Center"/>
+        <TextBlock x:Name="UsbStatus" HorizontalAlignment="Right" FontSize="17" FontWeight="SemiBold" TextWrapping="Wrap"/>
+       </DockPanel>
+      </Border>
+      <Border BorderBrush="#CBDAE8" BorderThickness="0,0,0,1" Padding="4,10">
+       <DockPanel>
+        <TextBlock Text="终点手机" FontSize="16" Width="160" VerticalAlignment="Center"/>
+        <TextBlock x:Name="PhoneUsbAutoStatus" HorizontalAlignment="Right" FontSize="17" FontWeight="SemiBold" TextWrapping="Wrap"/>
+       </DockPanel>
+      </Border>
+      <Border BorderBrush="#CBDAE8" BorderThickness="0,0,0,1" Padding="4,10">
+       <DockPanel>
+        <TextBlock Text="时间同步" FontSize="16" Width="160" VerticalAlignment="Center"/>
+        <TextBlock x:Name="DeviceSync" HorizontalAlignment="Right" FontSize="17" FontWeight="SemiBold" TextWrapping="Wrap"/>
+       </DockPanel>
+      </Border>
+      <StackPanel x:Name="BroadcastTools" Margin="4,16,4,0">
+       <DockPanel>
+        <Button DockPanel.Dock="Right" x:Name="NetworkButton" Content="检测连通性" Click="CheckNetwork" Style="{StaticResource WorkspaceSecondaryButton}"/>
+        <TextBlock Text="网络与观赛" FontWeight="Bold" FontSize="19" VerticalAlignment="Center"/>
+       </DockPanel>
+       <WrapPanel Margin="0,8,0,12">
+        <TextBlock x:Name="LocalStatus" Text="本机服务 · 未检测" Margin="0,0,24,0"/>
+        <TextBlock x:Name="PublicStatus" Text="公网服务 · 未检测"/>
+       </WrapPanel>
+       <DockPanel Margin="0,0,0,12">
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+         <Button x:Name="KeyButton" Content="发布密钥" Click="EditKey" Style="{StaticResource WorkspaceSecondaryButton}" Margin="0,0,8,0"/>
+         <Button x:Name="CloudStatusButton" Content="启动公网成绩" Click="OpenCloud" Style="{StaticResource WorkspacePrimaryButton}"/>
+        </StackPanel>
+        <StackPanel VerticalAlignment="Center">
+         <TextBlock x:Name="CloudSummary" Text="微信观赛 · 未开启" FontWeight="SemiBold" FontSize="16"/>
+         <TextBlock x:Name="CloudDetail" Foreground="{StaticResource WorkspaceMuted}" FontSize="13"/>
+        </StackPanel>
+       </DockPanel>
+       <WrapPanel>
+        <Button Content="本机成绩网页" Click="OpenLiveResults" Style="{StaticResource WorkspaceSecondaryButton}" Margin="0,0,8,0"/>
+        <Button Content="手机配对" Click="PairPhone" Style="{StaticResource WorkspaceSecondaryButton}" Margin="0,0,8,0"/>
+        <Button Content="手机预览" Click="OpenLivePreview" Style="{StaticResource WorkspaceSecondaryButton}"/>
+       </WrapPanel>
+      </StackPanel>
+      <WrapPanel x:Name="SimulationControls" Margin="4,12,0,0" Visibility="Collapsed">
+       <Button Content="模拟 C0 起跑" Click="SimulateStart"/>
+       <Button Content="模拟 C1 终点" Click="SimulateFinish"/>
+      </WrapPanel>
+      <Expander x:Name="PhonePairing" Header="配对二维码" Margin="0,20,0,0">
+       <StackPanel Margin="22,10,0,4">
+        <ComboBox x:Name="AddressList" SelectionChanged="AddressChanged"/>
+        <Border Background="White" Width="260" Height="260" HorizontalAlignment="Left" Margin="0,12"><Image x:Name="PairQr"/></Border>
+        <TextBox x:Name="PairText" IsReadOnly="True" TextWrapping="Wrap"/>
+       </StackPanel>
+      </Expander>
+      <Expander x:Name="DeviceDiagnostics" Header="连接详情" Margin="0,14,0,0">
+       <StackPanel Margin="22,10,0,4">
+        <TextBlock x:Name="UsbDetail" TextWrapping="Wrap"/>
+        <TextBlock x:Name="SyncDetail" Margin="0,6" TextWrapping="Wrap"/>
+        <TextBlock Text="Timy3 原始报文" Margin="0,6"/>
+        <TextBox x:Name="RawLine" IsReadOnly="True" FontFamily="Consolas" TextWrapping="Wrap" MinHeight="50"/>
+       </StackPanel>
+      </Expander>
+     </StackPanel>
+    </ScrollViewer>
+   </TabItem>
    <TabItem x:Name="PrintTab" Header="打印中心">
     <Border Style="{StaticResource WorkspaceCard}" Margin="0,8,0,0">
      <DockPanel>
@@ -324,46 +585,142 @@
      </DockPanel>
     </Border>
    </TabItem>
-   <TabItem x:Name="OverviewTab" Header="赛务总览">
-    <Grid Margin="0,8,0,0">
-     <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
-     <Border Background="#101C2D" CornerRadius="10" Padding="20,16">
-      <Grid>
-       <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-       <StackPanel>
-        <TextBlock Text="现场采集" Foreground="#B2C6E1" FontSize="12" />
-        <TextBlock x:Name="OverviewHeat" Text="尚无采集组" Foreground="White" FontSize="24" FontWeight="SemiBold" Margin="0,4,0,0" />
-        <TextBlock x:Name="OverviewDevices" Foreground="#B2C6E1" Margin="0,4,0,0" />
-        <TextBlock x:Name="OverviewCompetitionMeta" Foreground="#B2C6E1" TextWrapping="Wrap" Margin="0,4,0,0" />
-       </StackPanel>
-      </Grid>
-     </Border>
-     <UniformGrid Grid.Row="1" Columns="3" Margin="0,12,0,12">
-      <Border Style="{StaticResource WorkspaceCard}" Margin="0,0,8,0"><StackPanel>
-       <TextBlock Text="选手名单" Foreground="{StaticResource WorkspaceMuted}" /><TextBlock x:Name="OverviewAthletes" FontFamily="Consolas" FontSize="24" />
-      </StackPanel></Border>
-      <Border Style="{StaticResource WorkspaceCard}" Margin="4,0"><StackPanel>
-       <TextBlock Text="比赛组次" Foreground="{StaticResource WorkspaceMuted}" /><TextBlock x:Name="OverviewGroups" FontFamily="Consolas" FontSize="24" />
-      </StackPanel></Border>
-      <Border Style="{StaticResource WorkspaceCard}" Margin="8,0,0,0"><StackPanel>
-       <TextBlock Text="待判读 / 待采用" Foreground="{StaticResource WorkspaceMuted}" /><TextBlock x:Name="OverviewPending" FontFamily="Consolas" FontSize="24" />
-      </StackPanel></Border>
-     </UniformGrid>
-     <Border Grid.Row="2" Style="{StaticResource WorkspaceCard}">
-      <Grid><Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
-       <DockPanel Margin="0,0,0,8">
-        <Button DockPanel.Dock="Right" Content="打开所选场次" Click="OpenOverviewHeat" />
-        <TextBlock Text="比赛组次" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
-       </DockPanel>
-       <DataGrid x:Name="OverviewHeats" Grid.Row="1">
-        <DataGrid.Columns>
-         <DataGridTextColumn Header="组次" Width="*" Binding="{Binding Name}" />
-         <DataGridTextColumn Header="选手人数" Width="96" Binding="{Binding Members}" />
-         <DataGridTextColumn Header="状态" Width="120" Binding="{Binding Status}" />
-        </DataGrid.Columns>
-       </DataGrid>
-      </Grid>
-     </Border>
+   <TabItem x:Name="OverviewTab" Header="赛事总览">
+    <Grid Margin="0,4,0,0">
+     <Grid.Resources>
+      <Style x:Key="OverviewFilter" TargetType="ListBoxItem">
+       <Setter Property="Foreground" Value="{StaticResource WorkspaceMuted}"/>
+       <Setter Property="Cursor" Value="Hand"/>
+       <Setter Property="Template">
+        <Setter.Value>
+         <ControlTemplate TargetType="ListBoxItem">
+          <Border x:Name="FilterFace" Background="Transparent" Padding="14,6" CornerRadius="16" BorderThickness="1" BorderBrush="Transparent">
+           <ContentPresenter/>
+          </Border>
+          <ControlTemplate.Triggers>
+           <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="FilterFace" Property="Background" Value="{StaticResource WorkspaceSelection}"/></Trigger>
+           <Trigger Property="IsSelected" Value="True">
+            <Setter Property="Foreground" Value="White"/>
+            <Setter TargetName="FilterFace" Property="Background" Value="{StaticResource WorkspaceBlue}"/>
+           </Trigger>
+           <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="FilterFace" Property="BorderBrush" Value="{StaticResource RaceGold}"/></Trigger>
+          </ControlTemplate.Triggers>
+         </ControlTemplate>
+        </Setter.Value>
+       </Setter>
+      </Style>
+      <Style x:Key="OverviewInk" TargetType="TextBlock">
+       <Setter Property="Foreground" Value="{StaticResource WorkspaceMuted}"/>
+       <Setter Property="FontWeight" Value="SemiBold"/>
+       <Style.Triggers>
+        <DataTrigger Binding="{Binding State}" Value="Live"><Setter Property="Foreground" Value="{StaticResource WorkspaceBlue}"/></DataTrigger>
+        <DataTrigger Binding="{Binding State}" Value="Attention"><Setter Property="Foreground" Value="{StaticResource StatusPending}"/></DataTrigger>
+        <DataTrigger Binding="{Binding State}" Value="Complete"><Setter Property="Foreground" Value="{StaticResource StatusOk}"/></DataTrigger>
+       </Style.Triggers>
+      </Style>
+      <ItemsPanelTemplate x:Key="StageColumns"><UniformGrid Rows="1"/></ItemsPanelTemplate>
+     </Grid.Resources>
+     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+     <DockPanel Margin="0,4,0,14">
+      <Border DockPanel.Dock="Right" CornerRadius="20" Background="White" BorderBrush="{StaticResource WorkspaceLine}" BorderThickness="1" Padding="3">
+       <ListBox x:Name="OverviewFilters" Background="Transparent" BorderThickness="0" SelectedIndex="0"
+                ItemContainerStyle="{StaticResource OverviewFilter}" SelectionChanged="OverviewFilterChanged"
+                AutomationProperties.Name="按比赛状态筛选" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Disabled">
+        <ListBox.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate></ListBox.ItemsPanel>
+        <ListBoxItem Content="全部"/>
+        <ListBoxItem Content="进行中" Tag="Live"/>
+        <ListBoxItem Content="待处理" Tag="Attention"/>
+        <ListBoxItem Content="未开始" Tag="Waiting"/>
+        <ListBoxItem Content="已完赛" Tag="Complete"/>
+       </ListBox>
+      </Border>
+      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+       <TextBlock Text="分组进度" FontSize="21" FontWeight="Bold" VerticalAlignment="Center"/>
+       <TextBlock Text="已完成 / 总数" Margin="16,3,0,0" Foreground="{StaticResource WorkspaceMuted}" VerticalAlignment="Center"/>
+      </StackPanel>
+     </DockPanel>
+     <ScrollViewer x:Name="OverviewScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <ItemsControl x:Name="OverviewSections">
+       <ItemsControl.ItemTemplate>
+        <DataTemplate>
+         <Border Background="White" BorderBrush="{StaticResource WorkspaceLine}" BorderThickness="1" CornerRadius="9" Margin="0,0,0,14">
+          <StackPanel>
+           <Border CornerRadius="8,8,0,0" Background="#DFEAF5" Padding="14,10">
+            <Grid>
+             <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="168"/><ColumnDefinition Width="151"/><ColumnDefinition Width="*"/><ColumnDefinition Width="100"/>
+             </Grid.ColumnDefinitions>
+             <TextBlock Text="{Binding Title}" FontWeight="Bold" FontSize="16" VerticalAlignment="Center"/>
+             <TextBlock Grid.Column="1" Text="当前状态" FontWeight="SemiBold" VerticalAlignment="Center"/>
+             <ItemsControl Grid.Column="2" ItemsSource="{Binding Headers}" ItemsPanel="{StaticResource StageColumns}" VerticalAlignment="Center">
+              <ItemsControl.ItemTemplate><DataTemplate><TextBlock Text="{Binding}" TextAlignment="Center" FontWeight="SemiBold"/></DataTemplate></ItemsControl.ItemTemplate>
+             </ItemsControl>
+             <TextBlock Grid.Column="3" Text="查看" HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="SemiBold"/>
+            </Grid>
+           </Border>
+           <ItemsControl ItemsSource="{Binding Groups}">
+            <ItemsControl.ItemTemplate>
+             <DataTemplate>
+              <Border Padding="14,6" BorderThickness="0,0,0,1" BorderBrush="#E2EAF2">
+               <Border.Style>
+                <Style TargetType="Border">
+                 <Style.Triggers>
+                  <DataTrigger Binding="{Binding State}" Value="Live"><Setter Property="Background" Value="#F3F8FF"/></DataTrigger>
+                  <DataTrigger Binding="{Binding State}" Value="Attention"><Setter Property="Background" Value="#FFFBF5"/></DataTrigger>
+                 </Style.Triggers>
+                </Style>
+               </Border.Style>
+               <Grid>
+                <Grid.ColumnDefinitions>
+                 <ColumnDefinition Width="168"/><ColumnDefinition Width="151"/><ColumnDefinition Width="*"/><ColumnDefinition Width="100"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                 <TextBlock Text="{Binding Name}" ToolTip="{Binding Name}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" MaxWidth="110" FontSize="15" FontWeight="SemiBold"/>
+                 <TextBlock Text="{Binding Size}" VerticalAlignment="Center" Foreground="{StaticResource WorkspaceMuted}" Margin="8,0,0,0"/>
+                </StackPanel>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                 <TextBlock Text="{Binding Status}" Style="{StaticResource OverviewInk}" FontSize="14"/>
+                 <TextBlock Text="{Binding Detail}" ToolTip="{Binding Detail}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" FontSize="12" Foreground="{StaticResource WorkspaceMuted}"/>
+                </StackPanel>
+                <ItemsControl Grid.Column="2" ItemsSource="{Binding Phases}" ItemsPanel="{StaticResource StageColumns}" VerticalAlignment="Center">
+                 <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                   <Border CornerRadius="6" Height="30" MaxWidth="134" Margin="4,0" ToolTip="{Binding Hint}">
+                    <Border.Style>
+                     <Style TargetType="Border">
+                      <Setter Property="Background" Value="#F2F5F9"/>
+                      <Style.Triggers>
+                       <DataTrigger Binding="{Binding State}" Value="Complete"><Setter Property="Background" Value="{StaticResource TimingConfirmedSurface}"/></DataTrigger>
+                       <DataTrigger Binding="{Binding State}" Value="Live"><Setter Property="Background" Value="#CFE5FF"/></DataTrigger>
+                       <DataTrigger Binding="{Binding State}" Value="Attention"><Setter Property="Background" Value="#FFE9C8"/></DataTrigger>
+                       <DataTrigger Binding="{Binding Total}" Value="0"><Setter Property="Background" Value="Transparent"/></DataTrigger>
+                      </Style.Triggers>
+                     </Style>
+                    </Border.Style>
+                    <TextBlock Style="{StaticResource OverviewInk}" Text="{Binding Progress}" AutomationProperties.Name="{Binding Hint}"
+                               TextAlignment="Center" VerticalAlignment="Center" TextWrapping="NoWrap"/>
+                   </Border>
+                  </DataTemplate>
+                 </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <Button Grid.Column="3" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0" Padding="11,4"
+                        Style="{StaticResource WorkspaceSecondaryButton}" Content="{Binding Action}" IsEnabled="{Binding CanOpen}"
+                        ToolTip="{Binding Hint}" ToolTipService.ShowOnDisabled="True" Click="OpenOverviewGroup"/>
+               </Grid>
+              </Border>
+             </DataTemplate>
+            </ItemsControl.ItemTemplate>
+           </ItemsControl>
+          </StackPanel>
+         </Border>
+        </DataTemplate>
+       </ItemsControl.ItemTemplate>
+      </ItemsControl>
+     </ScrollViewer>
+     <StackPanel x:Name="OverviewEmpty" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed">
+      <TextBlock x:Name="OverviewEmptyText" FontSize="17" Foreground="{StaticResource WorkspaceMuted}"/>
+      <Button x:Name="OverviewEmptyAction" HorizontalAlignment="Center" Margin="0,14,0,0" Click="OverviewEmptyClick"/>
+     </StackPanel>
     </Grid>
    </TabItem>
    <TabItem x:Name="RosterTab" Header="选手与队伍">
@@ -382,7 +739,7 @@
          <Button Content="清除筛选" Click="ResetPeople" Style="{StaticResource WorkspaceSecondaryButton}"/>
          <TextBlock x:Name="PersonCount" VerticalAlignment="Center" Margin="10,0"/>
         </WrapPanel>
-        <TextBlock Text="支持 Excel (.xlsx) 和 CSV。请填写姓名、性别，组别和出生日期至少填一项。号码留空时自动分配。" TextWrapping="Wrap" Margin="0,6,0,0" Foreground="{StaticResource WorkspaceMuted}" />
+        <TextBlock Text="Excel / CSV · 必填姓名、性别及组别或出生日期" TextWrapping="Wrap" Margin="0,6,0,0" Foreground="{StaticResource WorkspaceMuted}" />
        </StackPanel>
       </DockPanel>
       <DataGrid x:Name="WorkspaceRoster" Grid.Row="1">
@@ -407,7 +764,7 @@
      <Border Style="{StaticResource WorkspaceCard}" Margin="0,0,0,12">
       <StackPanel>
        <TextBlock Text="抽签与 PK 对阵" FontSize="18" FontWeight="SemiBold" />
-       <TextBlock x:Name="DrawHelp" TextWrapping="Wrap" Text="资格赛随机抽签，由 Timy3 逐人计时。PK 签位依据资格赛排名。" Foreground="{StaticResource WorkspaceMuted}" Margin="0,4,0,8" />
+       <TextBlock x:Name="DrawHelp" TextWrapping="Wrap" Text="" Foreground="{StaticResource WorkspaceMuted}" Margin="0,4,0,8" />
        <WrapPanel>
         <TextBlock Text="比赛项目" VerticalAlignment="Center" Margin="0,0,8,0" />
         <ComboBox x:Name="PlanningProject" SelectedIndex="0" Width="210" SelectionChanged="PlanningProjectChanged">
@@ -455,7 +812,7 @@
          <TextBlock x:Name="BracketTitle" Text="16 人 PK 首轮签表" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,12,0"/>
          <Button x:Name="ShowBracket" Content="PK 晋级对阵树" Click="OpenBracket"/>
         </WrapPanel>
-        <TextBlock Grid.Row="1" Text="表内数字为资格赛排名，每组前两名晋级" Foreground="{StaticResource WorkspaceMuted}" Margin="0,4,0,8" TextWrapping="Wrap" />
+        <TextBlock Grid.Row="1" Text="资格赛排名 · 每组前两名晋级" Foreground="{StaticResource WorkspaceMuted}" Margin="0,4,0,8" TextWrapping="Wrap" />
         <DataGrid x:Name="BracketPreviewGrid" Grid.Row="2">
          <DataGrid.Columns>
           <DataGridTextColumn Header="组次" Binding="{Binding Heat}" Width="64" />
@@ -490,7 +847,7 @@
         </WrapPanel>
         <CheckBox x:Name="SingleTeamConfirmed" Visibility="Collapsed" Margin="0,6,0,0"
                   Checked="SingleTeamDecisionChanged" Unchecked="SingleTeamDecisionChanged"/>
-        <TextBlock x:Name="TeamStatus" Margin="0,8" Foreground="#164FC3" TextWrapping="Wrap"/>
+        <TextBlock x:Name="TeamStatus" Margin="0,8" Foreground="#075BB7" TextWrapping="Wrap"/>
        </StackPanel>
        <DataGrid x:Name="TeamEntries" CanUserSortColumns="False" MinColumnWidth="64"><DataGrid.Columns>
         <DataGridTextColumn Header="年龄" Binding="{Binding Age}" Visibility="Collapsed"/>
@@ -526,7 +883,6 @@
          <TextBlock Text="当前赛事数据库" FontSize="16" FontWeight="SemiBold" />
          <TextBlock x:Name="CompetitionDirectoryLabel" Foreground="{StaticResource WorkspaceMuted}" TextTrimming="CharacterEllipsis"
                     ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
-         <TextBlock Text="每场赛事使用独立的 timing.sqlite 与录像目录" Foreground="{StaticResource WorkspaceMuted}" TextWrapping="Wrap" Margin="0,4,0,0" />
         </StackPanel>
        </DockPanel>
       </Border>
@@ -542,7 +898,7 @@
      </StackPanel>
     </ScrollViewer>
    </TabItem>
-  </TabControl><TextBlock Grid.Row="3" x:Name="MessageLabel" TextWrapping="Wrap" Foreground="#865608" Margin="0,10,0,0" />
+  </TabControl><TextBlock Grid.Row="3" x:Name="MessageLabel" TextWrapping="Wrap" Foreground="#914700" Margin="0,10,0,0" />
   </Grid>
  </Grid>
 </Window>

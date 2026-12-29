@@ -26,15 +26,6 @@ public partial class MainWindow
         string title = information.Name.Length > 0 ? information.Name : "未命名赛事";
         CurrentCompetitionLabel.Text = title;
         Title = $"障碍竞速 · {title}" + (hub.DesktopPreview ? " · 离线预览" : "");
-        var items = new[]
-        {
-            information.Date?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
-            information.StartTime?.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture),
-            information.Venue,
-            information.TechnicalDelegate.Length == 0 ? null : $"技术代表 {information.TechnicalDelegate}",
-            information.Weather
-        };
-        OverviewCompetitionMeta.Text = string.Join("  ·  ", items.Where(value => !string.IsNullOrWhiteSpace(value)));
     }
 
     private void SaveCompetitionDetails(object sender, RoutedEventArgs args) => Act(() =>
@@ -84,7 +75,7 @@ public partial class MainWindow
     private CompetitionInformation? PromptForNewCompetition()
     {
         var editor = new CompetitionEditor();
-        var validation = new TextBlock { Foreground = System.Windows.Media.Brushes.DarkRed, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
+        var validation = new TextBlock { Foreground = (System.Windows.Media.Brush)Application.Current.FindResource("StatusError"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
         var cancel = new Button { Content = "取消", IsCancel = true, Style = (Style)FindResource("WorkspaceSecondaryButton") };
         var save = new Button { Content = "创建并打开", IsDefault = true };
         var footer = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };

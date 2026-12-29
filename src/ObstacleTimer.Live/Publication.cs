@@ -8,19 +8,20 @@ namespace ObstacleTimer.Live;
 // operator consent and last acknowledged upload here, outside exported events.
 public sealed class Publication
 {
-    sealed record State(Guid Id, bool Enabled, DateTimeOffset? LastUpload, bool ShowNames=false);
+    sealed record State(Guid Id, bool Enabled, DateTimeOffset? LastUpload, bool ShowNames=false, bool ShowTeams=false);
     readonly string file;
     readonly object gate = new();
     volatile State state;
     public Guid Id => state.Id;
     public bool Enabled => state.Enabled;
     public bool ShowNames => state.ShowNames;
+    public bool ShowTeams => state.ShowNames && state.ShowTeams;
     public void SetShowNames(bool value)
     {
         lock (gate)
         {
             if(value && !state.Enabled) throw new InvalidOperationException("请先开启同步");
-            Save(state with { ShowNames = value });
+            Save(state with { ShowNames = value, ShowTeams = value });
         }
     }
     public DateTimeOffset? LastUpload => state.LastUpload;
@@ -45,7 +46,8 @@ public sealed class Publication
 
     public void SetEnabled(bool enabled,bool? showNames=null)
     {
-        lock (gate) Save(state with { Enabled = enabled, ShowNames = enabled && (showNames ?? state.ShowNames) });
+        lock (gate) Save(state with { Enabled = enabled, ShowNames = enabled && (showNames ?? state.ShowNames),
+            ShowTeams = enabled && (showNames ?? state.ShowTeams) });
     }
 
     internal void Acknowledge(DateTimeOffset time)
