@@ -99,6 +99,16 @@ private enum NativeCapturePhase: Equatable {
     private var observations = Set<AnyCancellable>()
 
     init() {
+        #if DEBUG
+        // Render the layout fixture on the first pass. Otherwise SwiftUI attaches a
+        // simulator capture layer before inspect() replaces it with the test image.
+        if layoutPreview {
+            frameImage = NativeCameraLayoutFixture.image()
+            status = "布局测试图像 · 未开启相机或生成计时"
+            permissionsChecked = true
+            return
+        }
+        #endif
         $finishLine.sink { [weak self] value in
             self?.capture.setFinishLine(value); UserDefaults.standard.set(value, forKey: "native-finish-line")
         }.store(in: &observations)
@@ -262,13 +272,6 @@ private enum NativeCapturePhase: Equatable {
     }
     func inspect() async {
         guard !permissionsChecked else { return }; permissionsChecked = true
-        #if DEBUG
-        if layoutPreview {
-            frameImage = NativeCameraLayoutFixture.image()
-            status = "布局测试图像 · 未开启相机或生成计时"
-            return
-        }
-        #endif
         lifecycle.recover(); Task { await uploader.recover() }
         preparing = true
         let allowed = await AVCaptureDevice.requestAccess(for: .video)
@@ -537,7 +540,7 @@ struct Native120Screen: View {
         let simulate = model.simulateStalledPreview
         let device = standbyDevice
         guard device != nil || simulate else {
-            model.capture.setViewfinder(nil)
+            if !model.layoutPreview { model.capture.setViewfinder(nil) }
             return
         }
         for attempt in 0..<2 {
@@ -601,10 +604,10 @@ struct Native120Screen: View {
             .task(id: "\(standbyDevice?.uniqueID ?? "off")-\(previewRetry)") {
                 await startPreview()
             }
-            .onDisappear { model.capture.setViewfinder(nil) }
+            .onDisappear { if !model.layoutPreview { model.capture.setViewfinder(nil) } }
             .task { await model.inspect() }
             .onReceive(timer) { _ in
-                model.tick()
+                if !model.layoutPreview { model.tick() }
                 if previewFailed && model.previewVisible { previewFailed = false }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
