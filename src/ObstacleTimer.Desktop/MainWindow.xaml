@@ -34,7 +34,7 @@
      <GradientStop Color="#102E50" Offset="1"/>
     </LinearGradientBrush>
    </Border.Background>
-   <Grid>
+   <Grid SizeChanged="NavigationBarSizeChanged">
     <Grid.ColumnDefinitions>
      <ColumnDefinition Width="*" MinWidth="164"/>
      <ColumnDefinition Width="Auto"/>
@@ -174,8 +174,8 @@
       <Button x:Name="AutoQualification" Content="开启自动轮转" Visibility="Collapsed" Click="EnableRotation"/>
       <WrapPanel x:Name="ManualHeatControls">
       <TextBlock Text="新建" VerticalAlignment="Center" Margin="8,0,8,0" />
-      <ComboBox x:Name="HeatPhaseList" Width="132" SelectionChanged="TimingPhaseChanged" AutomationProperties.Name="比赛阶段" />
-      <Grid Width="76">
+      <ComboBox x:Name="HeatPhaseList" Width="120" SelectionChanged="TimingPhaseChanged" AutomationProperties.Name="比赛阶段" />
+      <Grid Width="68">
        <TextBox x:Name="HeatName" AutomationProperties.Name="组号或组名" ToolTip="组号或组名（选填）" />
        <TextBlock Text="组名" IsHitTestVisible="False" Margin="9,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource WorkspaceMuted}">
         <TextBlock.Style>
@@ -188,8 +188,8 @@
       </Grid>
       </WrapPanel>
       <ComboBox x:Name="PrecisionList" Width="80" DisplayMemberPath="Name" AutomationProperties.Name="计时精度" />
-      <ComboBox x:Name="RoundingList" Width="104" DisplayMemberPath="Name" ToolTip="{Binding SelectedItem.Name, RelativeSource={RelativeSource Self}}" AutomationProperties.Name="取整方式" />
-      <CheckBox x:Name="ProfileConfirmed" Content="已核对精度与取整" ToolTip="确认已核对 Timy3 的模式、精度与取整" VerticalAlignment="Center" Margin="4,0,8,0" />
+      <ComboBox x:Name="RoundingList" Width="96" DisplayMemberPath="Name" ToolTip="{Binding SelectedItem.Name, RelativeSource={RelativeSource Self}}" AutomationProperties.Name="取整方式" />
+      <CheckBox x:Name="ProfileConfirmed" Content="精度与取整已核对" ToolTip="确认已核对 Timy3 的模式、精度与取整" VerticalAlignment="Center" Margin="4,0,8,0" />
       <Button x:Name="PrepareButton" Content="准备出发" Click="PrepareGroup"  Padding="8,4" Margin="0,2,4,2" />
      </WrapPanel>
     </Border>

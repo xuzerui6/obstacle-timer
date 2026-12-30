@@ -1065,13 +1065,19 @@ internal static class Program
         var grids=names.Select(Find<DataGrid>).ToArray();
         try
         {
-            foreach(var size in new[]{(1280d,900d),(1120d,780d)})
+            // Hosted Windows runners may clamp a nominal 1280-wide window to a 1024-wide desktop.
+            var client=(FrameworkElement)window.Content;
+            foreach(var size in new[]{(1024d,780d),(1280d,900d),(1120d,780d)})
             {
-                window.Width=size.Item1;window.Height=size.Item2;Settle();
+                window.Width=size.Item1;window.Height=size.Item2;
+                client.Width=size.Item1==1024 ? 1024 : double.NaN;
+                Settle();
                 var nav=Find<ListBox>("WorkspaceNavigation");
                 var items=nav.Items.Cast<ListBoxItem>().ToArray();
-                Check(items.All(item=>item.Content is TextBlock) && nav.ActualWidth<window.ActualWidth*.73 &&
-                    Math.Abs(nav.TranslatePoint(new Point(),window).X+nav.ActualWidth/2-window.ActualWidth/2)<16,
+                double offset=nav.TranslatePoint(new Point(),client).X+(nav.ActualWidth-client.ActualWidth)/2;
+                Console.WriteLine($"NAV requested={size.Item1} window={window.ActualWidth} client={client.ActualWidth} nav={nav.ActualWidth} offset={offset}");
+                Check(items.All(item=>item.Content is TextBlock) && nav.ActualWidth<client.ActualWidth*.73 &&
+                    Math.Abs(offset)<16,
                     $"compact centered text navigation at {size.Item1}");
                 Check(items.Length==8 && items.All(item=>item.IsVisible && Math.Abs(item.TranslatePoint(new Point(),nav).Y)<2
                     && item.TranslatePoint(new Point(),nav).X+item.ActualWidth<=nav.ActualWidth+1

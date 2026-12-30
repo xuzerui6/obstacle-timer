@@ -9,6 +9,19 @@ public partial class MainWindow
     private int draftProject=-1;
     private readonly PreviewStartRow[][] plannedStarts = [[], []];
 
+    private void NavigationBarSizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        // Leave equal space on both sides of the menu for the 164 DIP brand column.
+        if (!args.WidthChanged || WorkspaceNavigation == null) return;
+        foreach (ListBoxItem item in WorkspaceNavigation.Items)
+        {
+            if (args.NewSize.Width < 1060)
+                item.Padding = new Thickness(10, 0, 10, 0);
+            else
+                item.ClearValue(Control.PaddingProperty);
+        }
+    }
+
     private void InitializeWorkspace()
     {
         BracketPreviewGrid.ItemsSource = new[]
