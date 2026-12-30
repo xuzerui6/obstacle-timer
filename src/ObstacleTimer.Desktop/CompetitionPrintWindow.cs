@@ -24,7 +24,7 @@ public partial class MainWindow
                     var r=q.Run;
                     string group=d.Seeds.Length>0?d.Seeds.Contains(r.Athlete.Id)?"晋级":"未晋级":
                         !RoundsClosed(d)?"暂列":q.Status==QualificationStatus.CutoffTie?"待裁定":"待确认";
-                    long gap=Score(r)-Score(table[0].Run);
+                    long gap=r.State==RunState.Dnf?0:Score(r)-Score(table[0].Run);
                     lines.Add(new(people[r.Athlete.Id],group,q.Rank.ToString(),
                         QualificationPlace.Display(q.First),QualificationPlace.Display(q.Second),QualificationPlace.Display(r),
                         gap==0?"—":"+"+r.Profile!.Display(gap),table.Count(p=>p.Rank==q.Rank)>1?"*":""));

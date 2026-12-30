@@ -68,7 +68,24 @@ struct NativeClockMap: Codable {
                 return a.id < b.id
             }
         }
-        return Array((winners.sorted { $0.t4 < $1.t4 } + recent).suffix(120))
+        let old = winners.sorted { $0.t4 < $1.t4 }
+        if old.count + recent.count <= 120 { return old + recent }
+        // A recovery burst must not evict the long baseline. Retain all
+        // inputs used by make(): bucket winners, best five and local support.
+        let ranked = recent.sorted { a, b in
+            if a.rtt != b.rtt { return a.rtt < b.rtt }
+            if a.t4 != b.t4 { return a.t4 < b.t4 }
+            return a.id < b.id
+        }
+        var ids = Set(ranked.prefix(5).map { $0.id })
+        var seen = Set<Int64>()
+        for s in ranked where seen.insert((now - s.t4) / 2_000_000).inserted {
+            ids.insert(s.id)
+        }
+        for s in recent.reversed().filter({ Double(now - $0.t4) <= NativeClockPrecision.supportAge && $0.rtt <= NativeClockPrecision.maxRtt }).prefix(3) {
+            ids.insert(s.id)
+        }
+        return old + recent.filter { ids.contains($0.id) }
     }
 
     static func make(session: String, samples: [NativeSyncSample], now: Int64, epoch: String? = nil) -> NativeClockMap? {
@@ -131,9 +148,9 @@ enum NativeProbeSchedule {
     static func delayNs(timed: Bool, recovering: Bool, ageUs: Double?) -> UInt64 {
         guard timed else { return recovering ? 100_000_000 : 125_000_000 }
         if recovering || (ageUs ?? Double.infinity) >= NativeClockPrecision.supportAge / 5 {
-            return 57_000_000
+            return 43_000_000
         }
-        return 105_000_000
+        return 67_000_000
     }
 }
 

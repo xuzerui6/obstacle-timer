@@ -77,6 +77,34 @@ struct NativeQueueEntry: Codable, Equatable {
     private var usbTransport: URLSession?
     private var lastUsbCheckUs: Int64 = 0
     private var credentials: NativeCredentials?
+    var onCameraCommand: ((String, String, String) -> String?)?
+    private var lastCameraStamp: Int64 = 0
+    private func cameraCommand(_ command: [String: Any]) {
+        guard connected, let ws = socket, let id = command["id"] as? String,
+              let session = command["sessionId"] as? String, session == sessionID,
+              let heat = command["heatId"] as? String,
+              let action = command["action"] as? String,
+              let stamp = command["stamp"] as? Int64, stamp > lastCameraStamp else { return }
+        lastCameraStamp = stamp
+        let now = monoUs()
+        var error = "指令过期或组次已切换"
+        if stamp > 0, stamp <= now, now - stamp <= 8_000_000,
+           let handler = onCameraCommand, let current = currentHeat,
+           current.id == heat, current.sessionId == session, current.state != "closed" {
+            error = handler(action, heat, command["captureId"] as? String ?? "") ?? ""
+        }
+        let reply = ["id": id, "sessionId": session, "error": error]
+        if let bytes = try? JSONSerialization.data(withJSONObject: ["type": "cameraReply", "data": reply]) {
+            ws.send(.string(String(decoding: bytes, as: UTF8.self))) { _ in }
+        }
+        lastStatusUs = 0
+        Task { await self.reportNativeStatus() }
+    }
+    var onPreviewSignal: (([String: Any]) -> Void)?
+    func sendPreview(_ data: [String: Any]) {
+        guard let ws = socket, let bytes = try? JSONSerialization.data(withJSONObject: ["type":"previewSignal", "data":data]) else { return }
+        ws.send(.string(String(decoding: bytes, as: UTF8.self))) { _ in }
+    }
     private var socket: URLSessionWebSocketTask?
     private var receiving: Task<Void, Never>?, maintenance: Task<Void, Never>?, burst: Task<Void, Never>?
     private var polling: Task<Void, Never>?, evidenceTimer: Task<Void, Never>?
@@ -160,7 +188,8 @@ struct NativeQueueEntry: Codable, Equatable {
         maintenance = Task { [weak self] in
             while !Task.isCancelled {
                 let recovering = self?.readiness == .slowLink || self?.readiness == .poorMap || self?.awaitingTiming == true
-                let timed = self?.archive != nil && self?.archive?.invalidFromClientUs == nil && self?.recordingOrderOnly == false
+                let preparingTimedHeat = self?.currentHeat?.orderOnly == false && self?.currentHeat?.state != "closed" && self?.archive == nil
+                let timed = preparingTimedHeat || (self?.archive != nil && self?.archive?.invalidFromClientUs == nil && self?.recordingOrderOnly == false)
                 let age = self?.lastQualifiedSample.map { Double(monoUs()) - NativeClockPrecision.mid($0) }
                 try? await Task.sleep(nanoseconds: NativeProbeSchedule.delayNs(timed: timed, recovering: recovering, ageUs: age))
                 guard let self, !Task.isCancelled else { return }
@@ -339,6 +368,10 @@ struct NativeQueueEntry: Codable, Equatable {
         let data = try JSONSerialization.data(withJSONObject: body)
         defer { updateReadiness(now: monoUs()) }
         switch envelope.type {
+        case "cameraCommand":
+            if let command = body as? [String: Any] { cameraCommand(command) }
+        case "previewSignal":
+            if let signal = body as? [String: Any] { onPreviewSignal?(signal) }
         case "state":
             let state = try decoder.decode(NativeState.self, from: data)
             if let usb = credentials?.usb, usb.sessionId != state.sessionId {
@@ -561,6 +594,7 @@ struct NativeQueueEntry: Codable, Equatable {
             if map.jitterUs.isFinite, map.jitterUs >= 0 { sync["jitterUs"] = map.jitterUs }
         }
         var body: [String: Any] = ["sessionId": sessionID, "sync": sync]
+        if onCameraCommand != nil { body["cameraStamp"] = now }
         if let uploadQueue, let data = try? JSONEncoder().encode(uploadQueue),
            let queue = try? JSONSerialization.jsonObject(with: data) { body["queue"] = queue }
         return try JSONSerialization.data(withJSONObject: ["type": "nativeStatus", "data": body])

@@ -32,11 +32,31 @@ function fixture(size,small=true){
 }
 const click=text=>page.getByRole('button',{name:text,exact:true}).click({timeout:2500})
 try{
+ for(const [n,main,groups] of [[5,4,1],[9,8,1],[11,8,2],[23,16,4]]){
+  snapshot=fixture(main,false)
+  const f=snapshot.flights[0],direct=main-2*groups
+  f.results=[{title:'资格赛 · 晋级已确认',columns:['排名','号码','状态'],rows:Array.from({length:n},(_,i)=>[String(i+1),String(i+1),'已晋级'])}]
+  f.matches=Array.from({length:groups},(_,i)=>({
+    title:'QHR 资格淘汰轮 第'+(i+1)+'组 · 待出发',columns:['名次','号码','状态'],
+    rows:[direct+i+1,main-i,main+i+1,main+2*groups-i].filter(x=>x<=n).map(x=>['—',String(x),'待出发'])
+  }))
+  await page.goto('http://localhost/')
+  await click('对阵图')
+  await click('轮次对阵')
+  await click('全图')
+  assert.equal(await page.locator('.pkColumn').count(),Math.log2(main))
+  const first=page.locator('.pkColumn').first()
+  assert.equal(await first.locator('.pkRunner').count(),n)
+  assert.equal(await first.locator('.pkCard').first().locator('.pkRunner').count(),direct)
+  console.log('PASS QHR',n,'direct',direct,'groups',groups)
+ }
  for(const size of [8,16,32]){
   snapshot=fixture(size,size!==8)
   await page.goto('http://localhost/')
-  await click('晋级树')
-  await click('对阵树')
+  assert.equal(await page.locator('.brand svg path').count(),2)
+  assert.equal(await page.locator('.brand svg path').last().getAttribute('fill'),'#FFCF45')
+  await click('对阵图')
+  await click('轮次对阵')
   await page.locator('.champion').waitFor({timeout:3500})
   assert.equal(await page.locator('.consolation').count(),size===8?0:1)
   if(size!==8)assert.deepEqual(await page.locator('.consolation .pkRunner span').allTextContents(),['第5名','第6名','第7名','第8名'])
@@ -50,7 +70,7 @@ try{
   await page.locator('.favorite').click({timeout:3500})
   assert.equal(await page.locator('.pkTrace div button').count(),Math.log2(size))
   await click('取消关注')
-  await click('对阵树')
+  await click('轮次对阵')
   await click('全图')
   assert.equal(await page.locator('.pkColumn').count(),Math.log2(size)-1)
   for(const width of [320,375,430,844]){
@@ -70,10 +90,10 @@ try{
    f.starts.push({title:m.title.split(' · ')[0],rows:m.rows.map(([rank,id],i)=>[String(i+1),id])})
  }
  await page.goto('http://localhost/')
- await click('晋级树')
+ await click('对阵图')
  await page.locator('.raceHeat').waitFor({timeout:3000})
- assert.equal(await page.locator('.raceLine strong').first().innerText(),'测试选手')
- assert.equal(await page.locator('.raceLine span').first().innerText(),'1 → 1 → 1')
+ assert.equal(await page.locator('.raceLine .person').first().innerText(),'测试选手')
+ assert.equal(await page.locator('.raceLine > span:not(.identity)').first().innerText(),'1 → 1 → 1')
  await page.screenshot({path:join(tmpdir(),'ot-heats.png')})
  await click('小决赛')
  assert.equal(await page.locator('.raceLine em').first().innerText(),'5')
@@ -82,7 +102,7 @@ try{
  await page.setViewportSize({width:320,height:812})
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
  await click('跟随现场')
- await click('对阵树')
+ await click('轮次对阵')
  await click('全图')
  assert.equal(await page.locator('.pkColumn').count(),3)
  console.log('PASS FIS heat view, names, ranks, small final, all rounds, bracket')

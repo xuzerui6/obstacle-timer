@@ -1,3 +1,4 @@
+using Disclosure = ObstacleTimer.Live.LiveHost.Disclosure;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
@@ -388,8 +389,12 @@ public sealed partial class TimingHub : IAsyncDisposable
             ValidatePhoneBinding(device);
             if (Engine.OnlinePhone != null && Engine.OnlinePhone != device) throw new DomainException("只允许一台终点手机在线");
         }
-        using var socket = await ctx.WebSockets.AcceptWebSocketAsync();
-        var peer = new PhoneSocket(socket,ctx.Items.ContainsKey(typeof(UsbConnectionLease)));
+        bool wired = ctx.Items.ContainsKey(typeof(UsbConnectionLease));
+        using var socket = wired && !Simulation
+            ? await ctx.WebSockets.AcceptWebSocketAsync(new WebSocketAcceptContext { KeepAliveInterval = TimeSpan.FromMilliseconds(4) })
+            : await ctx.WebSockets.AcceptWebSocketAsync();
+        using var timing = wired && !Simulation ? new UsbTimingScope() : null;
+        var peer = new PhoneSocket(socket,wired);
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted, lifetime.Token);
         using var abortOnCancel = cancel.Token.Register(peer.Abort);
         PhoneSocket? old;
@@ -410,29 +415,32 @@ public sealed partial class TimingHub : IAsyncDisposable
             var buffer = new byte[16384];
             while (socket.State == WebSocketState.Open)
             {
-                using var body = new MemoryStream(); WebSocketReceiveResult received;
+                using var body = new MemoryStream(); WebSocketReceiveResult received; long receivedUs;
                 do
                 {
                     received = await socket.ReceiveAsync(buffer, cancel.Token);
+                    receivedUs = Wire.NowUs();
                     if (received.MessageType == WebSocketMessageType.Close) return;
                     if (received.MessageType != WebSocketMessageType.Text || body.Length + received.Count > 65536) throw new DomainException("消息过大或类型无效");
                     body.Write(buffer, 0, received.Count);
                 } while (!received.EndOfMessage);
                 CheckRequestLease(ctx);
-                long receivedUs = Wire.NowUs();
                 try
                 {
-                    using var doc = JsonDocument.Parse(body.ToArray());
+                    using var doc = JsonDocument.Parse(body.GetBuffer().AsMemory(0,checked((int)body.Length)));
                     string type = doc.RootElement.GetProperty("type").GetString()!;
                     var data = doc.RootElement.GetProperty("data");
                     if (type == "sync")
                     {
-                        string id=data.GetProperty("id").GetString()!;long t1=data.GetProperty("t1").GetInt64(),t3=Wire.NowUs();
+                        string id=data.GetProperty("id").GetString()!;long t1=data.GetProperty("t1").GetInt64();
                         string? epoch = data.TryGetProperty("clockEpoch", out var epochValue) ? epochValue.GetString() : null;
                         if (epoch != null && !SafeId(epoch)) throw new DomainException("时钟分段标识无效");
-                        string proof = epoch == null ? SyncProof(device,id,t1,receivedUs,t3) :
-                            NativeSyncProof(Engine.SessionId,device,epoch,id,t1,receivedUs,t3);
-                        await peer.Send(Wire.Pack("sync",new{id,t1,t2=receivedUs,t3,sessionId=Engine.SessionId,clockEpoch=epoch,proof}),cancel.Token);
+                        // Exclude time queued behind state/clock messages from the measured round trip.
+                        await peer.SendSync(t3 => {
+                            string proof = epoch == null ? SyncProof(device,id,t1,receivedUs,t3) :
+                                NativeSyncProof(Engine.SessionId,device,epoch,id,t1,receivedUs,t3);
+                            return Wire.Pack("sync",new{id,t1,t2=receivedUs,t3,sessionId=Engine.SessionId,clockEpoch=epoch,proof});
+                        },cancel.Token);
                     }
                     else if (type == "recordingReady")
                     {
@@ -443,6 +451,7 @@ public sealed partial class TimingHub : IAsyncDisposable
                     }
                     else if (type == "recordingStatus")
                         Mutate("recordingStatus", () => { Engine.RecordingUpdate(data.Deserialize<RecordingStatus>(Wire.Json)!, device); return true; });
+                    else if (type == "cameraReply") ReceiveCameraReply(data, device, peer);
                     else if (type == "nativeStatus") ReceiveNativeStatus(data, device, peer, receivedUs);
                     else if(type=="visionStatus")ReceiveVisionDiagnostic(data,device);
                     else if(type=="previewSignal")await ForwardPreview(data,device);
@@ -672,16 +681,18 @@ public sealed partial class TimingHub : IAsyncDisposable
     public ObstacleTimer.Live.Publication Publication => publication ??= new(DataDirectory);
     public async Task StartCloud(string key,bool? names=null)
     {
+        if(Simulation)throw new InvalidOperationException("模拟模式仅供本机预览");
         var local=await ResultsUrl();
         lock(gate)
         {
             if(stopping)throw new InvalidOperationException("赛事正在关闭");
             if(Cloud!=null)return;
             var host=board!.Result;
-            var previous=host.ShowNames;
-            host.ShowNames=names??Publication.ShowNames;
+            var previous=host.PublicFields;
+            host.PublicFields=(names??Publication.ShowTeams) ? Disclosure.NamesAndTeams :
+                names==null && Publication.ShowNames ? Disclosure.Names : Disclosure.Numbers;
             try { Cloud=new(local,key,publication:Publication,showNames:names); }
-            catch { host.ShowNames=previous; throw; }
+            catch { host.PublicFields=previous; throw; }
         }
     }
     public void ShowCloudNames(bool value)
@@ -690,14 +701,14 @@ public sealed partial class TimingHub : IAsyncDisposable
         {
             if(stopping || Cloud==null)throw new InvalidOperationException("同步未开启");
             Publication.SetShowNames(value);
-            board!.Result.ShowNames=value;
+            board!.Result.PublicFields=value ? Disclosure.NamesAndTeams : Disclosure.Numbers;
             Cloud.Retry();
         }
     }
     public Task StopCloud()
     {
         Publication.SetEnabled(false);
-        if(board?.IsCompletedSuccessfully==true)board.Result.ShowNames=false;
+        if(board?.IsCompletedSuccessfully==true)board.Result.PublicFields=Disclosure.Numbers;
         return DisconnectCloud();
     }
     private async Task DisconnectCloud()
@@ -744,7 +755,11 @@ public sealed partial class TimingHub : IAsyncDisposable
         private readonly SemaphoreSlim sendGate = new(1);
         public void Abort() => socket.Abort();
         private long lastStateSequence;
-        public async Task Send(string message, CancellationToken cancel, long? sequence = null)
+        public Task Send(string message, CancellationToken cancel, long? sequence = null) =>
+            SendCore(message, null, cancel, sequence);
+        public Task SendSync(Func<long,string> reply, CancellationToken cancel) =>
+            SendCore(null, reply, cancel, null);
+        private async Task SendCore(string? message, Func<long,string>? reply, CancellationToken cancel, long? sequence)
         {
             try
             {
@@ -757,7 +772,7 @@ public sealed partial class TimingHub : IAsyncDisposable
                         lastStateSequence = next;
                     }
                     if (socket.State == WebSocketState.Open)
-                        await socket.SendAsync(Encoding.UTF8.GetBytes(message), WebSocketMessageType.Text, true, cancel);
+                        await socket.SendAsync(Encoding.UTF8.GetBytes(reply == null ? message! : reply(Wire.NowUs())), WebSocketMessageType.Text, true, cancel);
                 }
                 finally { sendGate.Release(); }
             }

@@ -11,7 +11,7 @@ public partial class MainWindow
 {
     private Division[] flights=[];
     private Division? Flight => flights.FirstOrDefault(d=>d.Name==FieldFlight.SelectedItem as string);
-    private string? activeFlightHeat, replayedHeat;
+    private string? activeFlightHeat;
     private bool syncingFlight;
     private int quota=16;
     private bool smallFinal;
@@ -181,7 +181,7 @@ public partial class MainWindow
             syncingFlight=false;
             if (running!=null || active?.Phase==HeatPhase.MixedTeam) selectedHeat=active!.Id;
             else if (first && active==null) selectedHeat=Flight?.Matches.LastOrDefault()?.HeatId??Flight?.Qualifiers.LastOrDefault();
-            if (previous!=null && flights.Any(f=>f.Matches.Any(m=>m.HeatId==previous && m.Order.Length>0)))
+            if (!OverviewTab.IsSelected && previous!=null && flights.Any(f=>f.Matches.Any(m=>m.HeatId==previous && m.Order.Length>0)))
                 WorkspaceTabs.SelectedItem=FieldTab;
         }
         if (Flight is not {} d) return;
@@ -192,9 +192,8 @@ public partial class MainWindow
             previewFormat=(size,countForDraw,d.Seeds.Length>0);
             BracketTitle.Text=(d.Seeds.Length==0?"推荐 · ":"已确认 · ")+Division.Describe(size,countForDraw);
             BracketPreviewGrid.ItemsSource=size==0 ? Array.Empty<PreviewBracketRow>() :
-                Division.UsesQhr(size)?new[]{new PreviewBracketRow(1,3,4,5,size==6?6:null)}:
-                Division.Bracket(size).Select((r,i)=>new PreviewBracketRow(i+1,r[0],r[1],
-                    r[2]<=countForDraw?r[2]:null,r[3]<=countForDraw?r[3]:null)).ToArray();
+                Division.FirstRound(size).Select((r,i)=>new PreviewBracketRow(i+1,r[0],r[1],
+                    r[2]<=countForDraw?r[2]:null,r.Length>3 && r[3]<=countForDraw?r[3]:null)).ToArray();
         }
         UpdateBracket();
         FlightBar.Visibility=PlanningProject.SelectedIndex==2?Visibility.Collapsed:Visibility.Visible;
@@ -230,7 +229,7 @@ public partial class MainWindow
         FlightStatus.ToolTip=current && d.Paused?"暂停期间仍保留硬件信号":null;
         FlightStart.Content=pk?"进入 PK 赛":current?"继续本组":"开始资格赛";
         FlightStart.IsEnabled=(active==null || running==d) && (pk?d.Next!=null:done<d.Starts.Length);
-        PauseRotation.Visibility=current?Visibility.Visible:Visibility.Collapsed;
+        PauseRotation.Visibility=scheduled && current?Visibility.Visible:Visibility.Collapsed;
         PauseRotation.Content=d.Paused?"恢复轮转":"暂停轮转";
         ReviewSeeds.Content=pk?"PK 晋级对阵树":"核对晋级与编排";
         FlightStatus.Text=pk ? d.Next is {} m ? $"{m.Label}　"+string.Join("　",m.Ids.Select(Person)):"比赛完成，点击「PK 晋级对阵树」查看最终排名"
@@ -264,6 +263,7 @@ public partial class MainWindow
     private void StartFlight(object sender,RoutedEventArgs args) => Act(()=>
     {
         if (Flight is not {} d) return;
+        detailedTiming=false;
         selectedHeat=hub.StartFlight(d.Name,new TimingProfile(((PrecisionChoice)PrecisionList.SelectedItem).Unit,
             ((RoundingChoice)RoundingList.SelectedItem).Mode,ProfileConfirmed.IsChecked==true));
         WorkspaceTabs.SelectedItem=FieldTab;
@@ -284,7 +284,7 @@ public partial class MainWindow
         { MessageBox.Show(this,"请完成本小项全部资格赛后再确认晋级。"); return; }
         var options=d.Options(table.Length);
         if(options.Length==0)
-        { MessageBox.Show(this,$"{d.Name} 仅有 {table.Length} 人取得有效成绩，暂不生成对阵，请交赛事方裁定。"); return; }
+        { MessageBox.Show(this,$"{d.Name} 仅有 {table.Length} 人符合晋级条件，暂不生成对阵，请交赛事方裁定。"); return; }
         int size=options[0];
         var order=table.ToList();
         var list=new ListBox { FontSize=16 };
@@ -294,11 +294,7 @@ public partial class MainWindow
         panel.Children.Add(bar);
         var header=new StackPanel { Margin=new Thickness(0,0,0,12) };
         DockPanel.SetDock(header,Dock.Top);
-        header.Children.Add(new TextBlock {Text=$"{d.Name} · 有效成绩 {table.Length} 人",FontSize=20,FontWeight=FontWeights.Bold});
-        var selector=new ComboBox {FontSize=16,Margin=new Thickness(0,10,0,6),
-            ItemsSource=options.Select((n,i)=>(i==0?"推荐　":"备选　")+Division.Describe(n,table.Length)).ToArray(),
-            SelectedIndex=0, Visibility=options.Length>1?Visibility.Visible:Visibility.Collapsed};
-        header.Children.Add(selector);
+        header.Children.Add(new TextBlock {Text=$"{d.Name} · 可编排 {table.Length} 人 · 上限 {d.Quota} 人",FontSize=20,FontWeight=FontWeights.Bold});
         var detail=new TextBlock {FontSize=15,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,0)};
         header.Children.Add(detail);
         panel.Children.Add(header);
@@ -316,25 +312,20 @@ public partial class MainWindow
             {
                 bool qhr=Division.UsesQhr(size);
                 int places=Math.Min(table.Length,size);
-                var heats=qhr?Array.Empty<int[]>():Division.Bracket(size);
-                detail.Text=(options.Length==1?"推荐 · "+Division.Describe(size,table.Length)+"　":"")+
-                    (qhr?"计时资格赛后加赛一场 QHR，前两名晋级。":
-                    size==4?"按决赛过线顺序排名。":
-                    "首轮各组人数　"+string.Join(" / ",heats.Select(h=>h.Count(n=>n<=places)))+"　每组前两名晋级。"+
-                    (size==16 && places<12?"两人组仍须比赛并确认名次。":""));
-                string Route(int i)=>i>=places?"未晋级":qhr?(i<2?"直通决赛":"参加 QHR"):
-                    size==4?"决赛":$"第 {Array.FindIndex(heats,h=>h.Contains(i+1))+1} 组";
-                list.ItemsSource=order.Select((p,i)=>$"{i+1}　{Route(i)}　原第 {p.Rank} 名　{p.Run.Athlete.Bib}　{p.Run.Athlete.Name}　{p.Run.Athlete.Team}　{p.Run.Profile!.Display(p.Run.ElapsedUs!.Value)} 秒"+(d.TwoRuns?$"　第一轮 {QualificationPlace.Display(p.First)}　第二轮 {QualificationPlace.Display(p.Second)}":"")).ToArray();
+                var heats=Division.FirstRound(size);
+                detail.Text=Division.Describe(size,table.Length)+(qhr?" · 各组前两名按原种子回填":"");
+                string Route(int i)=>i>=places?"未晋级":qhr && i<Division.Direct(size)?"直通主签表":
+                    size==4?"决赛":$"{(qhr?"QHR ":"")}第 {Array.FindIndex(heats,h=>h.Contains(i+1))+1} 组";
+                list.ItemsSource=order.Select((p,i)=>$"{i+1}　{Route(i)}　原第 {p.Rank} 名　{p.Run.Athlete.Bib}　{p.Run.Athlete.Name}　{p.Run.Athlete.Team}　{QualificationPlace.Display(p.Run)}"+(d.TwoRuns?$"　第一轮 {QualificationPlace.Display(p.First)}　第二轮 {QualificationPlace.Display(p.Second)}":"")).ToArray();
             }
-            selector.SelectionChanged+=(_,_)=>{if(selector.SelectedIndex>=0){size=options[selector.SelectedIndex];Render();}};
             void Move(int diff)
             {
                 int i=list.SelectedIndex,j=i+diff;
-                if (i<0||j<0||j>=order.Count) return;
+                if (i<0||j<0||j>=order.Count || order[i].Rank!=order[j].Rank) return;
                 (order[i],order[j])=(order[j],order[i]); Render(); list.SelectedIndex=j; list.ScrollIntoView(list.SelectedItem);
             }
             Render();
-            Add("上移",()=>Move(-1)); Add("下移",()=>Move(1));
+            Add("同名次上移",()=>Move(-1)); Add("同名次下移",()=>Move(1));
             Add("确认并生成对阵树",()=>
             {
                 if (order.GroupBy(p=>p.Rank).Any(g=>g.Count()>1 && g.Key<=size) &&
@@ -405,9 +396,9 @@ public partial class MainWindow
             {
                 var a=p.Run.Athlete;
                 int seed=Array.IndexOf(d.Seeds,a.Id);
-                Row(d.Name,d.TwoRuns?"资格赛最佳":"资格赛",p.Rank.ToString(),a.Bib,a.Name,a.Team,p.Run.Profile!.Display(p.Run.ElapsedUs!.Value),seed<0?"":(seed+1).ToString(),"");
+                Row(d.Name,d.TwoRuns?"资格赛最佳":"资格赛",p.Rank.ToString(),a.Bib,a.Name,a.Team,QualificationPlace.Display(p.Run),seed<0?"":(seed+1).ToString(),"");
             }
-            if(!d.TwoRuns) foreach (var r in runs.Where(r=>r.HeatId!=null && d.Qualifiers.Contains(r.HeatId) && RaceEngine.RankOf(r,[])==null))
+            if(!d.TwoRuns) foreach (var r in runs.Where(r=>r.HeatId!=null && d.Qualifiers.Contains(r.HeatId) && !table.Any(p=>p.Run.Id==r.Id) && RaceEngine.RankOf(r,[])==null))
                 Row(d.Name,"资格赛",StateName(r.State),r.Athlete.Bib,r.Athlete.Name,r.Athlete.Team,"","","");
             foreach (var m in d.Matches.OrderBy(m=>m.IsSmallFinal))
                 for (int i=0;i<m.Order.Length;i++)

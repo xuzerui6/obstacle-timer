@@ -11,10 +11,12 @@ public sealed class LiveRaceClock(bool smoothDisplay=false)
     private readonly HashSet<string> stopped = [];
     private readonly Dictionary<string, long> deviceTimes = [];
     private readonly HashSet<string> clockFaults = [];
+    public bool IsAdvancing { get; private set; }
     public const long StaleAfterUs = 3_000_000;
 
     public (string Text, string Status) Read(Heat? heat, string sessionId, long nowUs, DeviceClockReading? deviceClock = null,bool deviceOnline=true)
     {
+        IsAdvancing=false;
         if (heat == null) return ("00:00.00", "等待创建组次");
         if (heat.Start == null) return ("00:00.00", heat.State == HeatState.Closed ? "本组已结束" : "等待 Timy3 起跑");
         if (heat.SessionId != sessionId) return ("—", "历史组次");
@@ -50,8 +52,9 @@ public sealed class LiveRaceClock(bool smoothDisplay=false)
             if(!projected.Running||projected.DeviceUs==null)return(frozen,projected.Status);
             elapsed=Math.Max(0,projected.DeviceUs.Value-heat.Start.DeviceTimeUs);
         }
+        IsAdvancing=true;
         latest[key] = elapsed;
-        return (Format(elapsed), smoothDisplay?"Timy3 起跑基准 · 平滑显示（估算）":"Timy3 设备走时 · 按 USB 数据更新");
+        return (Format(elapsed), smoothDisplay?"估算走时":"Timy3 设备走时");
     }
 
     public static string FormatDeviceTime(long us) => string.Create(CultureInfo.InvariantCulture,

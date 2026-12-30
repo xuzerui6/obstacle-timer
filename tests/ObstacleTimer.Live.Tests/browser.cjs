@@ -14,7 +14,7 @@ async function main(){
  const put=(table,id,value)=>db.prepare('INSERT OR REPLACE INTO '+table+' VALUES (?,?)').run(id,JSON.stringify(value))
  put('competition_information','current',{name:'Test <b>Example</b>'})
  put('competition_information','divisions',[{name:'A',quota:16,starts:['a'],originalStarts:['a'],qualifiers:['h']}])
- const athlete={id:'a',name:'PRIVATE_NAME',bib:'007',team:'PRIVATE_TEAM'}
+ const athlete={id:'a',name:'PUBLIC_NAME',bib:'007',team:'PUBLIC_TEAM'}
  put('athletes','a',athlete)
  put('heats','h',{id:'h',phase:'qualification',state:'running',runIds:['r']})
  const record=(state,t)=>put('runs','r',{id:'r',athlete,heatId:'h',state,timingMethod:'timy-device',
@@ -32,7 +32,9 @@ async function main(){
   await page.locator('nav button').nth(2).click()
   assert.equal(await page.locator('h1 b').count(),0)
   const body=()=>page.locator('body').innerText()
-  assert.doesNotMatch(await body(),/PRIVATE|32.00/)
+  assert.match(await body(),/PUBLIC_NAME/)
+  assert.match(await body(),/PUBLIC_TEAM/)
+  assert.doesNotMatch(await body(),/PRIVATE|32\.00/)
   const expectTime=t=>page.waitForFunction(t=>document.querySelector('#page').innerText.includes(t),t,{timeout:5000})
   db.exec('BEGIN IMMEDIATE')
   record('confirmed',32123456)
@@ -41,6 +43,7 @@ async function main(){
   const start=Date.now()
   db.exec('COMMIT')
   await expectTime('32.12')
+  assert.doesNotMatch(JSON.stringify(await (await fetch(url+'snapshot')).json()),/PRIVATE/)
   console.log('first visible after commit',Date.now()-start,'ms')
   record('confirmed',31017890)
   await expectTime('31.01')
