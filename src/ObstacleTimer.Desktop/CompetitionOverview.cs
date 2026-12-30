@@ -62,10 +62,10 @@ public static class CompetitionOverview
         bool consolation=info.SmallFinal || divisions.Any(d=>d.SmallFinal);
         var stages=new List<(string Label,int Size)> { (two?"资格赛 1":"资格赛",0) };
         if(two) stages.Add(("资格赛 2",-1));
+        if(divisions.Any(d=>d.Matches.Any(m=>Division.UsesQhr(m.Size)))) stages.Add(("QHR",5));
         if(include32) stages.Add(("1/8 决赛",32));
         stages.Add(("1/4 决赛",16));
         stages.Add(("半决赛",8));
-        if(divisions.Any(d=>d.Matches.Any(m=>Division.UsesQhr(m.Size)))) stages.Add(("QHR",5));
         if(consolation) stages.Add(("小决赛",3));
         stages.Add(("决赛",4));
 
@@ -103,7 +103,7 @@ public static class CompetitionOverview
                 }
                 var table=QualificationPlace.Calculate(slots.OfType<Heat>(),d.Qualifiers.SelectMany(id=>byHeat[id]),d.Quota,d);
                 string action=table.Length<3?"待裁定":table.Any(p=>p.Status==QualificationStatus.CutoffTie)?"晋级线并列":"待确认晋级";
-                return Row(Review,action,$"有效 {table.Length} 人",OverviewTarget.Standings);
+                return Row(Review,action,$"可编排 {table.Length} 人",OverviewTarget.Standings);
             }
 
             int format=d.Matches.FirstOrDefault()?.Size??0;
@@ -121,7 +121,7 @@ public static class CompetitionOverview
                 {
                     3 => d.SmallFinal && format>=8 ? 1 : 0,
                     4 => 1,
-                    5 => Division.UsesQhr(format)?1:0,
+                    5 => Division.QhrGroups(format),
                     _ => size<=format?size/4:0
                 };
                 if(total==0) continue;

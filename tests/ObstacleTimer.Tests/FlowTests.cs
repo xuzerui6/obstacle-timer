@@ -131,11 +131,11 @@ internal static class FlowTests
                 var table=QualificationPlace.Calculate(engine.Heats.Where(h=>d.Qualifiers.Contains(h.Id)),engine.Runs,d.Quota,d);
                 check(engine.ActiveHeat==null && table.Length==n && table.All(p=>p.Run.ElapsedUs==scores[p.Run.Athlete.Id]*1000000L) &&
                     table.Select(p=>p.Run.ElapsedUs).SequenceEqual(table.Select(p=>p.Run.ElapsedUs).Order()),"timed ranking "+d.Name);
-                int size=n switch {3 or 5=>4,6 or 7 or 8 or 11=>8,12 or 14 or 20=>16,_=>throw new Exception("unexpected roster size")};
+                int size=n switch {3=>4,5 or 6 or 11=>n,7 or 8=>8,12 or 14 or 20=>16,_=>throw new Exception("unexpected roster size")};
                 var seeds=table.Take(size).Select(p=>p.Run.Athlete.Id).ToArray();
                 engine.OnlinePhone="test";
                 timer.SeedDivision(d.Name,seeds,table.Select(p=>p.Fingerprint).ToArray());
-                check(d.Matches[0].Size==size && d.Matches.SelectMany(m=>m.Ids).Order().SequenceEqual(seeds.Order()),"seed field "+d.Name);
+                check(d.Matches[0].Size==size && d.Matches.SelectMany(m=>m.Ids).Order().SequenceEqual(seeds.Skip(Division.UsesQhr(size)?Division.Direct(size):0).Order()),"seed field "+d.Name);
                 int played=0;
                 while(d.Next is {} match)
                 {
@@ -148,7 +148,7 @@ internal static class FlowTests
                     played++;
                 }
                 var final=d.Standings(table,engine.Runs);
-                check(engine.ActiveHeat==null && played==size/2-1 && final.Length==n &&
+                check(engine.ActiveHeat==null && played==Division.MainSize(size)/2-1+Division.QhrGroups(size) && final.Length==n &&
                     final.Select(p=>p.Rank).SequenceEqual(Enumerable.Range(1,n).Cast<int?>()) &&
                     final.Select(p=>p.AthleteId).Order().SequenceEqual(ids.Order()) &&
                     final.Take(4).Select(p=>p.AthleteId).SequenceEqual(d.Matches.Last().Order) &&
@@ -158,7 +158,8 @@ internal static class FlowTests
                 heats+=played;
             }
             // Without small finals: bracket counts in 甲男、甲女、乙男、乙女、丙男、丙女 order.
-            int expectedHeats=snowboard ? 3+3+1+1+3+7 : 3+1+1+0+7+7;
+            int expectedHeats=engine.Divisions.Sum(x=>x.OriginalStarts.Length switch
+                { <3=>0, <=4=>1, <=6=>2, <=8=>3, <=10=>4, 11=>5, _=>7 });
             check(starts==roster.Length*(snowboard?2:1) && ranked==roster.Length && heats==expectedHeats,
                 $"roster totals starts={starts} heats={heats} ranks={ranked}");
         }
@@ -440,21 +441,42 @@ internal static class FlowTests
             Leg(1).State=RunState.Dnf;
             Leg(5).State=RunState.Dns;
             check(Board().Length==5 && Board().Single(p=>p.Run.Athlete.Id=="a2").Run==Leg(6),"valid second run counts after DNF and no finishers excluded");
+            Leg(4).State=RunState.Dnf;
+            check(Board().Last().Run.State==RunState.Dnf && Board().Length==5,"two DNF retained once");
+            Leg(0).State=RunState.Dsq;
+            check(Board().All(p=>p.Run.Athlete.Id!="a1"),"DSQ excluded even with other valid leg");
         }
         finally { sbx.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
-        foreach(int n in new[]{0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,20,31,32,33})
+        foreach(int limit in new[]{16,32})
+        foreach(int n in Enumerable.Range(0,35))
         foreach(bool consolation in new[]{true,false})
         {
-            var d=new Division{Quota=32,SmallFinal=consolation};
+            var d=new Division{Quota=limit,SmallFinal=consolation};
             int[] choices=d.Options(n);
-            check(choices.SequenceEqual(n switch {<3=>Array.Empty<int>(),<=4=>[4],5=>[4,5],<=8=>[8],<=11=>[8,16],<32=>[16],_=>[32]}),"recommended format "+n);
+            int count=Math.Min(n,limit);
+            int expected=count switch {<3=>0,<=4=>4,<=6=>count,<=8=>8,<=11=>count,<=16=>16,<=23=>count,_=>32};
+            check(choices.SequenceEqual(expected==0?Array.Empty<int>():[expected]) &&
+                d.Places(n)==(count<3?0:count),$"custom draw {limit}/{n}");
             foreach(int format in choices)
             {
-                var division=new Division{Quota=32,SmallFinal=consolation};
+                var division=new Division{Quota=limit,SmallFinal=consolation};
                 var table=Enumerable.Range(1,n).Select(i=>new QualificationPlace(new RaceRun{
                     Athlete=new Athlete("id"+i,i.ToString(),"选手"+i,"单位")},i,QualificationStatus.Qualified)).ToArray();
                 var selected=table.Take(format).Select(p=>p.Run.Athlete.Id).ToArray();
                 division.Seed(selected,table,format);
+                if(Division.UsesQhr(format))
+                {
+                    int main=count<=6?4:count<=11?8:16;
+                    int groups=(count-main+1)/2;
+                    check(division.Matches.Count==groups && division.Matches.SelectMany(m=>m.Ids).Order()
+                        .SequenceEqual(selected.Skip(main-2*groups).Order()),"QHR coverage "+n);
+                    if(count==11) check(division.Matches[0].Ids.SequenceEqual(["id5","id8","id9"]) &&
+                        division.Matches[1].Ids.SequenceEqual(["id6","id7","id10","id11"]),"11 QHR vests");
+                    foreach(var heat in division.Matches.ToArray()) division.Advance(heat.Ids.Reverse().ToArray());
+                    var field=selected.Where(id=>!division.Matches.Take(groups).Any(m=>m.Order.Skip(2).Contains(id))).ToArray();
+                    check(division.Matches.Skip(groups).SelectMany(m=>m.Ids).SequenceEqual(
+                        Division.Bracket(main).SelectMany(row=>row.Select(pos=>field[pos-1]))),"QHR reseed "+n);
+                }
                 while(division.Next is {} m)
                 {
                     if(m.Ids.Length is <2 or >4) throw new Exception("wrong heat size");
@@ -483,6 +505,14 @@ internal static class FlowTests
                 engine.AutoFinish();
             }
             var table=QualificationPlace.Calculate(engine.Heats,engine.Runs,d.Quota,d);
+            if(count==5)
+            {
+                var runs=d.Qualifiers.Select(id=>engine.Members(engine.GetHeat(id)).Single()).ToArray();
+                runs[0].State=RunState.Dnf; runs[1].State=RunState.Dns; runs[2].State=RunState.Dsq;
+                var eligible=QualificationPlace.Calculate(engine.Heats,engine.Runs,d.Quota,d);
+                check(eligible.Select(p=>p.Run.Athlete.Id).SequenceEqual(["q3","q4","q0"]),"retain DNF after times, exclude DNS and DSQ");
+                foreach(var r in runs) r.State=RunState.Confirmed;
+            }
             reject(()=>d.Seed(ids[..^1],table,5),"cannot omit a QHR athlete");
             if(count==5) d.Seed(ids,table,5);
             else { d.Seeds=ids; d.Matches=[new Match(6,1,ids[2..])]; } // Legacy saved six-person QHR.
@@ -524,6 +554,19 @@ internal static class FlowTests
             }
             var table=QualificationPlace.Calculate(engine.Heats,engine.Runs,quota);
             check(engine.ActiveHeat==null && table.Length==quota && table.Select(p=>p.Run.Athlete.Id).SequenceEqual(d.Starts),"rotated "+quota+" starts and ranked");
+            if(quota==32)
+            {
+                var original=table.Skip(15).Select(p=>p.Run).ToArray();
+                foreach(var r in original) r.State=RunState.Dnf;
+                var tied=QualificationPlace.Calculate(engine.Heats,engine.Runs,16,d);
+                check(tied.Length==32 && tied.Skip(15).All(p=>p.Status==QualificationStatus.CutoffTie && p.Rank==16),
+                    "DNF cutoff waits for jury order");
+                var draw=new Division{Quota=16};
+                var chosen=d.Starts.Take(15).Append(d.Starts.Last()).ToArray();
+                draw.Seed(chosen,tied);
+                check(draw.Seeds.SequenceEqual(chosen) && draw.Matches.Count==4,"DNF tie can fill last seat");
+                foreach(var r in original) r.State=RunState.Confirmed;
+            }
             d.Seed(d.Starts,table);
             check(d.Matches.SelectMany(m=>m.Ids).ToHashSet().SetEquals(d.Starts),"each qualified athlete appears once");
             engine.OnlinePhone="phone";

@@ -342,16 +342,20 @@ public sealed class BracketWindow : Window
             ResizeChart();
             return;
         }
-        if(Division.UsesQhr(format))
+        if(format is 5 or 6)
         {
             DrawQhr(competition,d,format,people,standings,results,RankNumber);
             return;
         }
-        int entrants=Math.Min(format,count);
+        int draw=format;
+        int entrants=Math.Min(draw,count);
+        int extra=Division.QhrGroups(draw);
+        format=Division.MainSize(draw);
+        int shift=extra>0?1:0;
         bool smallFinal=d.SmallFinal && format>=8;
         var template = Division.Bracket(format);
         int rounds = format switch {32=>4,16=>3,8=>2,_=>1};
-        int total = format / 2 - (smallFinal ? 0 : 1);
+        int total = extra + format / 2 - (smallFinal ? 0 : 1);
         bool preview = d.Seeds.Length == 0;
         int completed = d.Matches.Count(m=>m.Order.Length>0);
         var active=d.Next;
@@ -359,7 +363,7 @@ public sealed class BracketWindow : Window
         if(active!=null) locate.Visibility=Visibility.Visible;
         Title = $"{d.Name} · {entrants} 人 PK 晋级对阵树";
         chart.Children.Clear();
-        chart.Width = Pad*2 + (rounds+(format<=8?1:0))*(Card+Gap)-Gap;
+        chart.Width = Pad*2 + (shift+rounds+(format<=8?1:0))*(Card+Gap)-Gap;
         double middle = Head + template.Length*Step/2;
         double finalGap = smallFinal ? (format==8 ? Step/2 : 81) : 0;
         double summaryTop = format<=8?Head:middle + finalGap + 81;
@@ -376,10 +380,40 @@ public sealed class BracketWindow : Window
         }
         double Center(int level,int index) => Head + ((index+0.5)*(1<<level))*Step;
         Match? Find(int size,int index) => d.Matches.FirstOrDefault(m=>m.Size==size && m.Number==index+1);
+        if(extra>0)
+        {
+            Box(Pad,65,Card,28,active?.Size==draw?Blue:Navy,null,4);
+            Label($"QHR · 前 {Division.Direct(draw)} 名直通 · 各组取 2 人",Pad+9,69,Card-10,"#FFFFFF",true,14);
+            var groups=Division.FirstRound(draw);
+            for(int i=0;i<extra;i++)
+            {
+                var heat=Find(draw,i);
+                bool current=heat!=null && heat==active, done=heat?.Order.Length>0;
+                double center=Head+(i+0.5)*template.Length*Step/extra,top=center-63;
+                if(current) activeCenter=new Point(Pad+Card/2,center);
+                Box(Pad,top,Card,126,current?Blue:"#F5F8FC",current?Blue:"#CBDAE8",6);
+                Label($"第 {i+1} 组    {(done?"已确认":current?"当前组":preview?"预排":"待比赛")}",
+                    Pad+10,top+4,Card-12,current?"#FFFFFF":done?Green:Navy,true);
+                for(int row=0;row<groups[i].Length;row++)
+                {
+                    int seed=groups[i][row];
+                    var id=heat==null?null:(done?heat.Order:heat.Ids)[row];
+                    var person=id==null?null:people[id];
+                    double y=top+27+24*row;
+                    Box(Pad+2,y,Card-4,23,done && row<2?"#E0F5EC":"#FFFFFF");
+                    VestRank(Pad+6,y+1,id==null?row:Array.IndexOf(heat!.Ids,id),id==null?seed.ToString():RankNumber(id),person);
+                    Label(person?.Name??$"第 {seed} 名",Pad+50,y+2,102,Navy,true);
+                    Label(person?.Team??"",Pad+155,y+2,84,Muted,false,12);
+                    var run=id==null?null:results[(heat?.HeatId,id)].FirstOrDefault();
+                    if(done) Label(run is {Placement:null,IsTerminal:true}?run.State.ToString().ToUpperInvariant():(row+1).ToString(),
+                        Pad+245,y+2,38,Green,true,12);
+                }
+            }
+        }
         for (int level=0;level<rounds;level++)
         {
             int size = format >> level;
-            double x = Pad + level*(Card+Gap);
+            double x = Pad + (level+shift)*(Card+Gap);
             string heading = size switch {32=>"1/8 决赛",16=>"1/4 决赛",8=>"半决赛",_=>"最终决赛"};
             bool twoFinals = size == 4 && smallFinal;
             int heats=twoFinals?2:size/4;
@@ -442,7 +476,12 @@ public sealed class BracketWindow : Window
                         id = (done?match.Order:match.Ids)[row];
                         vest = Array.IndexOf(match.Ids,id);
                     }
-                    else if (level==0) placeholder = $"资格赛第 {template[i][row]} 名";
+                    else if (level==0)
+                    {
+                        int slot=template[i][row];
+                        if(extra>0 && slot>Division.Direct(draw)) placeholder=$"QHR 回填第 {slot} 席";
+                        else { id=d.Seeds.ElementAtOrDefault(slot-1); placeholder=$"资格赛第 {slot} 名"; }
+                    }
                     else
                     {
                         int feeder = (twoFinals ? 0 : i*2)+row/2;
@@ -454,7 +493,7 @@ public sealed class BracketWindow : Window
                     bool advanced = done && size>4 && row<2;
                     bool consolation = done && size==8 && smallFinal && row>=2;
                     Box(x+2,y,Card-4,23,advanced?"#E0F5EC":consolation?"#FFF0DA":"#FFFFFF");
-                    if (match!=null || level==0)
+                    if (match!=null || level==0 && (extra==0 || template[i][row]<=Division.Direct(draw)))
                         VestRank(x+6,y+1,vest,id==null?template[i][row].ToString():RankNumber(id),id==null?null:people[id]);
                     else if(id!=null)
                         Label(RankNumber(id),x+16,y+2,30,Muted,true);

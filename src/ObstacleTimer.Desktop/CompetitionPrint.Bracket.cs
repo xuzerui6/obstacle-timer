@@ -9,9 +9,10 @@ public sealed partial class CompetitionPrint
     {
         if(d.Matches.Count==0)return;
         var ranks=qualifying.ToDictionary(p=>p.Run.Athlete.Id,p=>p.Rank);
-        int size=d.Matches[0].Size;
-        bool qhr=Division.UsesQhr(size);
-        int columns=size switch{32=>4,16=>3,_=>2};
+        int format=d.Matches[0].Size;
+        int size=Division.MainSize(format);
+        bool qhr=Division.UsesQhr(format);
+        int columns=(size switch{32=>4,16=>3,_=>2})+(qhr && size>4?1:0);
         int width=1200/columns,box=width-26;
         const int height=1260;
         var svg=new StringBuilder("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1200 1470' style='width:100%;height:224mm;font:17px Arial,Microsoft YaHei'>");
@@ -52,7 +53,7 @@ public sealed partial class CompetitionPrint
                 }
             }
         }
-        if(qhr)
+        if(qhr && size==4)
         {
             Card(0,360,"资格赛直通",null,d.Seeds.Take(2).ToArray());
             Card(0,800,"QHR 资格淘汰轮",d.Matches[0]);
@@ -61,7 +62,13 @@ public sealed partial class CompetitionPrint
         }
         else
         {
-            for(int level=0,n=size;n>=4;n/=2,level++)
+            if(qhr)
+            {
+                Text(3,22,"QHR · 前 "+Division.Direct(format)+" 名直通",box,true);
+                foreach(var m in d.Matches.Where(m=>m.Size==format))
+                    Card(0,56+height*(2*m.Number-1)/(2*Division.QhrGroups(format)),m.Label,m);
+            }
+            for(int level=qhr?1:0,n=size;n>=4;n/=2,level++)
             {
                 int count=n/4;
                 int x=level*width+3;

@@ -142,7 +142,7 @@ public partial class MainWindow
     private static string StageName(Match match) => match.Size switch
     {
         4 => match.IsSmallFinal ? "小决赛" : "决赛",
-        5 or 6 => "QHR 资格淘汰轮",
+        int n when Division.UsesQhr(n) => "QHR 资格淘汰轮",
         _ => $"{match.Size} 进 {match.Size / 2}"
     };
 

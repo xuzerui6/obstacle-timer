@@ -558,7 +558,7 @@ public partial class MainWindow : Window
         int qualified = standings.Count(p => p.Status == QualificationStatus.Qualified);
         int tied = standings.Count(p => p.Status == QualificationStatus.CutoffTie);
         if (division?.Seeds.Length>0) { qualified=division.Seeds.Length; tied=0; }
-        QualificationSummary.Text = (division==null?"":division.Name+" · ")+(pending?$"有效成绩 {standings.Length} 人 · 待赛事方裁定":interim?$"暂列 {standings.Length} 人":$"有效成绩 {standings.Length} 人 · {(division!=null && division.Seeds.Length==0?"预计晋级":"当前晋级")} {qualified} 人") +
+        QualificationSummary.Text = (division==null?"":division.Name+" · ")+(pending?$"可编排 {standings.Length} 人 · 待赛事方裁定":interim?$"暂列 {standings.Length} 人":$"可编排 {standings.Length} 人 · {(division!=null && division.Seeds.Length==0?"预计晋级":"当前晋级")} {qualified} 人") +
             (division!=null && !interim && !pending?" · "+Division.Describe(division.Format(standings.Length),standings.Length):"") +
             (tied > 0 ? $" · {tied} 人并列争夺 {quota - qualified} 个名额，待裁定" : "");
 
@@ -570,7 +570,8 @@ public partial class MainWindow : Window
             Team=standings[i].Run.Athlete.Team,
             FisCode=standings[i].Run.Athlete.FisCode,
             Year=standings[i].Run.Athlete.BirthYear?.ToString()??"",
-            Gap=i==0?"—":"+"+new TimingProfile(Math.Min(standings[0].Run.Profile!.UnitUs,standings[i].Run.Profile!.UnitUs)).Display(row.SortUs-rows[0].SortUs),
+            Time=QualificationPlace.Display(standings[i].Run),
+            Gap=i==0 || standings[i].Run.State==RunState.Dnf?"—":"+"+new TimingProfile(Math.Min(standings[0].Run.Profile!.UnitUs,standings[i].Run.Profile!.UnitUs)).Display(row.SortUs-rows[0].SortUs),
             Advancement = pending?"待裁定":interim?"暂列":division?.Seeds.Length>0 ? (division.Seeds.Contains(standings[i].Run.Athlete.Id)?"晋级":"未晋级") : standings[i].Status switch
             {
                 QualificationStatus.Qualified => "晋级",

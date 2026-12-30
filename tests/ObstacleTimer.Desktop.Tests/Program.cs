@@ -47,11 +47,11 @@ internal static class Program
             if(Environment.GetEnvironmentVariable("TEST_FIS_PRINT")=="1")
                 SaveReport(sb?"单板打印样张":"双板打印样张",html,output);
         }
-        foreach(int n in new[]{2,3,4,5,6,7,8,9,10,11,12,14,20})
-        foreach(int choice in new Division{Quota=16}.Options(n).DefaultIfEmpty(0))
+        foreach(int n in new[]{2,3,4,5,6,7,8,9,10,11,12,14,20,23,24})
+        foreach(int choice in new Division{Quota=n>=23?32:16}.Options(n).DefaultIfEmpty(0))
         {
             var people=Enumerable.Range(1,n).Select(i=>new Athlete("id"+i,i.ToString("000"),"选手"+i,"吉林省青少年冬季运动训练中心障碍追逐代表队")).ToArray();
-            var division=new Division{Name="甲组男子",Quota=16,SmallFinal=true};
+            var division=new Division{Name="甲组男子",Quota=n>=23?32:16,SmallFinal=true};
             var view=new BracketWindow{Left=-10000,Top=-10000,ShowInTaskbar=false};
             view.Display("编排测试",division,people,[],[],n);
             view.Show();Pump();
@@ -359,13 +359,13 @@ internal static class Program
         try
         {
             window.Show();Pump();
-            Check(d.Seeds.Length==0 && ((TextBlock)window.FindName("QualificationSummary")).Text.Contains("预计晋级 4"),"five athletes recommend top four before approval");
+            Check(d.Seeds.Length==0 && ((TextBlock)window.FindName("QualificationSummary")).Text.Contains("预计晋级 5"),"five athletes advance before QHR approval");
             window.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(()=>
             {
                 var dialog=window.OwnedWindows.Cast<Window>().Single(w=>w.Title.StartsWith("核对晋级"));
-                var combo=Descendants<ComboBox>(dialog).Single();
-                Check(combo.SelectedIndex==0 && combo.Items.Count==2,"default final and optional QHR");
-                combo.SelectedIndex=1;
+                Check(Descendants<ListBox>(dialog).Single().Items.Cast<string>().Count(s=>s.Contains("直通主签表"))==2 &&
+                    Descendants<ListBox>(dialog).Single().Items.Cast<string>().Count(s=>s.Contains("QHR 第 1 组"))==3,
+                    "automatic QHR routes all five athletes");
                 Descendants<Button>(dialog).Single(b=>Equals(b.Content,"确认并生成对阵树")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             }));
             ((Button)window.FindName("ReviewSeeds")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();

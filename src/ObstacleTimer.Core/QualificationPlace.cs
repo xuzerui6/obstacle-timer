@@ -15,7 +15,7 @@ public sealed record QualificationPlace(RaceRun Run, int Rank, QualificationStat
     public static string Display(RaceRun? r) => Time(r) is long t ? r!.Profile!.Display(t) :
         r?.State switch {RunState.Dnf=>"DNF",RunState.Dns=>"DNS",RunState.Dsq=>"DSQ",RunState.Cancelled=>"取消",_=>"—"};
 
-    private static QualificationPlace[] BestOfTwo(Division d, IEnumerable<RaceRun> source,int places)
+    private static QualificationPlace[] BestOfTwo(Division d, IEnumerable<RaceRun> source,int places,HashSet<string> excluded)
     {
         var byHeat=source.ToDictionary(r=>r.HeatId!);
         int n=d.OriginalStarts.Length;
@@ -34,7 +34,7 @@ public sealed record QualificationPlace(RaceRun Run, int Rank, QualificationStat
             var other=first?b:a;
             return new {First=a,Second=b,Best=first?a:b,Score=first?t1:t2,Total=t1+t2,
                 Missing=other?.State==RunState.Dnf?0:1,Start=i};
-        }).Where(p=>p.Score.HasValue);
+        }).Where(p=>p.Score.HasValue && !excluded.Contains(p.Best!.Athlete.Id));
         bool complete=d.Qualifiers.Count==2*n && byHeat.Count==2*n && byHeat.Values.All(r=>r.IsTerminal);
         var result=new List<QualificationPlace>();
         var ordered=pairs.OrderBy(p=>p.Score).ThenBy(p=>p.Total??long.MaxValue)
@@ -53,14 +53,38 @@ public sealed record QualificationPlace(RaceRun Run, int Rank, QualificationStat
     public static QualificationPlace[] Calculate(IEnumerable<Heat> heats, IEnumerable<RaceRun> runs, int places, Division? division=null)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(places);
-        var ids = heats.Where(h => !h.Deleted && h.Phase == HeatPhase.Qualification)
-            .Select(h => h.Id).ToHashSet();
+        var slots = heats.Where(h => !h.Deleted && h.Phase == HeatPhase.Qualification &&
+            (division==null || division.Qualifiers.Contains(h.Id))).ToArray();
+        var ids = slots.Select(h => h.Id).ToHashSet();
+        var entries = runs.Where(r=>r.HeatId!=null && ids.Contains(r.HeatId)).ToArray();
+        bool closed=division!=null && slots.Length==division.Starts.Length && entries.Length==slots.Length &&
+            slots.All(h=>h.State==HeatState.Closed) && entries.All(r=>r.IsTerminal);
+        // Keep the historical timed-only classification for previously locked draws.
+        bool custom=division is {Seeds.Length:0} or {CustomDraw:true};
+        var excluded=entries.Where(r=>custom && r.State==RunState.Dsq)
+            .Select(r=>r.Athlete.Id).ToHashSet();
+        QualificationPlace[] AddDnf(List<QualificationPlace> rows)
+        {
+            if(!closed || division==null || !custom) return rows.ToArray();
+            var ranked=rows.Select(p=>p.Run.Athlete.Id).ToHashSet();
+            var byHeat=entries.ToDictionary(r=>r.HeatId!);
+            var dnfs=division.Qualifiers.Where(byHeat.ContainsKey).Select(id=>byHeat[id])
+                .Where(r=>!ranked.Contains(r.Athlete.Id) && !excluded.Contains(r.Athlete.Id))
+                .GroupBy(r=>r.Athlete.Id).Where(g=>g.Any(r=>r.State==RunState.Dnf) &&
+                    g.All(r=>r.State is RunState.Dnf or RunState.Dns)).ToArray();
+            int rank=rows.Count+1;
+            var status=rank>places?QualificationStatus.Outside:
+                rows.Count+dnfs.Length>places?QualificationStatus.CutoffTie:QualificationStatus.Qualified;
+            foreach(var g in dnfs)
+                rows.Add(new(g.First(r=>r.State==RunState.Dnf),rank,status)
+                    {First=division.TwoRuns?g.First():null,Second=division.TwoRuns?g.Last():null});
+            return rows.ToArray();
+        }
         if (division?.TwoRuns==true)
         {
-            ids.IntersectWith(division.Qualifiers);
-            return BestOfTwo(division,runs.Where(r=>r.HeatId!=null && ids.Contains(r.HeatId)),places);
+            return AddDnf(BestOfTwo(division,entries,places,excluded).ToList());
         }
-        var scores = runs.Where(r => r.HeatId != null && ids.Contains(r.HeatId)
+        var scores = entries.Where(r => !excluded.Contains(r.Athlete.Id)
                 && r.TimingMethod == "timy-device" && RaceEngine.RankOf(r, []) != null)
             .Select(r => (Run: r, Score: r.Profile!.Round(r.ElapsedUs!.Value)))
             .OrderBy(x => x.Score)
@@ -76,6 +100,6 @@ public sealed record QualificationPlace(RaceRun Run, int Rank, QualificationStat
             foreach (var entry in group)
                 result.Add(new(entry.Run, rank, status));
         }
-        return result.ToArray();
+        return AddDnf(result);
     }
 }

@@ -105,14 +105,17 @@ function bracket(f,page){
   }
   const panels=f.matches
   if(!panels.length){page.append(node('section','确认晋级名单后显示对阵图','empty'));return}
-  const size=Number(panels[0].title.match(/^(32|16|8)进/)?.[1])
-  const qhr=panels[0].title.startsWith('QHR')
+  const qualifiers=panels.filter(p=>p.title.startsWith('QHR'))
+  const qhr=qualifiers.length>0
   const rounds=[]
+  let size=Number(panels.find(p=>/^(32|16|8)进/.test(p.title))?.title.match(/^(32|16|8)进/)?.[1])||0
   if(qhr){
+    const competing=new Set(qualifiers.flatMap(p=>p.rows.map(row=>row[1])))
     const direct=f.results.find(p=>p.title.startsWith('资格赛'))?.rows
-      .filter(r=>r.at(-1)==='已晋级'&&!panels[0].rows.some(x=>x[1]===r[1]))
+      .filter(r=>r.at(-1)==='已晋级'&&!competing.has(r[1]))
       .map(r=>['—',r[1],'直通'])||[]
-    rounds.push({title:'资格淘汰轮',cards:[{title:'资格赛直通',rows:direct},panels[0]]})
+    size ||= direct.length+2*qualifiers.length
+    rounds.push({title:'资格淘汰轮',cards:[{title:'资格赛直通',rows:direct},...qualifiers]})
   }
   for(let n=size;n>=8;n/=2){
     const cards=panels.filter(p=>p.title.startsWith(n+'进'))
@@ -179,14 +182,14 @@ function bracket(f,page){
   }
   const paths=new Map()
   const nameOf=(p,i,r)=>p&&p===small?'小决赛':p?.title==='资格赛直通'?'资格赛直通':
-    p?.title.startsWith('QHR')?'争夺两席':r===last?(small?'大决赛':'决赛'):'第 '+(i+1)+' 组'
+    p?.title.startsWith('QHR')?'QHR 第 '+i+' 组':r===last?(small?'大决赛':'决赛'):'第 '+(i+1)+' 组'
   function locate(p,i,r){
     if(!p)return
     for(const [place,bib,status] of p.rows){
       if(!track||!matches(bib))continue
       if(!paths.has(bib))paths.set(bib,[])
       const name=nameOf(p,i,r)
-      paths.get(bib).push({r,text:(r===last||qhr?name:rounds[r].title+' '+name)+(place!=='—'?' · 第'+place+'名':status==='直通'?'':' · '+status)})
+      paths.get(bib).push({r,text:(r===last||qhr&&r===0?name:rounds[r].title+' '+name)+(place!=='—'?' · 第'+place+'名':status==='直通'?'':' · '+status)})
     }
   }
   rounds.forEach(({cards},r)=>cards.forEach((p,i)=>locate(p,i,r)))
@@ -218,7 +221,7 @@ function bracket(f,page){
     trace.append(clear)
     page.append(trace)
   }else{
-    page.append(node('div',small?'半决赛前两名进大决赛，后两名进小决赛':qhr?'资格赛前两名直通，淘汰轮前两名晋级':size?'每组前两名晋级 · 点选手追踪':'直接决赛 · 点选手追踪','pkHint'))
+    page.append(node('div',small?'半决赛前两名进大决赛，后两名进小决赛':qhr?'QHR 各组前两名按种子顺序回填':size?'每组前两名晋级 · 点选手追踪':'直接决赛 · 点选手追踪','pkHint'))
   }
   if(heatView){
     const starts=new Map(f.starts.map(p=>[p.title,p.rows]))
@@ -272,10 +275,10 @@ function bracket(f,page){
     const active=p&&p===pending
     if(active)box.classList.add('racing')
     const header=node('div',nameOf(p,i,r),'pkTitle')
-    header.append(node('span',direct?'前两名':done?'已确认':p?.title.split(' · ').at(-1)||'待晋级'))
+    header.append(node('span',direct?p.rows.length+' 人':done?'已确认':p?.title.split(' · ').at(-1)||'待晋级'))
     box.append(header)
     if(!p){
-      for(let k=0;k<2;k++)box.append(node('div',qhr?(k?'淘汰轮前两名':'资格赛前两名'):'上轮第 '+(2*i+k+1)+' 组前两名','pkWaiting'))
+      for(let k=0;k<2;k++)box.append(node('div',qhr&&r===1?(k?'按原种子回填':'等待 QHR 确认'):'上轮第 '+(2*i+k+1)+' 组前两名','pkWaiting'))
       return box
     }
     for(const [place,bib,status] of p.rows){
@@ -305,10 +308,10 @@ function bracket(f,page){
         else group.classList.add('single')
       }else{
         const target=rounds[chosen+1]
-        const title=chosen+1===last?(small?'大决赛':'决赛'):target.title+' 第 '+(i/2+1)+' 组'
+        const title=qhr&&chosen===0?target.title+' · 种子回填':chosen+1===last?(small?'大决赛':'决赛'):target.title+' 第 '+(i/2+1)+' 组'
         const next=node('button',null,'pkNext')
         const ids=pair.flatMap(p=>p?.rows.filter(x=>['晋级','直通'].includes(x[2])).map(x=>x[1]+' 号')||[])
-        next.append(node('strong','↓  '+title+'  ›'),node('span',ids.length?ids.join(' · '):'等待两组晋级选手'))
+        next.append(node('strong','↓  '+title+'  ›'),node('span',ids.length?ids.join(' · '):qhr&&chosen===0?'等待 QHR 确认':'等待两组晋级选手'))
         next.onclick=()=>{roundChoice=chosen+1;render()}
         group.append(next)
         if(chosen+1===last&&small){

@@ -74,7 +74,7 @@
    <StackPanel x:Name="SeedPanel" Orientation="Horizontal" Visibility="Collapsed" Margin="0,0,14,4">
     <CheckBox x:Name="ReverseField" Content="第二轮逆序出发" ToolTip="单板两轮取最佳。开启后，各小项第二轮按第一轮出发顺序全组逆序。"/>
    </StackPanel>
-   <ComboBox x:Name="QuotaField" Width="182" SelectedIndex="0" ToolTip="每个小项按有效成绩人数推荐，满 32 人时按此上限编排"><ComboBoxItem Content="最多晋级 16 人"/><ComboBoxItem Content="最多晋级 32 人"/></ComboBox>
+   <ComboBox x:Name="QuotaField" Width="182" SelectedIndex="0" ToolTip="自定义赛制，按上限取种子并自动编排 QHR。保留 DNF，排除 DNS 和 DSQ"><ComboBoxItem Content="最多晋级 16 人"/><ComboBoxItem Content="最多晋级 32 人"/></ComboBox>
    <CheckBox x:Name="SmallFinalField" Content="启用小决赛（第 5–8 名）" IsChecked="False"
              Margin="14,0,0,0" VerticalAlignment="Center" />
   </WrapPanel>

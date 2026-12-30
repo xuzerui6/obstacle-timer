@@ -32,6 +32,24 @@ function fixture(size,small=true){
 }
 const click=text=>page.getByRole('button',{name:text,exact:true}).click({timeout:2500})
 try{
+ for(const [n,main,groups] of [[5,4,1],[9,8,1],[11,8,2],[23,16,4]]){
+  snapshot=fixture(main,false)
+  const f=snapshot.flights[0],direct=main-2*groups
+  f.results=[{title:'资格赛 · 晋级已确认',columns:['排名','号码','状态'],rows:Array.from({length:n},(_,i)=>[String(i+1),String(i+1),'已晋级'])}]
+  f.matches=Array.from({length:groups},(_,i)=>({
+    title:'QHR 资格淘汰轮 第'+(i+1)+'组 · 待出发',columns:['名次','号码','状态'],
+    rows:[direct+i+1,main-i,main+i+1,main+2*groups-i].filter(x=>x<=n).map(x=>['—',String(x),'待出发'])
+  }))
+  await page.goto('http://localhost/')
+  await click('对阵图')
+  await click('轮次对阵')
+  await click('全图')
+  assert.equal(await page.locator('.pkColumn').count(),Math.log2(main))
+  const first=page.locator('.pkColumn').first()
+  assert.equal(await first.locator('.pkRunner').count(),n)
+  assert.equal(await first.locator('.pkCard').first().locator('.pkRunner').count(),direct)
+  console.log('PASS QHR',n,'direct',direct,'groups',groups)
+ }
  for(const size of [8,16,32]){
   snapshot=fixture(size,size!==8)
   await page.goto('http://localhost/')

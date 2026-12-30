@@ -16,6 +16,7 @@ public sealed class Division
         ? $"第{index/OriginalStarts.Length+1}轮 第{index%OriginalStarts.Length+1}位" : (index+1).ToString();
     public string[] Starts { get; set; } = [];
     public int Quota { get; set; }
+    public bool CustomDraw { get; set; }
     public bool SmallFinal { get; set; }
     public List<string> Qualifiers { get; set; } = [];
     public string[] Seeds { get; set; } = [];
@@ -34,25 +35,32 @@ public sealed class Division
         _ => throw new DomainException("请选择 4、8、16 或 32 人签表")
     };
 
-    public static bool UsesQhr(int count) => count is 5 or 6;
+    // The first match size pins the format of existing draws.
+    public static bool UsesQhr(int n) => n is 5 or 6 or (>=9 and <=11) or (>=17 and <=23);
+    public static int MainSize(int n) => UsesQhr(n) ? (n<8 ? 4 : n<16 ? 8 : 16) : n;
+    public static int QhrGroups(int n) => (n-MainSize(n)+1)/2;
+    public static int Direct(int n) => MainSize(n)-2*QhrGroups(n);
 
-    // Keep the event quota as a preference. Saved matches pin the chosen format.
-    public int Recommend(int count) => count switch
+    public static int[][] FirstRound(int format)
+    {
+        if(!UsesQhr(format)) return Bracket(format);
+        int direct=Direct(format), size=MainSize(format), groups=QhrGroups(format);
+        // Red and blue ascend, green and yellow descend. Odd fields leave heat 1 short.
+        return Enumerable.Range(1,groups).Select(i=>
+            new[]{direct+i,size+1-i,size+i,size+2*groups+1-i}.Where(seed=>seed<=format).ToArray()).ToArray();
+    }
+
+    public int Recommend(int count) => Math.Min(count,Quota==32?32:16) switch
     {
         <3 => 0,
-        <=5 => 4,
-        <=11 => 8,
-        <32 => 16,
-        _ => Quota
+        <=4 => 4,
+        int n when UsesQhr(n) => n,
+        <=8 => 8,
+        <=16 => 16,
+        _ => 32
     };
 
-    public int[] Options(int count) => count switch
-    {
-        <3 => [],
-        5 => [4,5],
-        >=9 and <=11 => [8,16],
-        _ => [Recommend(count)]
-    };
+    public int[] Options(int count) => count<3 ? [] : [Recommend(count)];
 
     public int Format(int count) => Matches.FirstOrDefault()?.Size ?? Recommend(count);
     public int Places(int count) => Seeds.Length>0 ? Seeds.Length : Math.Min(count,Recommend(count));
@@ -60,7 +68,7 @@ public sealed class Division
     {
         0 => "不足 3 人，待赛事方裁定",
         4 => count>4?"前 4 名直接决赛":$"{count} 人直接决赛",
-        5 or 6 => $"QHR · 前两名直通决赛，其余 {count-2} 人争两席",
+        int n when UsesQhr(n) => $"QHR {QhrGroups(n)} 组 · {Direct(n)} 人直通，{n-Direct(n)} 人争 {2*QhrGroups(n)} 席 · {MainSize(n)} 人签表",
         _ => count<size?$"{size} 人签表 · {count} 人参赛，{size-count} 个空位":$"前 {size} 名进入 {size} 人签表"
     };
 
@@ -72,13 +80,11 @@ public sealed class Division
         if (Seeds.Length != 0 || ids.Length != required || ids.Distinct().Count() != required ||
             ids.Except(table.Select(p => p.Run.Athlete.Id)).Any())
             throw new DomainException($"需确认 {required} 名不同的有效选手，不能重复编排");
-        if(UsesQhr(size))
-        {
-            Seeds=ids.ToArray();
-            Matches=[new Match(required,1,Seeds[2..])];
-            return;
-        }
-        var template = Bracket(size);
+        var ranks=table.ToDictionary(p=>p.Run.Athlete.Id,p=>p.Rank);
+        if(!ids.Select(id=>ranks[id]).SequenceEqual(table.Take(required).Select(p=>p.Rank)))
+            throw new DomainException("请按计时排名晋级，仅同名次选手可调整种子顺序");
+        var template = FirstRound(size);
+        CustomDraw=true;
         Seeds = ids.ToArray();
         Matches = template.Select((row,i) => new Match(size,i+1,row.Where(n=>n<=required).Select(n => Seeds[n-1]).ToArray())).ToList();
     }
@@ -104,12 +110,9 @@ public sealed class Division
         foreach (var final in Matches.Where(m => m.Size == 4).OrderBy(m => m.IsSmallFinal))
             for (int i=0;i<final.Order.Length;i++) Add(final,i);
 
-        if(UsesQhr(Matches[0].Size))
-        {
-            var qhr=Matches.Single(m=>UsesQhr(m.Size));
-            for(int i=2;i<qhr.Order.Length;i++) Add(qhr,i);
-        }
-        else foreach (var round in Matches.Where(m => m.Size > (SmallFinal ? 8 : 4)).GroupBy(m => m.Size).OrderBy(g => g.Key))
+        // QHR eliminations follow all main rounds, including a possible small final.
+        foreach (var round in Matches.Where(m => UsesQhr(m.Size) || m.Size > (SmallFinal ? 8 : 4))
+                     .GroupBy(m => m.Size).OrderBy(g => g.Key))
             for (int i=2;i<4;i++)
                 // Equal qualifying times use the seed order confirmed by the organiser.
                 foreach (var m in round.Where(m=>m.Order.Length>i).OrderBy(m => qualification.GetValueOrDefault(m.Order[i],int.MaxValue))
@@ -137,8 +140,10 @@ public sealed class Division
         if (Next != null || m.Size == 4) return;
         if(UsesQhr(m.Size))
         {
-            var finalists=Seeds.Take(2).Concat(Seeds.Where(id=>m.Order.Take(2).Contains(id))).ToArray();
-            Matches.Add(new Match(4,1,finalists));
+            var winners=Matches.Where(x=>x.Size==m.Size).SelectMany(x=>x.Order.Take(2)).ToHashSet();
+            var field=Seeds.Take(Direct(m.Size)).Concat(Seeds.Where(winners.Contains)).ToArray();
+            int size=MainSize(m.Size);
+            Matches.AddRange(Bracket(size).Select((row,i)=>new Match(size,i+1,row.Select(n=>field[n-1]).ToArray())));
             return;
         }
         var round = Matches.Where(x => x.Size == m.Size).ToArray();
@@ -161,7 +166,7 @@ public sealed record Match(int Size, int Number, string[] Ids)
     public string[] Order { get; set; } = [];
     public bool IsSmallFinal { get; init; }
     public int Place(int position) => position + (IsSmallFinal ? 4 : 0);
-    public string Label => Division.UsesQhr(Size) ? $"QHR 资格淘汰轮 · {Ids.Length} 进 2" : Size != 4 ? $"{Size}进{Size/2} 第{Number}组"
+    public string Label => Division.UsesQhr(Size) ? $"QHR 资格淘汰轮 第{Number}组 · {Ids.Length} 进 2" : Size != 4 ? $"{Size}进{Size/2} 第{Number}组"
         : IsSmallFinal ? "小决赛" : Number == 2 ? "大决赛" : "最终决赛";
 }
 
