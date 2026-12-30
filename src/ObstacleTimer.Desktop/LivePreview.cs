@@ -47,6 +47,11 @@ public sealed partial class TimingHub
                 string? phone;lock(gate)phone=Engine.OnlinePhone;
                 if(phone==null||!sockets.TryGetValue(phone,out var peer))
                 {await viewer.Peer.Send(Wire.Pack("previewSignal",new{kind="status",status="手机未连接；等待配对",closed=true}),lifetime.Token);continue;}
+                if(LocalRecordingOnly)
+                {
+                    await viewer.Peer.Send(Wire.Pack("previewSignal",new{kind="status",status="监看已暂停",closed=true}),lifetime.Token);
+                    continue;
+                }
                 if(kind=="watch")
                 {viewer.PhoneId=phone;await peer.Send(Wire.Pack("previewSignal",new{kind="watch",viewerId=viewer.Id}),lifetime.Token);}
                 else if(kind is "answer" or "candidate" && viewer.PhoneId==phone)

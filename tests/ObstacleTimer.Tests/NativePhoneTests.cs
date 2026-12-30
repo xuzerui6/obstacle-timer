@@ -81,6 +81,16 @@ internal static class NativePhoneTests
             await UploadJson("alignment",new{version=2,sessionId=manifest.SessionId,maps=new[]{new{sessionId=manifest.SessionId,sampledClientUs=1000000,offsetUs=100000,rttUs=1000,jitterUs=0,samples=new[]{1,2,3,4,5}}},anchors=new[]{new{sessionId=manifest.SessionId,hostUs=1100000,deviceTimeUs=43200000000L}}});
             var run=hub.Engine.Runs.Single();
             string heatId=manifest.HeatId!;
+            var linkedHeat=hub.Engine.GetHeat(heatId);
+            var previousStart=linkedHeat.Start;
+            try
+            {
+                linkedHeat.Start=TimyParser.Parse("0001 C0 12:00:00.0000 00","device","wire",1000)!;
+                var projection=await State(client,"/api/native-view/recordings/native-recording/timing");
+                check(projection.GetProperty("alignment").GetProperty("start").GetProperty("eventId").GetString()==linkedHeat.Start.EventId,
+                    "replay navigation uses linked Timy start when phone archived no start");
+            }
+            finally { linkedHeat.Start=previousStart; }
             var before=hub.ReadFieldStatus(heatId);
             check(before.PendingReview==1&&before.PendingAdoption==0,"unjudged runner counts once in the desktop list");
             var closingBefore=await State(client,"/api/native-view/recordings/native-recording/closing-check");

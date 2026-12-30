@@ -1,7 +1,7 @@
 <UserControl x:Class="ObstacleTimer.Desktop.CompetitionEditor"
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
- Foreground="#152132" Language="zh-CN" KeyboardNavigation.TabNavigation="Continue">
+ Foreground="#172F49" Language="zh-CN" KeyboardNavigation.TabNavigation="Continue">
  <StackPanel>
   <TextBlock Text="赛事基本信息" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,8" />
   <Label Content="赛事名称（必填）" Target="{Binding ElementName=NameField}" Padding="0,4" />
@@ -74,12 +74,12 @@
    <StackPanel x:Name="SeedPanel" Orientation="Horizontal" Visibility="Collapsed" Margin="0,0,14,4">
     <CheckBox x:Name="ReverseField" Content="第二轮逆序出发" ToolTip="单板两轮取最佳。开启后，各小项第二轮按第一轮出发顺序全组逆序。"/>
    </StackPanel>
-   <ComboBox x:Name="QuotaField" Width="182" SelectedIndex="0" ToolTip="每个小项按有效成绩人数推荐，满 32 人时按此上限编排"><ComboBoxItem Content="最多晋级 16 人"/><ComboBoxItem Content="最多晋级 32 人"/></ComboBox>
+   <ComboBox x:Name="QuotaField" Width="182" SelectedIndex="0" ToolTip="自定义赛制，按上限取种子并自动编排 QHR。保留 DNF，排除 DNS 和 DSQ"><ComboBoxItem Content="最多晋级 16 人"/><ComboBoxItem Content="最多晋级 32 人"/></ComboBox>
    <CheckBox x:Name="SmallFinalField" Content="启用小决赛（第 5–8 名）" IsChecked="False"
              Margin="14,0,0,0" VerticalAlignment="Center" />
   </WrapPanel>
   <WrapPanel>
-   <TextBlock Margin="0,6,0,0" Foreground="#52647A" TextWrapping="Wrap"
+   <TextBlock Margin="0,6,0,0" Foreground="#475F78" TextWrapping="Wrap"
               Text="开启后，半决赛各组后两名先比小决赛，前两名再比大决赛。混合团体不受影响。" />
   </WrapPanel>
   <TextBlock Text="赛道基本信息" FontSize="16" FontWeight="SemiBold" Margin="0,16,0,6"/>

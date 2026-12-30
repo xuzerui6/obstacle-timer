@@ -142,11 +142,11 @@ internal static class Rehearsal {
                 var ids=d.OriginalStarts;
                 int n=ids.Length;
                 var table=QualificationPlace.Calculate(d.Qualifiers.Select(engine.GetHeat),engine.Runs,d.Quota,d);
-                int size=n switch {3 or 5=>4,6 or 7 or 8 or 11=>8,12 or 14 or 20=>16,_=>throw new Exception("unexpected roster size")};
+                int size=n switch {3=>4,5 or 6 or 11=>n,7 or 8=>8,12 or 14 or 20=>16,_=>throw new Exception("unexpected roster size")};
                 var seeds=table.Take(size).Select(p=>p.Run.Athlete.Id).ToArray();
                 engine.OnlinePhone="test";
                 timer.SeedDivision(d.Name,seeds,table.Select(p=>p.Fingerprint).ToArray());
-                check(d.Matches[0].Size==size && d.Matches.SelectMany(m=>m.Ids).Order().SequenceEqual(seeds.Order()),"seed field "+d.Name);
+                check(d.Matches[0].Size==size && d.Matches.SelectMany(m=>m.Ids).Order().SequenceEqual(seeds.Skip(Division.UsesQhr(size)?Division.Direct(size):0).Order()),"seed field "+d.Name);
                 var published=Read(timer).Flights.Single(f=>f.Name==d.Name);
                 check(published.Results[0].Rows.Count(r=>r.Last()=="已晋级")==seeds.Length && published.Matches.Count==d.Matches.Count,"published seeds "+d.Name);
                 int played=0;
@@ -164,7 +164,7 @@ internal static class Rehearsal {
                     if(played==1&&size>=8)Read(timer,"pk");
                 }
                 var final=d.Standings(table,engine.Runs);
-                check(engine.ActiveHeat==null && played==size/2-1 && final.Length==n &&
+                check(engine.ActiveHeat==null && played==Division.MainSize(size)/2-1+Division.QhrGroups(size) && final.Length==n &&
                     final.Select(p=>p.Rank).SequenceEqual(Enumerable.Range(1,n).Cast<int?>()) &&
                     final.Select(p=>p.AthleteId).Order().SequenceEqual(ids.Order()) &&
                     final.Take(4).Select(p=>p.AthleteId).SequenceEqual(d.Matches.Last().Order) &&
@@ -176,7 +176,8 @@ internal static class Rehearsal {
                 heats+=played;
             }
             // Without small finals: bracket counts in 甲男、甲女、乙男、乙女、丙男、丙女 order.
-            int expectedHeats=snowboard ? 3+3+1+1+3+7 : 3+1+1+0+7+7;
+            int expectedHeats=engine.Divisions.Sum(x=>x.OriginalStarts.Length switch
+                { <3=>0, <=4=>1, <=6=>2, <=8=>3, <=10=>4, 11=>5, _=>7 });
             check(starts==roster.Length*(snowboard?2:1) && ranked==roster.Length && heats==expectedHeats,
                 $"roster totals starts={starts} heats={heats} ranks={ranked}");
                     if(snowboard) PlayTeam(timer,roster);

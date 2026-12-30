@@ -231,6 +231,7 @@ await LivePreviewTests.Run(Check);
 await NativePhoneTests.Run(Check);
 ManualResultTests.Run(Check,Reject);
 OptionalNotesTests.Run(Check);
+await NativeWorkflowTests.Run(Check, camera: true);
 await NativeWorkflowTests.Run(Check);
 NativeAutoSyncTests.Run(Check);
 await ClosedFinishReviewTests.Run(Check,Reject);

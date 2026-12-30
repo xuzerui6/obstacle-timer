@@ -5,6 +5,25 @@ final class CameraLayoutUITests: XCTestCase {
         let expectation = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 15), .completed, description)
     }
+    private func launchPreview(_ app: XCUIApplication) {
+        app.launch()
+        // A busy simulator may return from launch before the initial scene has rendered.
+        // Wait for the actual image overlay, not merely the app process or its black background.
+        let line = app.descendants(matching: .any).matching(identifier: "replayFinishLine").firstMatch
+        XCTAssertTrue(line.waitForExistence(timeout: 60), "camera layout fixture did not render")
+    }
+
+    private func tapFullscreen(_ button: XCUIElement, in app: XCUIApplication) {
+        // During SwiftUI transitions XCTest can try to scroll this fixed overlay into view.
+        // Require a real hit target, then tap its current center without an AX scroll action.
+        wait({ button.exists && button.isHittable && app.frame.contains(button.frame) },
+             "fullscreen control is visible and hittable")
+        let target = button.frame
+        let origin = app.frame.origin
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+            .withOffset(CGVector(dx: target.midX - origin.x, dy: target.midY - origin.y)).tap()
+    }
+
     private func screenshot(_ name: String) {
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
@@ -12,7 +31,7 @@ final class CameraLayoutUITests: XCTestCase {
     func testPortraitLandscapeAndFullscreenKeepTheSameCameraScreen() {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
-        let app = XCUIApplication(); app.launchArguments = ["--layout-preview"]; app.launch()
+        let app = XCUIApplication(); app.launchArguments = ["--layout-preview"]; launchPreview(app)
         let preview = app.descendants(matching: .any).matching(identifier: "cameraViewport").firstMatch
         let toggle = app.buttons["cameraFullscreenToggle"]
         let action = app.buttons["primaryCameraAction"]
@@ -20,12 +39,12 @@ final class CameraLayoutUITests: XCTestCase {
         XCTAssertTrue(action.exists); XCTAssertFalse(action.isEnabled, "layout fixture must not open a camera or claim a 120fps recording")
         XCTAssertTrue(toggle.label.contains("退出全屏"))
         XCTAssertGreaterThan(action.frame.midY, app.frame.midY)
-        toggle.tap()
+        tapFullscreen(toggle, in: app)
         wait({ toggle.label == "全屏" }, "camera details open")
         let portraitHeight = preview.frame.height
         XCTAssertGreaterThan(portraitHeight, app.frame.height * 0.40)
         screenshot("portrait-adaptive")
-        toggle.tap()
+        tapFullscreen(toggle, in: app)
         wait({ toggle.label.contains("退出全屏") }, "fullscreen exit remains available")
         wait({ preview.frame.height > portraitHeight + 50 }, "fullscreen expands actual rendered viewport")
         XCTAssertTrue(action.isHittable)
@@ -48,7 +67,7 @@ final class CameraLayoutUITests: XCTestCase {
         XCTAssertGreaterThan(action.frame.midX, app.frame.midX)
         screenshot("landscape-fullscreen")
         app.buttons["完成"].tap()
-        toggle.tap()
+        tapFullscreen(toggle, in: app)
         wait({ toggle.label == "全屏" }, "return to regular layout without leaving camera screen")
         wait({ preview.frame.maxX < app.frame.maxX - 200 }, "landscape settings move beside the preview")
         screenshot("landscape-adaptive")
@@ -67,18 +86,18 @@ final class CameraLayoutUITests: XCTestCase {
         let app = XCUIApplication()
         for waiting in [false, true] {
             app.launchArguments = ["--layout-preview"] + (waiting ? ["--camera-state=waiting"] : [])
-            app.launch()
+            launchPreview(app)
             let state = app.staticTexts["cameraFieldState"]
             let guardReason = app.staticTexts["cameraGuardReason"]
             let action = app.buttons["primaryCameraAction"]
             let scanner = app.buttons["cameraPairEntry"]
             let toggle = app.buttons["cameraFullscreenToggle"]
             XCTAssertTrue(state.waitForExistence(timeout: 15))
-            toggle.tap()
+            tapFullscreen(toggle, in: app)
             wait({ toggle.label == "全屏" }, "open controls")
             for fullscreen in [false, true] {
                 if fullscreen {
-                    toggle.tap()
+                    tapFullscreen(toggle, in: app)
                     wait({ toggle.label.contains("退出全屏") }, "fullscreen stays accessible with the guard active")
                 }
                 XCTAssertEqual(state.label, waiting ? "已配对，等待同步" : "未配对")
@@ -108,16 +127,16 @@ final class CameraLayoutUITests: XCTestCase {
         ]
         for (fixture, expected, actionLabel, enabled) in fixtures {
             app.launchArguments = ["--layout-preview", "--camera-state=" + fixture]
-            app.launch()
+            launchPreview(app)
             let toggle = app.buttons["cameraFullscreenToggle"]
             let state = app.staticTexts["cameraFieldState"]
             let action = app.buttons["primaryCameraAction"]
             XCTAssertTrue(state.waitForExistence(timeout: 15))
-            toggle.tap()
+            tapFullscreen(toggle, in: app)
             wait({ toggle.label == "全屏" }, "open controls")
             for fullscreen in [false, true] {
                 if fullscreen {
-                    toggle.tap()
+                    tapFullscreen(toggle, in: app)
                     wait({ toggle.label.contains("退出全屏") }, "fullscreen exposes the shared controls")
                 }
                 XCTAssertEqual(state.label, expected)
@@ -135,7 +154,7 @@ final class CameraLayoutUITests: XCTestCase {
     func testSavedShowsReceiptAndNextWithoutShutter() {
         let app = XCUIApplication()
         app.launchArguments = ["--layout-preview", "--camera-state=saved"]
-        app.launch()
+        launchPreview(app)
         for orientation in [UIDeviceOrientation.portrait, .landscapeRight] {
             XCUIDevice.shared.orientation = orientation
             wait({ app.buttons["cameraNext"].isHittable }, "next take reachable")
@@ -148,7 +167,7 @@ final class CameraLayoutUITests: XCTestCase {
     func testColdStartWithoutFramesOffersRetryWithoutOpeningRecording() {
         let app = XCUIApplication()
         app.launchArguments = ["--layout-preview", "--camera-state=preview-stalled"]
-        app.launch()
+        launchPreview(app)
         let retry = app.buttons["retryViewfinder"]
         XCTAssertTrue(retry.waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["primaryCameraAction"].isEnabled)

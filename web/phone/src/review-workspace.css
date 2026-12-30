@@ -1,7 +1,7 @@
 /* Only the replay view uses the desktop workspace palette. */
 html:has(body.review-mode), body.review-mode {
- background:#f4f6f9;color:#152132;font:14px/1.45 "Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif;
- --ink:#152132;--muted:#52647a;--line:#dce3eb;--blue:#124ecb;--paper:#f4f6f9;
+ background:#eef3f8;color:#172f49;font:14px/1.45 "Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif;
+ --ink:#172f49;--muted:#475f78;--line:#cbdae8;--blue:#075bb7;--paper:#eef3f8;
 }
 .review-mode main{padding:0;max-width:none;height:100dvh;display:flex;flex-direction:column}
 .review-mode #draft-status:empty{display:none}
@@ -11,17 +11,17 @@ html:has(body.review-mode), body.review-mode {
 .review-mode #review-panel.qualification-replay :is(#photocell-frame,#zero-frame){display:none!important}
 .review-mode #replay-player .judging-roster #judging-roster:not(:has(#current-frame-time)){max-height:35%;overflow-y:auto;grid-template-columns:repeat(2,minmax(0,1fr))}
 .review-mode #replay-player :is(#original-play,#adopt-review,#one-key-review,#manual-save):enabled{background:var(--blue);color:white;border-color:var(--blue);text-align:center;font-weight:600}
-.review-mode #replay-player :is(#original-play,#adopt-review,#manual-save,#one-key-review):hover:enabled{background:#093998;color:white}
-.review-mode #judging-roster #qualification-saved{background:#edf9f3;color:#09673f;border:1px solid #bde7d0}
+.review-mode #replay-player :is(#original-play,#adopt-review,#manual-save,#one-key-review):hover:enabled{background:#084790;color:white}
+.review-mode #judging-roster #qualification-saved{background:#e0f5ec;color:#006849;border:1px solid #bde7d0}
 .review-mode #replay-player #replay-time-hud{color:white}
 .review-mode #replay-player #original-review{flex-shrink:0}
 .review-mode #review-panel #replay-player:has(.heat-judging-status:not([hidden])) .judging-roster{contain:size}
-.review-mode #replay-player :is(#runner-status,#manual-blocker,#video-zero-status){color:#914112}
+.review-mode #replay-player :is(#runner-status,#manual-blocker,#video-zero-status){color:#914700}
 .review-mode .library.expanded{max-height:45dvh;overflow:auto}
 .review-mode .library.expanded #recordings{order:3}
 .review-mode #load-more{order:4}
-.review-mode #replay-player.timing-error #reload-timing{display:inline-block!important;color:#ae2929}
-.review-mode #replay-player #one-key-toggle[aria-pressed=true]{background:#eaf1ff;color:var(--blue)}
+.review-mode #replay-player.timing-error #reload-timing{display:inline-block!important;color:#b12736}
+.review-mode #replay-player #one-key-toggle[aria-pressed=true]{background:#deecff;color:var(--blue)}
 .review-mode #replay-player .quick-judge select{width:0}
 .review-mode .library .selected-clip button:first-of-type{border-color:var(--blue)}
 .review-mode #replay-player .quick-judge label{flex-wrap:nowrap;white-space:nowrap}
@@ -37,9 +37,9 @@ html:has(body.review-mode), body.review-mode {
 .review-mode #draft-status{margin:0;color:var(--muted);font-size:12px}
 .review-mode #replay-player .quick-judge label:has(#adoption-review:empty),
 .review-mode #replay-player .quick-judge:has(#adoption-review:empty) #review-frame{display:none}
-.review-mode #replay-player .quick-judge :is(#manual-save,#adopt-review,#one-key-review):disabled{background:#f4f6f9;color:#697889;border-color:var(--line)}
+.review-mode #replay-player .quick-judge :is(#manual-save,#adopt-review,#one-key-review):disabled{background:#eef3f8;color:#475f78;border-color:var(--line)}
 .review-mode #replay-player .quick-judge #one-key-review:enabled{font-size:12px}
-.review-mode #replay-player .player-messages :is(#manual-status,#adoption-status):not(:empty){padding:4px;border-radius:4px;background:#eaf1ff;color:#143783}
+.review-mode #replay-player .player-messages :is(#manual-status,#adoption-status):not(:empty){padding:4px;border-radius:4px;background:#deecff;color:#143783}
 .review-mode #replay-player .player-messages :is(#manual-blocker,#video-zero-status){font-size:12px}
 .review-mode #judging-roster button:not(.review-metric) small{display:block}
 .review-mode #judging-roster button:not(.review-metric){font-size:13px}
@@ -50,7 +50,7 @@ html:has(body.review-mode), body.review-mode {
 .review-mode .library.expanded #switch-live{display:inline-block}
 .review-mode .library .recording-row button{font-size:13px}
 .review-mode .library #recording-status{flex:1;min-width:78px}
-.review-mode #replay-player .quick-judge #one-key-toggle[aria-pressed=true]{background:#eaf1ff;border-color:#89adec;color:#1043ac}
+.review-mode #replay-player .quick-judge #one-key-toggle[aria-pressed=true]{background:#deecff;border-color:#89adec;color:#084790}
 .review-mode #replay-player .quick-judge input{padding:4px 6px}
 .review-mode #replay-player .quick-judge #manual-note{min-width:0}
 .review-mode #replay-player .player-messages:has(#manual-status:not(:empty),#adoption-status:not(:empty)){flex-shrink:0;background:white}
@@ -62,7 +62,7 @@ html:has(body.review-mode), body.review-mode {
  font:inherit;color:var(--ink);background:white;border:1px solid var(--line);border-radius:6px;
  min-height:31px;padding:4px 10px;box-shadow:none
 }
-.review-mode :is(button:not(.finish-line),select):hover:enabled{background:#eaf1ff;border-color:#91afe8;color:var(--blue)}
+.review-mode :is(button:not(.finish-line),select):hover:enabled{background:#deecff;border-color:#91afe8;color:var(--blue)}
 .review-mode :is(button,input,select):focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 .review-mode input{accent-color:var(--blue)}
 .review-mode button:disabled{opacity:1;color:#8994a4;background:var(--paper)}
@@ -77,12 +77,12 @@ html:has(body.review-mode), body.review-mode {
 .review-mode #clip-menu[aria-expanded=true]::after{transform:translateY(2px) rotate(225deg)}
 .review-mode .library p{font-size:12px;margin:0;overflow-wrap:anywhere}
 .review-mode #capture-lifecycle{margin-left:auto}
-.review-mode .needs-attention #clip-menu{border-color:#b67011;color:#934509}
+.review-mode .needs-attention #clip-menu{border-color:#b67011;color:#914700}
 .review-mode .library:not(.expanded) :is(#recordings,#load-more){display:none}
 .review-mode #recordings{width:100%;max-height:32vh;overflow:auto}
 .review-mode .recording-row{flex-flow:row wrap;align-items:center;gap:6px;padding:6px 8px;border-color:var(--line)}
 .review-mode .recording-row span{flex:1;min-width:160px}
-.review-mode .selected-clip{background:#eaf1ff}
+.review-mode .selected-clip{background:#deecff}
 .review-mode #review-panel.different-heat::before{content:'请从上方选择本组录像';color:var(--muted)}
 .review-mode #replay-player{
  background:white;color:var(--ink);border-color:var(--line);border-radius:10px;
@@ -99,23 +99,23 @@ html:has(body.review-mode), body.review-mode {
 .review-mode #replay-player .judging-roster{background:white;color:var(--ink);border-color:var(--line);gap:8px;padding:12px;overflow:auto;contain:size}
 .review-mode #replay-player .judging-roster>strong{font-size:14px}
 .review-mode #judging-roster{overflow:visible;flex:none;gap:6px}
-.review-mode #judging-roster>strong{padding:7px 10px;border-radius:6px;background:#eaf1ff;color:var(--blue);overflow-wrap:anywhere}
+.review-mode #judging-roster>strong{padding:7px 10px;border-radius:6px;background:#deecff;color:var(--blue);overflow-wrap:anywhere}
 .review-mode #judging-roster button{border-color:var(--line);color:var(--ink);line-height:1.35}
-.review-mode #judging-roster button[aria-pressed=true]{background:#eaf1ff;border-color:#89adec;color:#1043ac}
+.review-mode #judging-roster button[aria-pressed=true]{background:#deecff;border-color:#89adec;color:#084790}
 .review-mode #judging-roster .review-metric{display:flex;flex-direction:column;align-items:flex-start;gap:1px;padding:5px 8px;border:0;border-bottom:1px solid var(--line)}
 .review-mode #judging-roster .review-metric small{color:var(--muted);line-height:1.3}
 .review-mode #judging-roster .review-metric strong{font:600 21px/1.25 Consolas,monospace;font-variant-numeric:tabular-nums}
 .review-mode #current-frame-time strong{color:var(--blue)}
-.review-mode #replay-player #photocell-frame{color:var(--blue);background:#eaf1ff;border-color:#c8d9fd}
+.review-mode #replay-player #photocell-frame{color:var(--blue);background:#deecff;border-color:#c8d9fd}
 .review-mode #replay-player .quick-judge{display:grid;grid-template-columns:1fr 1fr;align-items:stretch;gap:6px;padding:8px 0 0;border-color:var(--line);overflow:visible}
 .review-mode #replay-player .quick-judge>*{min-width:0;max-width:100%;width:100%;grid-column:1/-1;white-space:normal;overflow-wrap:anywhere}
 .review-mode #replay-player .quick-judge :is(#bib-search,#one-key-toggle){grid-column:auto;grid-row:1}
 .review-mode #replay-player .quick-judge select{max-width:100%}
-.review-mode #one-key-toggle[aria-pressed=true]{background:#eaf1ff;color:var(--blue)}
+.review-mode #one-key-toggle[aria-pressed=true]{background:#deecff;color:var(--blue)}
 .review-mode #replay-player .player-messages{padding:0;overflow-wrap:anywhere}
 .review-mode #replay-player .player-messages p{line-height:1.45;font-size:12px;margin:2px 0}
-.review-mode :is(#manual-status,#adoption-status){color:#126549}
-.review-mode :is(#runner-status,#manual-blocker,#video-zero-status){color:#9b4017}
+.review-mode :is(#manual-status,#adoption-status){color:#006849}
+.review-mode :is(#runner-status,#manual-blocker,#video-zero-status){color:#914700}
 .review-mode #replay-player #original-review{border-top:1px solid var(--line);max-height:46dvh;overflow:auto}
 .review-mode #replay-player .frame-tools{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;align-items:center;padding:6px 12px}
 .review-mode #replay-player .timeline-label{grid-column:1/-1;display:flex;align-items:center;gap:12px;margin:0;color:var(--muted);font-size:12px}
@@ -130,7 +130,7 @@ html:has(body.review-mode), body.review-mode {
 .review-mode #replay-player.show-view-options :is(#reload-timing,#video-relative-time){display:block}
 .review-mode #replay-player.show-view-options .frame-setting{display:flex}
 .review-mode #replay-player.show-view-options .line-controls{border-top:1px solid var(--line);padding:7px 0}
-.review-mode #replay-player .heat-judging-status{padding:4px 12px;gap:8px;background:#eaf1ff;border-color:var(--line);font-size:12px}
+.review-mode #replay-player .heat-judging-status{padding:4px 12px;gap:8px;background:#deecff;border-color:var(--line);font-size:12px}
 .review-mode #replay-player.is-fullscreen .heat-judging-status div{display:flex;gap:6px;align-items:center}
 .review-mode summary{cursor:pointer;color:var(--blue)}
 .review-mode #review-panel> :is(details,.adoption),.review-mode #closing-dialog,.review-mode dialog{padding:10px 12px;background:white;color:var(--ink);border:1px solid var(--line);border-radius:8px;margin-top:8px}
@@ -181,6 +181,144 @@ html:has(body.review-mode), body.review-mode {
 .review-mode #review-panel.scheduled-order #replay-player .judging-roster #judging-roster{max-height:100%;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .review-mode #review-panel.scheduled-order #replay-player #judging-roster :is(button:nth-child(-n+4),.primary,p){grid-column:1/-1}
 .review-mode #review-panel.scheduled-order #replay-player #judging-roster button:nth-child(-n+4){min-height:44px;white-space:normal;font-weight:600}
-.review-mode #review-panel.scheduled-order #judging-roster button[aria-pressed=true]{color:#2044b8;background:#eaf0ff}
+.review-mode #review-panel.scheduled-order #judging-roster button[aria-pressed=true]{color:#075bb7;background:#deecff}
 .review-mode #review-panel.scheduled-order #judging-roster .primary:enabled{color:white;background:var(--blue)}
 .review-mode #review-panel.scheduled-order :is(.quick-judge,.player-messages){display:none!important}
+
+/* The Windows timing desk already has a roster, status strip and mode selector. */
+body.timing-desk:not(.review-mode) main{max-width:none;padding:0}
+body.timing-desk:not(.review-mode) main>header,
+body.timing-desk:not(.review-mode) .workspace>.library,
+body.timing-desk #live-panel>p:not(#status){display:none}
+body.timing-desk:not(.review-mode) .workspace{display:block}
+body.timing-desk #live-panel{position:relative}
+body.timing-desk #live-panel .stage{height:calc(100dvh - 82px);min-height:170px;border-radius:5px}
+body.timing-desk #live-panel #status{margin:0;padding:5px 10px;min-height:28px;font-size:13px}
+body.timing-desk #live-panel>details{display:inline-block;vertical-align:top;margin:4px 12px 0 2px}
+body.timing-desk #live-panel>details[open]{display:block;margin:6px 0;padding:6px 10px}
+body.timing-desk #live-panel summary{cursor:pointer;font-size:13px}
+body.timing-desk.review-mode .library #switch-live{display:none}
+body.timing-desk.review-mode #review-panel.scheduled-order:not(:has(.is-fullscreen)) #judging-roster button.primary:enabled{background:#006849;color:#fff}
+
+/* PK replay: preserve the whole image, with the controls beside its actual edge. */
+.review-mode #review-panel.order-only #replay-player .replay-picture{
+ --rail:clamp(min(32%,244px),calc(100% - var(--pk-fit,100%)),min(42%,380px));
+ grid-template-columns:minmax(0,min(var(--pk-fit,100%),100% - var(--rail))) var(--rail);
+ justify-content:center;background:var(--paper);
+}
+.review-mode #review-panel.order-only #replay-player .replay-picture #video-stage{
+ min-width:0;background:var(--paper)
+}
+.review-mode #review-panel.order-only #original-finish-line{width:26px}
+.review-mode #review-panel.order-only .finish-line-stroke{
+ width:1px;left:50%;box-shadow:0 0 1px #001f0e80;background:#00ff6a
+}
+.review-mode #review-panel.order-only .finish-line-tag{left:13px;top:5px;font-size:10px;padding:1px 3px}
+.review-mode #review-panel.order-only #replay-player .heat-judging-status:not([hidden]){
+ display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;padding:6px 10px
+}
+.review-mode #review-panel.order-only #replay-player .heat-judging-status div{display:flex;gap:5px;align-items:center}
+.review-mode #review-panel.order-only #replay-player:not(.show-view-options) .frame-tools{
+ grid-template-columns:auto minmax(0,1fr);gap:12px;padding:6px 10px
+}
+.review-mode #review-panel.order-only #replay-player:not(.show-view-options) .timeline-label{grid-area:1/2}
+.review-mode #review-panel.order-only #replay-player:not(.show-view-options) .button-row{grid-area:1/1}
+.review-mode #review-panel.order-only #replay-player:not(.show-view-options) .player-time-row{display:none}
+.review-mode #review-panel.scheduled-order #replay-player .judging-roster{container:pk-list / size;gap:6px;padding:10px}
+.review-mode #review-panel.scheduled-order #replay-player #judging-roster{gap:7px}
+.review-mode #review-panel.scheduled-order #replay-player #judging-roster button:not([data-run-id]){
+ text-align:center;font-weight:600;border-left:1px solid var(--line);min-height:34px
+}
+.review-mode #review-panel.scheduled-order #replay-player #judging-roster .primary{min-height:40px}
+.review-mode #review-panel.scheduled-order #replay-player #judging-roster button[aria-pressed=true]{color:#084790;background:#deecff}
+@container pk-list (height < 325px){
+ .review-mode #review-panel.scheduled-order #replay-player #judging-roster button[data-run-id]:nth-child(-n+4){
+  grid-column:auto;min-height:40px;padding:4px 6px
+ }
+ .review-mode #review-panel.scheduled-order #replay-player .judging-roster #judging-roster{gap:5px}
+}
+
+.review-mode #review-panel.scheduled-order #replay-player #judging-roster button:not([data-run-id]):disabled{
+ color:#475f78;background:#edf1f6;border-color:#cbdae8
+}
+.review-mode #review-panel.scheduled-order #replay-player #judging-roster button.primary:enabled{
+ background:#006849;color:white;border-color:#006849
+}
+
+.review-mode #review-panel.scheduled-order #judging-roster .pk-place{
+ display:inline-block;margin-inline-start:8px;white-space:nowrap;font-size:12px
+}
+@container pk-list (height < 325px){
+ .review-mode #review-panel.scheduled-order #judging-roster .pk-place{display:block;margin:0}
+}
+
+/* Only the replay controls get a frosted surface. Keep lane colors and the finish line intact. */
+.review-mode :is(.frame-tools,.button-row,.line-controls,.player-time-row) button:not(.finish-line,[data-run-id]){
+ border-radius:12px;
+ box-shadow:inset 0 1px 0 #ffffff66,0 1px 2px #102e5014;
+}
+.review-mode :is(.frame-tools,.button-row,.line-controls,.player-time-row) button:enabled:not(.finish-line,[data-run-id]){
+ background-image:linear-gradient(165deg,#ffffff1f,transparent 65%,#78a7e41a);
+}
+
+/* The integrated desk keeps the camera and judging list in the same columns. */
+#desk-list,#desk-teams{display:none}
+body.timing-desk{--desk-side:clamp(244px,27vw,330px);background:#eef3f8;color:#102e50}
+body.timing-desk main>header,body.timing-desk #draft-status:not(.error){display:none}
+body.timing-desk #live-panel:not([hidden]){
+ display:grid;grid-template-columns:minmax(0,1fr) auto auto var(--desk-side);
+ grid-template-rows:minmax(0,1fr) 44px;height:100dvh;background:#fff;
+ border:1px solid #cbdae8;border-radius:9px;overflow:hidden
+}
+body.timing-desk #live-panel .stage{grid-area:1/1/2/4;width:100%;height:100%;min-height:0;margin:0;background:#10243b}
+body.timing-desk #live-panel #status{grid-area:2/1;align-self:center;color:#075a46;font-weight:600}
+body.timing-desk #live-panel details{grid-row:2;align-self:center;color:#214363}
+body.timing-desk #live-panel details[open]{position:absolute;left:8px;bottom:0;z-index:8;max-height:90%;overflow:auto;background:white;border:1px solid #cbdae8;border-radius:8px;box-shadow:0 4px 16px #05244824}
+body.timing-desk #live-panel details :is(label,p,span,summary){color:#214363}
+body.timing-desk #desk-list{display:block;grid-area:1/4/3/5;overflow:auto;background:white;padding:12px;font:14px/1.5 "Microsoft YaHei UI",sans-serif}
+body.timing-desk #desk-teams:not(:empty){display:block}
+body.timing-desk :is(#desk-list,#desk-teams) section>div{display:grid;background:#f1f6fb;padding:9px 12px;margin:7px 0;border-radius:5px}
+body.timing-desk :is(#desk-list,#desk-teams) small{color:#475f78;font-size:13px}
+body.timing-desk.review-mode:not(.desk-choose-clip) .workspace>.library{display:none}
+body.timing-desk.review-mode .workspace{grid-template-rows:minmax(0,1fr)}
+body.timing-desk.review-mode.desk-choose-clip .workspace{grid-template-rows:auto minmax(0,1fr)}
+body.timing-desk.review-mode .workspace>.library>:is(label,#capture-lifecycle){display:none}
+body.timing-desk.review-mode #review-panel #replay-player:not(.is-fullscreen) .replay-picture{grid-template-columns:minmax(0,1fr) var(--desk-side);justify-content:stretch}
+body.timing-desk.review-mode #review-panel #replay-player:not(.is-fullscreen) #video-stage{background:#10243b}
+body.timing-desk.review-mode #review-panel #replay-player:not(.is-fullscreen){height:100%;min-height:240px}
+body.timing-desk.review-mode #review-panel #replay-player .player-topbar{padding:3px 9px}
+body.timing-desk.review-mode #review-panel #replay-player .heat-judging-status:not([hidden]){padding:3px 9px}
+body.timing-desk.review-mode #review-panel #replay-player .judging-roster{padding:9px;gap:6px;min-width:0}
+body.timing-desk.review-mode #review-panel:not(.scheduled-order) #replay-player .judging-roster #judging-roster{max-height:none;overflow:visible;grid-template-columns:1fr 1fr}
+body.timing-desk.review-mode #review-panel #judging-roster button[data-run-id]{min-height:43px;white-space:normal;overflow-wrap:anywhere}
+body.timing-desk.review-mode #review-panel #judging-roster button[aria-pressed=true]{background:#deecff;box-shadow:inset 0 0 0 1px #075bb7}
+body.timing-desk.review-mode #review-panel #replay-player:not(.show-view-options) .frame-tools .button-row>label:has(#playback-rate){display:inline-flex}
+body.timing-desk.review-mode #review-panel #replay-player:not(.show-view-options) #playback-rate{padding:4px;width:auto}
+body.timing-desk.review-mode #review-panel.order-only:not(.scheduled-order) #replay-player:not(.show-view-options) :is(#bib-search,#manual-note){display:none}
+body.timing-desk.review-mode #review-panel.order-only #replay-player #manual-save:enabled{background:#006849;color:white}
+@media(max-width:800px){body.timing-desk{--desk-side:215px}}
+
+#desk-frame,#desk-more{display:none}
+body.timing-desk.review-mode #review-panel:not(.desk-history)>:is(details,.adoption){display:none}
+body.timing-desk.review-mode #replay-player:not(.is-fullscreen) #desk-more{display:inline-flex}
+body.timing-desk.review-mode #replay-player:not(.is-fullscreen) #desk-frame{display:block;font-size:14px;font-weight:650;font-variant-numeric:tabular-nums;color:#102e50;margin-right:auto;white-space:nowrap}
+body.timing-desk.review-mode #replay-player:not(.is-fullscreen) #replay-heat{display:none}
+body.timing-desk.review-mode .workspace-content{min-width:0}
+body.timing-desk.review-mode #review-panel.order-only #replay-player:not(.is-fullscreen) .judging-roster{padding:10px 12px}
+body.timing-desk.review-mode #review-panel.order-only:not(.scheduled-order) #replay-player .judging-roster #judging-roster{grid-template-columns:1fr}
+body.timing-desk.review-mode #review-panel.order-only:not(.scheduled-order) #judging-roster button[data-run-id]{display:flex;align-items:center;justify-content:space-between;gap:4px}
+body.timing-desk.review-mode #review-panel.order-only:not(.scheduled-order) #judging-roster button[data-run-id] small{white-space:nowrap}
+body.timing-desk.review-mode #review-panel.order-only:not(.scheduled-order) #replay-player:not(.show-view-options) .quick-judge label:has(#manual-runner){display:none}
+@media(max-height:500px){
+ body.timing-desk.review-mode #review-panel.order-only:not(.scheduled-order) #replay-player .judging-roster #judging-roster{grid-template-columns:1fr 1fr}
+ body.timing-desk.review-mode #review-panel.order-only:not(.scheduled-order) #judging-roster button[data-run-id]{display:block}
+}
+
+body.timing-desk #desk-list section>div{min-height:59px;align-content:center;border-radius:7px}
+body.timing-desk #desk-list section>div strong{font-size:16px}
+body.timing-desk #desk-list .placed small,body.timing-desk.review-mode #judging-roster .placed small{color:#006849;font-weight:700}
+body.timing-desk #desk-list section>.placed{background:#edf8f4}
+body.timing-desk.review-mode #review-panel #replay-player .judging-roster>strong{font-size:15px;line-height:1.5;color:#12375c}
+body.timing-desk.review-mode #review-panel.scheduled-order #judging-roster .pk-place{margin-left:auto;color:#006849;font-weight:700}
+body.timing-desk.review-mode #review-panel.scheduled-order #judging-roster button[data-run-id]{display:flex;gap:4px;align-items:center;justify-content:space-between}
+@media(max-height:410px){body.timing-desk #desk-list section>div{min-height:44px;padding:5px 9px}}

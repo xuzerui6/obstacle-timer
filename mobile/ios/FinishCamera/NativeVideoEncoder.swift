@@ -15,29 +15,25 @@ final class NativeVideoEncoder {
     private(set) var lowLatency = false, frameDelayLimited = false
     init(width: Int, height: Int, fps: Int) throws {
         self.fps = fps
-        var code = VTCompressionSessionCreate(allocator: nil, width: Int32(width), height: Int32(height), codecType: kCMVideoCodecType_H264,
-            encoderSpecification: [kVTVideoEncoderSpecification_EnableLowLatencyRateControl: true] as CFDictionary, imageBufferAttributes: nil, compressedDataAllocator: nil, outputCallback: nil, refcon: nil, compressionSessionOut: &session)
-        lowLatency = code == noErr
-        if code != noErr {
-            if let session { VTCompressionSessionInvalidate(session) }; session = nil
-            code = VTCompressionSessionCreate(allocator: nil, width: Int32(width), height: Int32(height), codecType: kCMVideoCodecType_H264,
-                encoderSpecification: nil, imageBufferAttributes: nil, compressedDataAllocator: nil, outputCallback: nil, refcon: nil, compressionSessionOut: &session)
-        }
-        guard code == noErr, let session else { throw failure("120fps编码器创建失败：\(code)") }
+        // The original is archived, not a conferencing stream. Let the
+        // encoder absorb short bursts without low-latency rate control.
+        let code = VTCompressionSessionCreate(allocator: nil, width: Int32(width), height: Int32(height),
+            codecType: kCMVideoCodecType_H264, encoderSpecification: nil, imageBufferAttributes: nil,
+            compressedDataAllocator: nil, outputCallback: nil, refcon: nil, compressionSessionOut: &session)
+        guard code == noErr, let session else { throw failure("\(fps)fps编码器创建失败：\(code)") }
         var properties: [String: Any] = [kVTCompressionPropertyKey_RealTime as String: true,
             kVTCompressionPropertyKey_AllowFrameReordering as String: false,
             kVTCompressionPropertyKey_ExpectedFrameRate as String: fps,
             kVTCompressionPropertyKey_AverageBitRate as String: max(6_000_000, min(80_000_000, width * height * fps / 8)),
             kVTCompressionPropertyKey_ProfileLevel as String: kVTProfileLevel_H264_High_AutoLevel]
-        if !lowLatency { properties[kVTCompressionPropertyKey_MaxKeyFrameInterval as String] = fps }
-        frameDelayLimited = VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxFrameDelayCount, value: NSNumber(value: 1)) == noErr
+        properties[kVTCompressionPropertyKey_MaxKeyFrameInterval as String] = fps
+        frameDelayLimited = VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxFrameDelayCount, value: NSNumber(value: 3)) == noErr
         guard VTSessionSetProperties(session, propertyDictionary: properties as CFDictionary) == noErr,
-              VTCompressionSessionPrepareToEncodeFrames(session) == noErr else { throw failure("120fps编码参数不受支持") }
+              VTCompressionSessionPrepareToEncodeFrames(session) == noErr else { throw failure("\(fps)fps编码参数不受支持") }
     }
     func encode(_ image: CVPixelBuffer, pts: CMTime, output: @escaping (OSStatus, VTEncodeInfoFlags, CMSampleBuffer?) -> Void) -> OSStatus {
         guard let session else { return -1 }
-        // Low-latency rate control uses an infinite GOP by default. Explicit
-        // IDRs keep reconnects bounded without buffering a second of frames.
+        // Keep a periodic key frame for reconnects at either frame rate.
         let forceKey = submitted % fps == 0; submitted += 1
         return VTCompressionSessionEncodeFrame(session, imageBuffer: image, presentationTimeStamp: pts,
             duration: CMTime(value: 1, timescale: CMTimeScale(fps)), frameProperties: forceKey ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary : nil, infoFlagsOut: nil, outputHandler: output)

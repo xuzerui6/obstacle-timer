@@ -1,3 +1,4 @@
+using ObstacleTimer.Core;
 using System.Windows;
 using System.Windows.Controls;
 
@@ -7,6 +8,19 @@ public partial class MainWindow
 {
     private int draftProject=-1;
     private readonly PreviewStartRow[][] plannedStarts = [[], []];
+
+    private void NavigationBarSizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        // Leave equal space on both sides of the menu for the 164 DIP brand column.
+        if (!args.WidthChanged || WorkspaceNavigation == null) return;
+        foreach (ListBoxItem item in WorkspaceNavigation.Items)
+        {
+            if (args.NewSize.Width < 1060)
+                item.Padding = new Thickness(10, 0, 10, 0);
+            else
+                item.ClearValue(Control.PaddingProperty);
+        }
+    }
 
     private void InitializeWorkspace()
     {
@@ -27,8 +41,7 @@ public partial class MainWindow
         if (WorkspaceTabs is not null && WorkspaceNavigation?.SelectedValue is string name &&
             FindName(name) is TabItem tab && WorkspaceTabs.SelectedItem != tab)
         {
-            if (tab == MonitorTab) OpenRecordingReview(sender, args);
-            else WorkspaceTabs.SelectedItem = tab;
+            WorkspaceTabs.SelectedItem = tab;
         }
     }
 
@@ -44,44 +57,111 @@ public partial class MainWindow
     private void RefreshRosterActions()
     {
         var tab=WorkspaceTabs.SelectedItem;
-        FieldActions.Visibility=tab==FieldTab?Visibility.Visible:Visibility.Collapsed;
-        RosterActions.Visibility=tab==RosterTab || tab==OverviewTab || (tab==FieldTab && picks.Count==0)
+        UpdateTimingTools();
+        RosterActions.Visibility=tab==RosterTab || (tab==OverviewTab && flights.Length==0 && heats.Count==0) || (tab==FieldTab && picks.Count==0)
             ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    private OverviewSection[] overviewData=[];
+    private readonly string[] overviewLabels=["全部","进行中","待处理","未开始","已完赛"];
+
     private void RefreshWorkspaceOverview()
     {
-        SetWorkspaceText(OverviewAthletes, picks.Count.ToString());
-        SetWorkspaceText(OverviewGroups, heats.Count.ToString());
-        string? chosen = (OverviewHeats.SelectedItem as WorkspaceHeatRow)?.Id;
-        var rows = heats.Select(h => new WorkspaceHeatRow(h.Id, h.Name, h.RunIds.Count, HeatNameOf(h.State))).ToArray();
-        if (UpdateRows(OverviewHeats, rows) && chosen is not null)
-            OverviewHeats.SelectedItem = rows.FirstOrDefault(row => row.Id == chosen);
+        if(OverviewTab?.IsSelected!=true || OverviewSections==null) return;
+        var data=CompetitionOverview.Build(reportInfo,picks.Select(p=>p.Athlete),flights,
+            reportInfo.SnowboardMixedTeam?mixedEntries:[],heats,runs,
+            fieldStatus?.ActiveCapture?.Upload?.State=="confirmed"?fieldStatus.ActiveHeatId:null);
+        // Avoid resetting scroll, focus or a pressed button on an unchanged timer tick.
+        bool SameRow(OverviewGroup a,OverviewGroup b) =>
+            (a with {Phases=b.Phases})==b && a.Phases.SequenceEqual(b.Phases);
+        bool SameSection(OverviewSection a,OverviewSection b) =>
+            a.Title==b.Title && a.Headers.SequenceEqual(b.Headers) && a.Groups.Length==b.Groups.Length &&
+            a.Groups.Zip(b.Groups,SameRow).All(equal=>equal);
+        if(OverviewSections.ItemsSource!=null && data.Length==overviewData.Length &&
+           data.Zip(overviewData,SameSection).All(equal=>equal)) return;
+        overviewData=data;
+        var all=data.SelectMany(section=>section.Groups).ToArray();
+        for(int i=0;i<OverviewFilters.Items.Count;i++)
+        {
+            var item=(ListBoxItem)OverviewFilters.Items[i];
+            int count=item.Tag==null?all.Length:all.Count(g=>g.State.ToString()==(string)item.Tag);
+            item.Content=$"{overviewLabels[i]}   {count}";
+        }
+        ShowOverviewFilter();
     }
 
-    private void RefreshWorkspaceDevices(TimingHub.FieldStatus state)
+    private void OverviewFilterChanged(object sender,SelectionChangedEventArgs args)
     {
-        SetWorkspaceText(OverviewHeat, state.ActiveHeatName ?? "尚无采集组");
-        SetWorkspaceText(OverviewDevices, $"Timy3 {(state.TimyOnline ? "在线" : "离线")}  ·  手机 {(state.PhoneOnline ? "在线" : "离线")}");
-        SetWorkspaceText(OverviewPending, $"{state.PendingReview} / {state.PendingAdoption}");
+        if(OverviewSections==null || OverviewTab?.IsSelected!=true) return;
+        ShowOverviewFilter();
+        OverviewScroll.ScrollToHome();
+    }
+
+    private void ShowOverviewFilter()
+    {
+        var tag=(OverviewFilters.SelectedItem as ListBoxItem)?.Tag as string;
+        var visible=overviewData.Select(s=>s with {Groups=s.Groups.Where(g=>tag==null || tag==g.State.ToString()).ToArray()})
+            .Where(s=>s.Groups.Length>0).ToArray();
+        OverviewSections.ItemsSource=visible;
+        OverviewEmpty.Visibility=visible.Length==0?Visibility.Visible:Visibility.Collapsed;
+        OverviewEmptyText.Text=overviewData.Length==0?"暂无参赛组别":"当前筛选下暂无组别";
+        OverviewEmptyAction.Content=overviewData.Length==0?"选手与队伍":"查看全部";
+    }
+
+    private void OverviewEmptyClick(object sender,RoutedEventArgs e)
+    {
+        if(overviewData.Length==0) WorkspaceTabs.SelectedItem=RosterTab;
+        else OverviewFilters.SelectedIndex=0;
+    }
+
+    private void OpenOverviewGroup(object sender,RoutedEventArgs args)
+    {
+        if(sender is not Button {DataContext:OverviewGroup row}) return;
+        var active=heats.LastOrDefault(h=>!h.Deleted && h.State!=HeatState.Closed);
+        switch(row.Target)
+        {
+            case OverviewTarget.Bracket:
+                OpenBracket(sender,args);
+                bracket!.DivisionPicker.SelectedItem=row.Name;
+                return;
+            case OverviewTarget.Teams:
+                PlanningProject.SelectedIndex=2;
+                TeamAge.SelectedItem=row.Name;
+                WorkspaceTabs.SelectedItem=PlanningTab;
+                return;
+            case OverviewTarget.Standings when active!=null:
+                if(flights.FirstOrDefault(d=>d.Name==row.Name) is {} other) ShowCompetitionReport(2,[other]);
+                return;
+            case OverviewTarget.Draw:
+                PlanningProject.SelectedIndex=reportInfo.SnowboardCross?1:0;
+                if(DrawFilters.IsEnabled)
+                {
+                    DrawAge.SelectedItem=Age(row.Name);
+                    DrawSex.SelectedItem=Sex(row.Name);
+                }
+                WorkspaceTabs.SelectedItem=PlanningTab;
+                return;
+        }
+        if(active!=null && active.Id!=row.HeatId)
+        {
+            MessageLabel.Text=$"{active.Name} 正在进行，请先结束当前场次";
+            return;
+        }
+        if(!row.Team && flights.Any(d=>d.Name==row.Name)) FieldFlight.SelectedItem=row.Name;
+        if(row.HeatId!=null) selectedHeat=row.HeatId;
+        if(row.Target==OverviewTarget.Standings)
+        {
+            OpenQualificationList(sender,args);
+            return;
+        }
+        else WorkspaceTabs.SelectedItem=FieldTab;
+        Refresh();
     }
 
     private static void SetWorkspaceText(TextBlock block, string value)
     {
         if (block.Text != value)
             block.Text = value;
-    }
-
-    private void OpenOverviewHeat(object sender, RoutedEventArgs args)
-    {
-        if (OverviewHeats.SelectedItem is not WorkspaceHeatRow row)
-        {
-            MessageLabel.Text = "请先选中一个比赛组次";
-            return;
-        }
-        selectedHeat = row.Id;
-        WorkspaceTabs.SelectedItem = FieldTab;
-        Refresh();
     }
 
     private void AddFromWorkspaceRoster(object sender, RoutedEventArgs args)
@@ -119,7 +199,7 @@ public partial class MainWindow
         UpdateDrawButtons();
         SaveDrawButton.IsEnabled=individual && draftProject==project;
         PersonalPlanning.Visibility = individual ? Visibility.Visible : Visibility.Collapsed;
-        DrawHelp.Text=individual?"全员抽签 → 确认出发名单 → 开始资格赛。Timy3 每次有效终点后自动切换下一位。":"先男子后女子，按相同组次出发。男女用时相加，各组统一排名，前四队晋级，不足四队留空。";
+        DrawHelp.Text=individual?"":"先男后女 · 合计用时前四晋级";
         FlightBar.Visibility=individual && FlightList.Items.Count>0?Visibility.Visible:Visibility.Collapsed;
         TeamPlanning.Visibility = individual ? Visibility.Collapsed : Visibility.Visible;
         if (individual)
@@ -185,7 +265,6 @@ public partial class MainWindow
         MessageLabel.Text = $"已生成 {entrants.Length} 人随机出发单预览";
     }
 
-    private sealed record WorkspaceHeatRow(string Id, string Name, int Members, string Status);
     private sealed record PreviewStartRow(int Order, string Bib, string Name, string Team, string Division = "");
     private sealed record PreviewBracketRow(int Heat, int Red, int Green, int? Blue, int? Yellow);
 }

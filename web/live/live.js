@@ -1,5 +1,5 @@
 const $=id=>document.getElementById(id)
-const tabs=['现场','出发名单','成绩','对阵']
+const tabs=['现场','出发名单','成绩','对阵图']
 const icons=['M4 4v16h16 M8 15l4-6 4 3 5-9','M8 5h13M8 12h13M8 19h13M3 5h1M3 12h1M3 19h1','M3 20h18V10h-6V4H9v10H3zM9 14v6m6-10v10','M2 4h6v7h8V4h6M2 20h6v-9m8 0v9h6']
 const steps=[28,24,1]
 let group=0,tab=0,query='',unit='',only=false,chosen=0,timer=null,round=0,showFinal=false
@@ -25,7 +25,7 @@ function field(){
  }
  if(step>=33){
   const current=heats.find(h=>h.current)
-  return '<section><h2>'+stage+go(3,'晋级树')+'</h2><progress value="'+(step-33)+'" max="3"></progress><div class="sub">已确认 '+(step-33)+' / 3 场 · 只判名次</div></section>'+
+  return '<section><h2>'+stage+go(3,'对阵图')+'</h2><progress value="'+(step-33)+'" max="3"></progress><div class="sub">已确认 '+(step-33)+' / 3 场 · 只判名次</div></section>'+
   (current?heat(current):ranking(final,true))+
   (step>33 && current?heat(heats[step-34]):'')
  }
@@ -75,7 +75,7 @@ function heat(h){
 }
 function bracket(){
  if(mixed)return '<section><h2>混合团体 · 计时赛</h2><div class="sub">男女两项相加，预赛前四队进入决赛。</div></section>'+teamTable(false)+(step>=3?teamTable(true):'')
- if(step<33)return '<section>'+note('资格赛晋级名单确认后，将显示 8 人对阵树')+'<div class="sub">可从下方演示菜单选择「半决赛」。</div></section>'
+ if(step<33)return '<section>'+note('资格赛晋级名单确认后，将显示 8 人对阵图')+'<div class="sub">可从下方演示菜单选择「半决赛」。</div></section>'
  const [a,b,c]=data.heats
  return '<div class="sub">点击选手追踪晋级路径，再次点击取消</div><div class="tree"><div class="semis">'+heat(a)+heat(b)+'</div><div class="final">'+heat(c)+'</div></div>'
 }
