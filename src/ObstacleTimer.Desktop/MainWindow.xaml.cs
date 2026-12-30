@@ -26,7 +26,7 @@ public partial class MainWindow : Window
     private List<AthletePick> picks = [];
     private string? selectedHeat;
     private bool refreshing;
-    private bool closingAfterDraft;
+    private bool closingAfterDraft, savingClosingDraft;
     private GroupBox? enlargedPanel;
     private int simulatedNumber;
     private Heat? Current => heats.FirstOrDefault(h => h.Id == selectedHeat);
@@ -110,10 +110,26 @@ public partial class MainWindow : Window
         SimulationControls.Visibility = hub.Simulation ? Visibility.Visible : Visibility.Collapsed;
         liveClockTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(20) };
         liveClockTimer.Tick += (_, _) => UpdateLiveClock();
-        Closing+=async(_,e)=>{if(closingAfterDraft||!PhoneMonitor.BrowserCreated)return;e.Cancel=true;
-            bool saved=await PhoneMonitor.SaveDraftAsync();
-            if(!saved&&MessageBox.Show(this,"判读草稿尚未确认写入本机。原片与已保存判读仍保留。是否仍要关闭？","草稿保存未完成",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
-            closingAfterDraft=true;Close();};
+        Closing += async (_, e) =>
+        {
+            if (closingAfterDraft) return;
+            if (savingClosingDraft) { e.Cancel = true; return; }
+            if (!PhoneMonitor.BrowserCreated) return;
+            e.Cancel = true;
+            savingClosingDraft = true;
+            try
+            {
+                // A WebView that is still initializing can finish SaveDraftAsync synchronously.
+                // Leave this Closing event before attempting the final Close.
+                await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.Normal);
+                bool saved = await PhoneMonitor.SaveDraftAsync();
+                if (closingAfterDraft) return;
+                if (!saved && MessageBox.Show(this,"判读草稿尚未确认写入本机。原片与已保存判读仍保留。是否仍要关闭？","草稿保存未完成",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes) return;
+                closingAfterDraft = true;
+                Close();
+            }
+            finally { savingClosingDraft = false; }
+        };
         fieldStatusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         fieldStatusTimer.Tick += (_, _) => { RefreshFieldStatus(); RefreshCloudStatus(); };
         Loaded += RestoreCloud;

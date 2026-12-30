@@ -122,7 +122,7 @@ function updateManualButton(){
  reviewPanel.classList.toggle('order-only',orderOnly);
  reviewFrameButton.disabled=savingManual||adopting||zeroBusy||original.readyState<1||!selectedReviewFrame();
  manualBlocked=manualBlockReason({recordingId,runner:manualRunner.value,seconds:displayedSeconds,seeking:original.seeking,paused:original.paused,ready:original.readyState>=2,width:original.videoWidth,height:original.videoHeight,pts:timing?.frames?.framePtsUs,saving:savingManual});
- const awaitingRunner=!manualRunner.value && !!workspaceData?.members?.length;
+ const awaitingRunner=!manualRunner.value && !!workspaceData?.members?.length && !!timing?.frames?.framePtsUs?.length;
  if(awaitingRunner)manualBlocked='请选择选手';
  if(!manualBlocked){
   const pts=currentPresentedPts();
