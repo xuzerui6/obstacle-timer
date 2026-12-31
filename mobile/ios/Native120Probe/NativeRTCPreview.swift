@@ -1,5 +1,54 @@
 import AVFoundation
 import WebRTC
+import CoreImage
+
+// Preview only. A busy renderer drops preview work rather than stalling the
+// original writer. The viewfinder and timed capture share the same source.
+final class CablePreviewFrames {
+    private let work = DispatchQueue(label: "finish.preview.usb", qos: .utility)
+    private let slot = DispatchSemaphore(value: 1)
+    private let context = CIContext(options: [.cacheIntermediates: false])
+    private var encoder: NativeVideoEncoder?
+    private var last: Int64 = 0
+    private var sequence = 0
+    private var stream = UUID().uuidString
+    private var portrait: Bool?
+    private let output: (Data, Bool) -> Void
+    init(_ output: @escaping (Data, Bool) -> Void) { self.output = output }
+    func offer(_ pixel: CVPixelBuffer, degrees: Int, us: Int64, line: Double) {
+        guard slot.wait(timeout: .now()) == .success else { return }
+        work.async { [self] in
+            defer { slot.signal() }
+            guard us - last >= 60_000 else { return }
+            last = us
+            let w = CVPixelBufferGetWidth(pixel), h = CVPixelBufferGetHeight(pixel)
+            let tall = h > w
+            let scale = min(1.0, 768.0 / Double(max(w,h)))
+            let width = Int(Double(w) * scale) / 2 * 2, height = Int(Double(h) * scale) / 2 * 2
+            if portrait != tall || encoder == nil {
+                encoder = try? NativeVideoEncoder(width: width, height: height, fps: 15)
+                portrait = tall; stream = UUID().uuidString; sequence = 0
+            }
+            guard let encoder else { return }
+            var buffer: CVPixelBuffer?
+            let attrs = [kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any]()]
+            guard CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, attrs as CFDictionary, &buffer) == kCVReturnSuccess,
+                  let buffer else { return }
+            context.render(CIImage(cvPixelBuffer: pixel).transformed(by: CGAffineTransform(
+                scaleX: CGFloat(width) / CGFloat(w), y: CGFloat(height) / CGFloat(h))), to: buffer)
+            sequence += 1
+            let result = encoder.encode(buffer, pts: CMTime(value: us, timescale: 1_000_000)) { [stream, sequence, output] code, _, sample in
+                guard code == noErr, let sample,
+                      let packet = try? NativeVideoEncoder.packet(sample, streamID: stream, sequence: sequence,
+                          clientUs: us, fps: 15, encoderMode: "usb-preview", frameClockVerified: false,
+                          rotationDegrees: degrees, finishLine: line) else { return }
+                output(packet.0, packet.1)
+            }
+            if result != noErr { self.encoder = nil }
+        }
+    }
+}
+
 
 // WebRTC uses the viewfinder or the existing recording output, never a second camera.
 private final class PreviewFrames {

@@ -31,6 +31,25 @@ private enum NativeCapturePhase: Equatable {
         return layer.isPreviewing
     }
     let link = NativeTimyLink()
+    private var cableFrames: CablePreviewFrames?
+    private func updateCablePreview(_ wanted: Bool, line: Double) {
+        guard wanted && link.directActive && link.connected else {
+            if cableFrames != nil { capture.setPreviewSink(nil); cableFrames = nil }
+            return
+        }
+        if cableFrames == nil {
+            preview.close()
+            cableFrames = CablePreviewFrames { [weak self] bytes, key in
+                Task { @MainActor in
+                    guard let self, self.link.directActive, self.cableFrames != nil else { return }
+                    self.link.publishStream(bytes, key: key)
+                }
+            }
+        }
+        capture.setPreviewSink { [weak frames = cableFrames] pixel, rotation, now in
+            frames?.offer(pixel, degrees: rotation, us: now, line: line)
+        }
+    }
     private lazy var preview = NativeRTCPreview(capture: capture) { [weak self] signal in self?.link.sendPreview(signal) }
     lazy var uploader = NativeOriginalUploader(link: link)
     lazy var lifecycle = NativeCaptureLifecycle(link: link)
@@ -145,7 +164,13 @@ private enum NativeCapturePhase: Equatable {
             default: return "不支持的相机操作"
             }
         }
-        link.onPreviewSignal = { [weak self] message in self?.preview.receive(message) }
+        link.onPreviewSignal = { [weak self] message in
+            guard let self, !self.link.directActive else { return }
+            self.preview.receive(message)
+        }
+        link.$previewWanted.combineLatest($finishLine).sink { [weak self] wanted, line in
+            self?.updateCablePreview(wanted, line: line)
+        }.store(in: &observations)
         link.$connected.dropFirst().filter { !$0 }.sink { [weak self] _ in self?.preview.close() }.store(in: &observations)
         $finishLine.sink { [weak self] value in self?.preview.finishLine = value }.store(in: &observations)
         link.$stopCaptureIds.sink { [weak self] ids in

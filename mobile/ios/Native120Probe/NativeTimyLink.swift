@@ -74,6 +74,11 @@ struct NativeQueueEntry: Codable, Equatable {
     private let persistent: Bool
     private var transport: URLSession
     private let manualTransport: URLSession
+    private let direct = DirectUsb()
+    private var wifiBackup: NativeCredentials?
+    private var manualPreferred = false
+    private var lostDirectUs: Int64?
+    var directActive: Bool { credentials?.usb?.version == 2 }
     private var usbTransport: URLSession?
     private var lastUsbCheckUs: Int64 = 0
     private var credentials: NativeCredentials?
@@ -157,7 +162,9 @@ struct NativeQueueEntry: Codable, Equatable {
         deviceID = (persistent ? UserDefaults.standard.string(forKey: "native-timy-device-id") : nil) ?? UUID().uuidString.replacingOccurrences(of: "-", with: "")
         if persistent {
             UserDefaults.standard.set(deviceID, forKey: "native-timy-device-id")
+            direct.start()
             credentials = Self.loadCredentials()
+            if credentials?.usb == nil { wifiBackup = credentials }
             if let usb = credentials?.usb {
                 if let encoded = try? JSONEncoder().encode(usb),
                    let checked = try? NativeUsbBootstrap.parse(encoded, deviceID: deviceID) { configureUsbTransport(checked) }
@@ -173,6 +180,10 @@ struct NativeQueueEntry: Codable, Equatable {
                 let now = monoUs()
                 if self.persistent && now - self.lastUsbCheckUs >= 1_000_000 {
                     self.lastUsbCheckUs = now; self.checkUsbBootstrap(); self.writeUsbIdentity()
+                    if self.directActive && !self.connected {
+                        if self.lostDirectUs == nil { self.lostDirectUs = now }
+                        if now - (self.lostDirectUs ?? now) >= 5_000_000 { self.tryWifiBackup() }
+                    } else { self.lostDirectUs = nil }
                 }
                 if self.connected {
                     if now - self.lastReceivedUs > NativeSyncLimits.connectionAgeUs {
@@ -214,7 +225,9 @@ struct NativeQueueEntry: Codable, Equatable {
                     let stops = (info["stopRequests"] as? [[String: Any]] ?? []).compactMap { $0["captureId"] as? String }
                     if self.stopCaptureIds != stops { self.stopCaptureIds = stops }
                     self.transportLabel = transport?["label"] as? String ?? "传输接口未确认"
-                    self.previewWanted = info["previewWanted"] as? Bool ?? false
+                    let wanted = info["previewWanted"] as? Bool ?? false
+                    if self.previewWanted != wanted { self.previewWanted = wanted }
+                    if !wanted { self.closeStream() }
                 }
             }
         }
@@ -243,6 +256,8 @@ struct NativeQueueEntry: Codable, Equatable {
             guard data["protocol"] as? Int == 4, let token = data["token"] as? String, !token.isEmpty else { throw failure("需要协议v4电脑程序") }
             let value = NativeCredentials(server: target.server, token: token, computerId: data["computerId"] as? String)
             if persistent { try Self.saveCredentials(value) }
+            wifiBackup = value
+            manualPreferred = true
             disconnected("已配对，正在建立时间连接")
             usbTransport?.invalidateAndCancel(); usbTransport = nil; transport = manualTransport
             credentials = value; needsPair = false; resetSession("")
@@ -252,6 +267,14 @@ struct NativeQueueEntry: Codable, Equatable {
                 status = "电脑HTTPS证书尚未被系统信任，请先按电脑“设备与配对”页面完成证书信任，再扫码；不跳过证书校验"
             } else { status = "配对失败：\(error.localizedDescription)" }
         }
+    }
+    private func tryWifiBackup() {
+        guard let backup = wifiBackup, let pc = backup.computerId, pc == credentials?.usb?.computerId,
+              archive == nil || archive?.computerId == pc else { return }
+        disconnected("USB断开，尝试 Wi-Fi")
+        usbTransport?.invalidateAndCancel(); usbTransport = nil; transport = manualTransport
+        credentials = backup; needsPair = false; resetSession("")
+        pairingRevision += 1; connect()
     }
     private func configureUsbTransport(_ bootstrap: NativeUsbBootstrap) {
         usbTransport?.invalidateAndCancel()
@@ -267,6 +290,7 @@ struct NativeQueueEntry: Codable, Equatable {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             var value: [String: Any] = ["version": 1, "deviceId": deviceID, "appVersion": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.5.16",
                                         "connected": connected && credentials?.usb != nil]
+            if let tunnel = direct.identity { value["direct"] = tunnel }
             if let usb = credentials?.usb {
                 value["bootstrapId"] = usb.bootstrapId; value["computerId"] = usb.computerId; value["sessionId"] = usb.sessionId
             }
@@ -306,7 +330,7 @@ struct NativeQueueEntry: Codable, Equatable {
         } catch { if !connected { status = "USB自动连接尚未完成，请保持插线，电脑会自动重试" } }
     }
     @discardableResult func acceptUsbBootstrap(_ data: Data) throws -> Bool {
-        let usb = try NativeUsbBootstrap.parse(data, deviceID: deviceID, allowLoopback: !persistent)
+        let usb = try NativeUsbBootstrap.parse(data, deviceID: deviceID, allowLoopback: !persistent, directPort: direct.identity?["api"] as? Int)
         guard !pairing else { return false }
         // Changing computers during capture must not associate a recording with
         // a different race. A reconnect/restart of this PC preserves originals
@@ -314,15 +338,21 @@ struct NativeQueueEntry: Codable, Equatable {
         if let archive, archive.computerId != usb.computerId {
             status = "录像中保留当前电脑；停录后会自动连接USB电脑"; return false
         }
+        if credentials?.usb == nil && (manualPreferred && (connected || connecting) || archive != nil && connected) {
+            return false
+        }
         let next = NativeCredentials(server: usb.server, token: usb.token, usb: usb)
         if credentials == next && !needsPair {
             if !connected && !connecting { connect() }
             return true
         }
-        if persistent { try Self.saveCredentials(next) }
+        // The cable listener ports are process-local. Never replace a saved QR
+        // credential with them or replay an old local port on next launch.
+        if persistent && usb.version == 1 && wifiBackup == nil { try Self.saveCredentials(next) }
+        manualPreferred = false
         disconnected("已识别USB电脑，正在自动连接…")
         credentials = next; configureUsbTransport(usb); needsPair = false; resetSession("")
-        transportLabel = "USB有线 · 自动连接中"
+        transportLabel = usb.version == 2 ? "USB直连 · 连接中" : "USB有线 · 自动连接中"
         updateReadiness(now: monoUs()); pairingRevision += 1; connect(); writeUsbIdentity()
         return true
     }

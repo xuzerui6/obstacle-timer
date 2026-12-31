@@ -8,12 +8,12 @@ struct NativeUsbBootstrap: Codable, Equatable {
     let rootCertificate: String, serverCertificate: String
     static let identityFile = "obstacle-usb-identity.json"
     static let connectionFile = "obstacle-usb-connection.json"
-    static func parse(_ data: Data, deviceID: String, allowLoopback: Bool = false) throws -> Self {
+    static func parse(_ data: Data, deviceID: String, allowLoopback: Bool = false, directPort: Int? = nil) throws -> Self {
         func bad() -> NSError { NSError(domain: "NativeUsb", code: 1, userInfo: [NSLocalizedDescriptionKey: "USB连接信息无效，请保持插线并等待电脑重新连接"]) }
         guard data.count <= 65_536 else { throw bad() }
         let value = try JSONDecoder().decode(Self.self, from: data)
         func identifier(_ s: String) -> Bool { !s.isEmpty && s.count <= 100 && s.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil }
-        guard value.version == 1, value.deviceId == deviceID, identifier(value.deviceId), identifier(value.computerId),
+        guard (value.version == 1 || value.version == 2), value.deviceId == deviceID, identifier(value.deviceId), identifier(value.computerId),
               identifier(value.sessionId), identifier(value.bootstrapId), value.token.count == 64,
               value.token.range(of: "^[a-f0-9]+$", options: .regularExpression) != nil,
               let parts = URLComponents(url: value.server, resolvingAgainstBaseURL: false), parts.scheme == "https",
@@ -21,6 +21,10 @@ struct NativeUsbBootstrap: Codable, Equatable {
               parts.path.isEmpty || parts.path == "/", let host = parts.host, let port = parts.port, (1...65535).contains(port),
               let root = Data(base64Encoded: value.rootCertificate), (100...16384).contains(root.count),
               let leaf = Data(base64Encoded: value.serverCertificate), (100...16384).contains(leaf.count) else { throw bad() }
+        if value.version == 2 {
+            guard host == "127.0.0.1", port == directPort, port >= 1024 else { throw bad() }
+            return value
+        }
         let pieces = host.split(separator: ".", omittingEmptySubsequences: false)
         let octets = pieces.compactMap { Int($0) }
         guard octets.count == 4, pieces.count == 4, octets.allSatisfy({ (0...255).contains($0) }),
