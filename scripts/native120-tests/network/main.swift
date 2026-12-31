@@ -168,34 +168,46 @@ final class FixtureTrust: NSObject, URLSessionDelegate {
         await link.pair(server + "/setup#secret=wrong-secret")
         try await wait("HTTP pairing errors are surfaced without deleting recordings", { link.status.contains("fixture bad secret") }, detail: { link.status })
         let cert = try Data(contentsOf: folder.appendingPathComponent("root.der")).base64EncodedString()
+        // A manually paired connection is intentionally sticky. Its existing
+        // state and map cannot demonstrate that a USB bootstrap succeeded.
+        let manualOffer = NativeUsbBootstrap(version: 1, deviceId: link.deviceID,
+            server: URL(string: server)!, token: String(repeating: "a", count: 64),
+            bootstrapId: UUID().uuidString, computerId: "fixture-usb-computer", sessionId: "fixture-session-2",
+            rootCertificate: cert, serverCertificate: cert)
+        try await wait("manual connection remains available", { link.connected })
+        let replaced = try link.acceptUsbBootstrap(JSONEncoder().encode(manualOffer))
+        require(!replaced && link.connected, "USB interrupted an active manual connection")
+        let usbLink = NativeTimyLink(persistent: false, transport: transport)
         func usbOffer(_ session: String = "fixture-session-2", leaf: String? = nil) throws -> Data {
-            try JSONEncoder().encode(NativeUsbBootstrap(version: 1, deviceId: link.deviceID,
+            try JSONEncoder().encode(NativeUsbBootstrap(version: 1, deviceId: usbLink.deviceID,
                 server: URL(string: server)!, token: String(repeating: "a", count: 64),
                 bootstrapId: UUID().uuidString, computerId: "fixture-usb-computer", sessionId: session,
                 rootCertificate: cert, serverCertificate: leaf ?? cert))
         }
-        try link.acceptUsbBootstrap(usbOffer())
-        try await wait("USB bootstrap connects without invoking QR pairing", { link.connected && link.sessionID == "fixture-session-2" && link.latestMap != nil })
+        let accepted = try usbLink.acceptUsbBootstrap(usbOffer())
+        require(accepted, "USB bootstrap was not applied")
+        try await wait("USB bootstrap connects without invoking QR pairing", { usbLink.connected && usbLink.sessionID == "fixture-session-2" && usbLink.latestMap != nil })
         let autoFolder = folder.appendingPathComponent("usb-recording")
         try FileManager.default.createDirectory(at: autoFolder, withIntermediateDirectories: true)
-        try await beginRecordingEventually(link, folder: autoFolder)
-        let foreign = NativeUsbBootstrap(version: 1, deviceId: link.deviceID, server: URL(string: server)!,
+        try await beginRecordingEventually(usbLink, folder: autoFolder)
+        let foreign = NativeUsbBootstrap(version: 1, deviceId: usbLink.deviceID, server: URL(string: server)!,
             token: String(repeating: "a", count: 64), bootstrapId: "foreign", computerId: "other-computer", sessionId: "other-session",
             rootCertificate: cert, serverCertificate: cert)
-        let foreignAccepted = try link.acceptUsbBootstrap(JSONEncoder().encode(foreign))
+        let foreignAccepted = try usbLink.acceptUsbBootstrap(JSONEncoder().encode(foreign))
         require(!foreignAccepted, "foreign USB bootstrap was accepted during active recording")
-        require(link.connected, "foreign automatic bootstrap interrupted the current recording status=\(link.status)")
-        _ = try link.finishRecording()
+        require(usbLink.connected, "foreign automatic bootstrap interrupted the current recording status=\(usbLink.status)")
+        _ = try usbLink.finishRecording()
         print("PASS automatic USB connection cannot move an active recording to another computer")
         _ = try await transport.data(from: URL(string: server + "/test/restart")!)
-        try await wait("USB detects a restarted PC without reusing an old session", { !link.connected })
-        try link.acceptUsbBootstrap(usbOffer("fixture-session-3"))
-        try await wait("fresh USB bootstrap reconnects automatically after PC restart", { link.connected && link.sessionID == "fixture-session-3" && link.latestMap != nil })
+        try await wait("USB detects a restarted PC without reusing an old session", { !usbLink.connected })
+        let refreshed = try usbLink.acceptUsbBootstrap(usbOffer("fixture-session-3"))
+        require(refreshed, "USB restart offer was not applied")
+        try await wait("fresh USB bootstrap reconnects automatically after PC restart", { usbLink.connected && usbLink.sessionID == "fixture-session-3" && usbLink.latestMap != nil })
         let incorrectPin = Data(repeating: 1, count: 128).base64EncodedString()
-        try link.acceptUsbBootstrap(usbOffer("fixture-session-3", leaf: incorrectPin))
-        try await wait("USB rejects a mismatched server certificate", { !link.connected && link.status.contains("连接中断") })
-        try link.acceptUsbBootstrap(usbOffer("fixture-session-3"))
-        try await wait("correct USB pin recovers without deleting original evidence", { link.connected && link.latestMap != nil })
+        try usbLink.acceptUsbBootstrap(usbOffer("fixture-session-3", leaf: incorrectPin))
+        try await wait("USB rejects a mismatched server certificate", { !usbLink.connected && usbLink.status.contains("连接中断") })
+        try usbLink.acceptUsbBootstrap(usbOffer("fixture-session-3"))
+        try await wait("correct USB pin recovers without deleting original evidence", { usbLink.connected && usbLink.latestMap != nil })
         require(FileManager.default.fileExists(atPath: recording.appendingPathComponent("recording.mp4").path), "original evidence deleted during USB pin recovery")
         print("PASS USB validates the exact delivered certificate rather than trusting arbitrary TLS servers")
         print("Native HTTPS/WebSocket alignment integration passed; synthetic local fixture only")
