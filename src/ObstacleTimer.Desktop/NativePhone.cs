@@ -49,6 +49,7 @@ public sealed partial class TimingHub
         (string.IsNullOrEmpty(c.Request.Headers.Origin)||c.Request.Headers.Origin==$"{c.Request.Scheme}://{c.Request.Host}");
     private object NativeTransport(HttpContext c)
     {
+        if(IsCable(c))return new{kind="usb-direct",label="USB直连",localAddress="127.0.0.33",interfaceDescription="Apple USB"};
         var address=c.Connection.LocalIpAddress;
         if(address?.IsIPv4MappedToIPv6==true)address=address.MapToIPv4();
         var nic=NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(n=>n.GetIPProperties().UnicastAddresses.Any(a=>a.Address.Equals(address)));

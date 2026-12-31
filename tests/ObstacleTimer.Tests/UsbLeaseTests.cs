@@ -39,6 +39,22 @@ internal static class UsbLeaseTests
         var usbTokens = (Dictionary<string,UsbConnectionLease>)typeof(TimingHub).GetField("usbTokens",fields)!.GetValue(hub)!;
         tokens[lease.Token] = device; usbTokens[lease.Token] = lease;
         await hub.StartAsync();
+        var cable = new UsbConnectionLease("usb33", "https://127.0.0.1:49999", Wire.NowUs(), "usbmux");
+        bool Accepts(string local, string remote, string scheme, int target)
+        {
+            var c = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+            c.Request.Scheme=scheme;
+            c.Connection.LocalIpAddress=IPAddress.Parse(local);
+            c.Connection.RemoteIpAddress=IPAddress.Parse(remote);
+            c.Connection.LocalPort=target;
+            return (bool)typeof(TimingHub).GetMethod("UsbEndpoint",fields)!.Invoke(hub,[c,cable])!;
+        }
+        check(Accepts("::ffff:127.0.0.33", "127.0.0.1", "https", port+1), "dedicated cable HTTPS endpoint");
+        check(!Accepts("127.0.0.1", "127.0.0.1", "https", port+1) &&
+              !Accepts("127.0.0.33", "10.0.0.1", "https", port+1) &&
+              !Accepts("127.0.0.33", "127.0.0.1", "http", port+1) &&
+              !Accepts("127.0.0.33", "127.0.0.1", "https", port),
+              "direct USB admission rejects ordinary loopback, LAN peers, HTTP and wrong port");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         using var http = new HttpClient(new HttpClientHandler { ServerCertificateCustomValidationCallback = (_,_,_,_) => true })
             { BaseAddress = new Uri(origin) };

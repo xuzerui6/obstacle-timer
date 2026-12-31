@@ -271,6 +271,16 @@ public sealed partial class TimingHub : IAsyncDisposable
         });
         builder.Services.Configure<Microsoft.AspNetCore.Server.Kestrel.Core.KestrelServerOptions>(o => o.Limits.MaxRequestBodySize = 8 * 1024 * 1024);
         server = builder.Build(); server.UseWebSockets();
+        server.Use(async (ctx,next) =>
+        {
+            if (IsCable(ctx))
+            {
+                var path = ctx.Request.Path;
+                if (!ctx.Request.IsHttps || (path != "/api/ws" && !path.StartsWithSegments("/api/native")))
+                { ctx.Response.StatusCode=403; return; }
+            }
+            await next(ctx);
+        });
         string webRoot = Path.Combine(AppContext.BaseDirectory, "phone");
         if (Directory.Exists(webRoot))
         {
@@ -299,6 +309,7 @@ public sealed partial class TimingHub : IAsyncDisposable
                             (!lease.Allows(Wire.NowUs(),UsbEndpoint(ctx,lease)) ||
                              !lease.AllowsPeer(Ipv4(ctx.Connection.RemoteIpAddress)!,ctx.Request.Path=="/api/ws" && ctx.WebSockets.IsWebSocketRequest)))
                         {ctx.Response.StatusCode=401;return;}
+                        if(IsCable(ctx) && lease?.InterfaceId != "usbmux"){ctx.Response.StatusCode=403;return;}
                         if(lease != null)
                         {
                             ctx.Items[typeof(UsbConnectionLease)] = lease;

@@ -55,11 +55,18 @@ public sealed partial class TimingHub
     [DllImport("iphlpapi.dll")]
     private static extern uint GetBestInterface(uint destination, out uint index);
 
+    // Only the physical USB helper dials this destination. Keep the public
+    // LAN, desktop monitor and direct USB credential domains disjoint.
+    private static readonly IPAddress CableAddress = IPAddress.Parse("127.0.0.33");
+    private static bool IsCable(HttpContext c) => CableAddress.Equals(Ipv4(c.Connection.LocalIpAddress));
     private bool UsbEndpoint(HttpContext context, UsbConnectionLease lease)
     {
         var local = Ipv4(context.Connection.LocalIpAddress);
         var remote = Ipv4(context.Connection.RemoteIpAddress);
         var server = new Uri(lease.Server);
+        if (lease.InterfaceId == "usbmux")
+            return IsCable(context) && context.Request.IsHttps && context.Connection.LocalPort == HttpsPort &&
+                remote != null && IPAddress.IsLoopback(remote);
         if (!context.Request.IsHttps || local == null || local.ToString() != server.Host || context.Connection.LocalPort != server.Port ||
             remote?.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork)
             return false;
@@ -135,7 +142,10 @@ public sealed partial class TimingHub
         {
             ValidatePhoneBinding(device);
             if(Engine.OnlinePhone is {} online&&online!=device)return new{status="phone-in-use"};
-            if(UsbServer() is not { } endpoint)
+            bool direct=request.TryGetProperty("directApi",out var api) && api.ValueKind==JsonValueKind.Number &&
+                api.TryGetInt32(out _) && api.GetInt32() is >=1024 and <=65535;
+            (string Server,string InterfaceId)? target=direct ? ($"https://127.0.0.1:{api.GetInt32()}", "usbmux") : UsbServer();
+            if(target is not { } endpoint)
             {
                 RevokeUsb(device);
                 return new{status="waiting-network"};
@@ -146,9 +156,10 @@ public sealed partial class TimingHub
                 usbTokens[lease.Token]=lease;tokens[lease.Token]=device;
             }
             lease.Seen(Wire.NowUs());
+            int? directPort=direct?HttpsPort:null;
             if(Engine.OnlinePhone==device&&sockets.TryGetValue(device,out var peer)&&peer.IsUsb)
-                return new{status="connected"};
-            return new{status="offer",connection=new{version=1,deviceId=device,server=lease.Server,token=lease.Token,
+                return new{status="connected",directPort};
+            return new{status="offer",directPort,connection=new{version=direct?2:1,deviceId=device,server=lease.Server,token=lease.Token,
                 bootstrapId=lease.Id,computerId=ComputerId,sessionId=Engine.SessionId,
                 rootCertificate=Convert.ToBase64String(tls.Root.RawData),
                 serverCertificate=Convert.ToBase64String(tls.Server.RawData)}};

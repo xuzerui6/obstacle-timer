@@ -25,6 +25,64 @@ class FakeAfc:
     async def rename(self,a,b):self.writes.extend([a,b]);self.files[b]=self.files.pop(a)
 
 class UsbAutoPairTests(unittest.IsolatedAsyncioTestCase):
+    def test_direct_requires_distinct_ports_and_a_full_key(self):
+        phone = {"direct": {"api": 53111, "mux": 53112, "key": module.base64.b64encode(bytes(32)).decode()}}
+        self.assertEqual(module.direct_identity(phone), (53111, 53112, bytes(32)))
+        for invalid in ({"api": 53112}, {"mux": 22}, {"api": True}, {"mux": 65536}, {"key": "bad"}):
+            self.assertIsNone(module.direct_identity({"direct": {**phone["direct"], **invalid}}))
+
+    async def test_cable_duplex_disconnect_and_wifi_rejection(self):
+        import socket
+        peers = asyncio.Queue()
+        async def echo(reader, writer):
+            try:
+                while chunk := await reader.read(8192):
+                    writer.write(chunk)
+                    await writer.drain()
+            finally:
+                writer.close()
+
+        class Device:
+            devid, serial, connection_type = 5, "fixture", "USB"
+
+            async def connect(self, _port):
+                one, two = socket.socketpair()
+                peers.put_nowait(two)
+                return one
+
+        server = await asyncio.start_server(echo, "127.0.0.33", 0)
+        port = server.sockets[0].getsockname()[1]
+        relay = module.DirectRelay()
+        device = Device()
+        key = bytes(range(32))
+        try:
+            async with server:
+                for _ in range(2):
+                    relay.update(device, (51111, 52222, key), port)
+                    peer = await asyncio.wait_for(peers.get(), 3)
+                    reader, writer = await asyncio.open_connection(sock=peer)
+                    writer.write(key)
+                    self.assertEqual(await asyncio.wait_for(reader.readexactly(32), 3),
+                                     module.hmac.digest(key, key, "sha256"))
+                    body = bytes(range(256)) * 600
+                    writer.write(bytes([1]) + body)
+                    await writer.drain()
+                    self.assertEqual(await asyncio.wait_for(reader.readexactly(len(body)), 5), body)
+                    relay.stop()
+                    self.assertEqual(await asyncio.wait_for(reader.read(1), 3), b"")
+                    writer.close()
+                    await writer.wait_closed()
+                    while not peers.empty():
+                        peers.get_nowait().close()
+                device.connection_type = "Network"
+                relay.update(device, (51111, 52222, key), port)
+                self.assertFalse(relay.idle)
+        finally:
+            relay.stop()
+            server.close()
+            while not peers.empty():
+                peers.get_nowait().close()
+
     async def test_poll_leaves_room_for_retry_inside_usb_lease(self):
         from unittest.mock import patch
         deadlines = []
