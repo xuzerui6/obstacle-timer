@@ -10,6 +10,16 @@ do {
         let input = NativeClockMap.fitInput(burst, now: now)
         precondition(input.count <= 120 && input.first?.id == "burst-0" && input.last?.id == "burst-799")
         precondition(NativeClockMap.make(session: "dense", samples: input, now: now, epoch: "test")?.usable == true)
+    let first = NativeProbeSchedule.CableBurst(started: now)
+    precondition(first.following(rtt: 1_500, now: now + 2_000) == nil)
+    precondition(first.following(rtt: 1_501, now: now + 15_000) == nil)
+    precondition(first.following(rtt: 1_501, now: now - 1) == nil)
+    var slow = first
+    for i in 1...3 {
+        slow = slow.following(rtt: 2_100, now: now + Int64(i * 2_200))!
+        precondition(slow.retries == i && slow.started == now)
+    }
+    precondition(slow.following(rtt: 2_100, now: now + 9_000) == nil)
     let delay = NativeProbeSchedule.delayNs
     precondition(delay(false, false, nil) == 125_000_000)
     precondition(delay(false, true, nil) == 100_000_000)

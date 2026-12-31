@@ -149,6 +149,19 @@ struct NativeDeviceClock: Codable {
 }
 // Probe earlier during timed takes without relaxing any precision gates.
 enum NativeProbeSchedule {
+    // Only the dedicated, authenticated USB lane may retry. Each attempt
+    // has a fresh nonce and four independent timestamps. No timer or loop
+    // on a stalled connection: the next request requires a valid reply.
+    struct CableBurst {
+        let started: Int64
+        var retries = 0
+        func following(rtt: Double, now: Int64) -> Self? {
+            guard rtt > NativeClockPrecision.maxRtt, retries < 3,
+                  now >= started, now - started < 15_000 else { return nil }
+            return Self(started: started, retries: retries + 1)
+        }
+    }
+
     static func delayNs(timed: Bool, recovering: Bool, ageUs: Double?) -> UInt64 {
         guard timed else { return recovering ? 100_000_000 : 125_000_000 }
         if recovering || (ageUs ?? Double.infinity) >= NativeClockPrecision.supportAge / 5 {
@@ -364,6 +377,10 @@ struct NativeSyncDiagnostic: Codable {
     let lastQualifiedUs: Int64?
     let rttUs: Double?
     let residualUs: Double?
+    var recentCount: Int?
+    var qualifiedCount: Int?
+    var fitState: String?
+    var spanUs: Int64?
 }
 
 struct NativeAlignmentArchive: Codable {

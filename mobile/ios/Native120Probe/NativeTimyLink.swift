@@ -79,6 +79,7 @@ struct NativeQueueEntry: Codable, Equatable {
     private var manualPreferred = false
     private var lostDirectUs: Int64?
     private var cableClock = false
+    private var pendingCable: (id: String, burst: NativeProbeSchedule.CableBurst)?
     var directActive: Bool { credentials?.usb?.version == 2 }
     private var usbTransport: URLSession?
     private var lastUsbCheckUs: Int64 = 0
@@ -450,8 +451,18 @@ struct NativeQueueEntry: Codable, Equatable {
                 }
                 lastQualifiedSample = sample
             }
+            // Bound history even if the last reply in every burst is lost.
+            if samples.count >= 6000 { samples.removeFirst(samples.count - 5999) }
             samples.append(sample)
-            samples = Array(samples.filter { received - $0.t4 <= NativeSyncLimits.historyUs }.suffix(1200))
+            // Preserve slow observations too. Fit once at the end of a burst
+            // to keep regression work off the path to the next measurement.
+            if let outstanding = pendingCable, outstanding.id == reply.id {
+                pendingCable = nil
+                if let next = outstanding.burst.following(rtt: sample.rtt, now: monoUs()),
+                   sendCableProbe(next) { return }
+            }
+            // Four attempts per 43 ms plus the initial connection burst.
+            samples.removeAll { received - $0.t4 > NativeSyncLimits.historyUs }
             if let map = NativeClockMap.make(session: sessionID, samples: NativeClockMap.fitInput(samples, now: received), now: received, epoch: clockEpoch) {
                 // A sliding bucket boundary can temporarily lose a fit point.
                 // Never refresh the previous proof's timestamp or archive it twice.
@@ -490,6 +501,7 @@ struct NativeQueueEntry: Codable, Equatable {
         sessionID = session; resetClockEpoch(); anchors = []; latestClock = nil; currentHeat = nil
     }
     private func resetClockEpoch() {
+        pendingCable = nil
         clockEpoch = UUID().uuidString; samples = []; pending = [:]; maps = []; latestMap = nil; lastQualifiedSample = nil
     }
     private func disconnected(_ reason: String) {
@@ -513,9 +525,12 @@ struct NativeQueueEntry: Codable, Equatable {
     }
     private func logSync(_ event: String, now: Int64) {
         guard archive != nil, !recordingOrderOnly else { return }
+        let recent = samples.filter { $0.t4 <= now && now - $0.t4 <= NativeSyncLimits.mapAgeUs }
         let entry = NativeSyncDiagnostic(atClientUs: now, event: event, state: String(describing: readiness),
             previousMapUs: archive?.maps.last?.sampledClientUs, currentMapUs: latestMap?.sampledClientUs,
-            lastQualifiedUs: lastQualifiedSample?.t4, rttUs: latestMap?.rttUs, residualUs: latestMap?.fitResidualUs)
+            lastQualifiedUs: lastQualifiedSample?.t4, rttUs: latestMap?.rttUs, residualUs: latestMap?.fitResidualUs,
+            recentCount: recent.count, qualifiedCount: recent.filter { $0.rtt <= NativeClockPrecision.maxRtt }.count,
+            fitState: latestMap?.driftState, spanUs: latestMap?.sampleSpanUs)
         var log = archive?.syncDiagnostics ?? []
         log.append(entry)
         archive?.syncDiagnostics = Array(log.suffix(64))
@@ -644,10 +659,8 @@ struct NativeQueueEntry: Codable, Equatable {
             }
         }
     }
-    private func sync() async {
-        guard let socket, !sessionID.isEmpty else { return }
-        let now = monoUs()
-        pending = pending.filter { now - $0.value <= NativeSyncLimits.mapAgeUs }
+    private func sendCableProbe(_ burst: NativeProbeSchedule.CableBurst) -> Bool {
+        guard let socket, connected, !sessionID.isEmpty else { return false }
         let id = UUID().uuidString
         if cableClock, let usb = credentials?.usb, directActive,
            let sent = direct.probe(token: usb.token, session: sessionID, epoch: clockEpoch, id: id, reply: { [weak self, weak socket] bytes, arrived in
@@ -658,8 +671,18 @@ struct NativeQueueEntry: Codable, Equatable {
                }
            }) {
             pending[id] = sent
-            return
+            pendingCable = (id, burst)
+            return true
         }
+        return false
+    }
+
+    private func sync() async {
+        guard let socket, !sessionID.isEmpty else { return }
+        let now = monoUs()
+        pending = pending.filter { now - $0.value <= NativeSyncLimits.mapAgeUs }
+        if sendCableProbe(.init(started: now)) { return }
+        let id = UUID().uuidString
         // Both strings are locally generated UUIDs. Prepare before measuring RTT.
         let prefix = #"{"type":"sync","data":{"id":"\#(id)","clockEpoch":"\#(clockEpoch)","t1":"#
         let sent = monoUs()

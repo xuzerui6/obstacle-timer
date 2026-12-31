@@ -81,17 +81,25 @@ internal sealed class DirectUsbListener : IConnectionListenerFactory,
     // Measure the actual receive boundary before any parsing or application
     // dispatch. Each request and reply is authenticated with the live cable
     // lease. The archived clock proof is identical to the HTTPS/WSS path.
-    private async Task ServeClock(Socket socket, UsbConnectionLease lease,
+    private Task ServeClock(Socket socket, UsbConnectionLease lease,
         Func<string,string,string,long,long,byte[]?> sign)
+        => Task.Factory.StartNew(() =>
     {
         try
         {
+            // A bounded, blocking reader avoids thread pool queuing behind video
+            // uploads. Closing the lease must also unblock an idle USB read.
+            Thread.CurrentThread.Priority = ThreadPriority.AboveNormal;
             using var lifetime = lease.Link(stopping.Token);
+            using var interrupt = lifetime.Token.Register(socket.Dispose);
+            socket.Blocking = true;
+            socket.ReceiveTimeout = socket.SendTimeout = 6000;
+            using var stream = new NetworkStream(socket, ownsSocket:false);
             byte[] key=Encoding.UTF8.GetBytes(lease.Token);
             byte[] request=new byte[288], reply=new byte[544];
             while (!lifetime.IsCancellationRequested)
             {
-                await Read(socket,request,lifetime.Token);
+                stream.ReadExactly(request);
                 long t2=Wire.NowUs();
                 if (!CryptographicOperations.FixedTimeEquals(
                         HMACSHA256.HashData(key, request.AsSpan(0,256)),request.AsSpan(256))) break;
@@ -102,12 +110,12 @@ internal sealed class DirectUsbListener : IConnectionListenerFactory,
                 reply.AsSpan(0,512).Fill(32);
                 data.CopyTo(reply,0);
                 HMACSHA256.HashData(key,reply.AsSpan(0,512),reply.AsSpan(512));
-                await Write(socket,reply,lifetime.Token);
+                stream.Write(reply);
             }
         }
         catch(Exception ex) when(ex is IOException or OperationCanceledException or SocketException or ObjectDisposedException) {}
         finally { socket.Dispose(); capacity.Release(); }
-    }
+    }, CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default);
 
     private static async Task Read(Socket socket, Memory<byte> buffer, CancellationToken token)
     {
