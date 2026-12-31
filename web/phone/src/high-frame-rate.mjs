@@ -12,7 +12,7 @@ export class HfrDecoder {
  constructor({Decoder=globalThis.VideoDecoder,Chunk=globalThis.EncodedVideoChunk,output,error}){
   this.Decoder=Decoder;this.Chunk=Chunk;this.output=output;this.error=error;this.stream='';this.sequence=0;this.pts=-1;this.missing=0;this.overload=0;this.decoded=0;this.pending=new Map();this.reset();
  }
- reset(){this.ticket=(this.ticket??0)+1;const ticket=this.ticket;this.decoder?.close();this.pending.clear();this.waitKey=true;this.decoder=new this.Decoder({output:frame=>{if(ticket!==this.ticket){frame.close();return;}this.decoded++;const meta=this.pending.get(frame.timestamp);this.pending.delete(frame.timestamp);this.output(frame,meta);},error:e=>{if(ticket!==this.ticket)return;this.waitKey=true;this.error(e);}});}
+ reset(){this.ticket=(this.ticket??0)+1;const ticket=this.ticket;if(this.decoder?.state!=='closed')this.decoder?.close();this.pending.clear();this.waitKey=true;this.decoder=new this.Decoder({output:frame=>{if(ticket!==this.ticket){frame.close();return;}this.decoded++;const meta=this.pending.get(frame.timestamp);this.pending.delete(frame.timestamp);this.output(frame,meta);},error:e=>{if(ticket!==this.ticket)return;if(this.usbSoftware)this.useDefault=true;this.reset();this.error(e);}});}
  push(buffer,receivedUs=performance.now()*1000){
   const {header:h,data}=unpackHfr(buffer);
   if(h.streamId!==this.stream){this.reset();this.stream=h.streamId;this.sequence=0;this.pts=-1;}
@@ -24,12 +24,21 @@ export class HfrDecoder {
   if(this.decoder.decodeQueueSize>=30||this.pending.size>=60){this.overload++;this.reset();}
   if(this.waitKey){if(!h.key)return h;
    if(!h.description||!/^avc1\.[0-9a-f]{6}$/i.test(h.codec))throw Error('缺少编码配置');
-   this.decoder.configure({codec:h.codec,codedWidth:h.width,codedHeight:h.height,description:Uint8Array.from(atob(h.description),c=>c.charCodeAt(0)),optimizeForLatency:true});this.waitKey=false;
+   // WebView2 may hold six frames in the hardware AVC pipeline. Only
+   // the small USB monitor stream should prefer the low-buffer CPU path.
+   this.usbSoftware=!this.useDefault&&h.encoderMode==='usb-preview'&&Math.max(h.width,h.height)<=768&&h.fps<=30;
+   const config={codec:h.codec,codedWidth:h.width,codedHeight:h.height,description:Uint8Array.from(atob(h.description),c=>c.charCodeAt(0)),optimizeForLatency:true};
+   try{this.decoder.configure(this.usbSoftware?{...config,hardwareAcceleration:'prefer-software'}:config);}
+   catch(error){
+    if(!this.usbSoftware)throw error;
+    this.useDefault=true;this.usbSoftware=false;this.reset();this.decoder.configure(config);
+   }
+   this.waitKey=false;
   }
   this.pending.set(h.ptsUs,{header:h,receivedUs});
   this.decoder.decode(new this.Chunk({type:h.key?'key':'delta',timestamp:h.ptsUs,data}));return h;
  }
- close(){this.ticket++;this.pending.clear();this.decoder?.close();}
+ close(){this.ticket++;this.pending.clear();if(this.decoder?.state!=='closed')this.decoder?.close();}
 }
 export function startHighFrameRate({canvas,status,cadence,onActive,latency,rotationOverride,onMetadata}){
  let ws,decoder,retry,closed=false,received=0,shown=0,lastAt=performance.now(),lastReceived=0,lastDecoded=0,decoded=0,lastShown=0,lastFrameAt=0,raf,lastTiming;
@@ -63,7 +72,7 @@ export function startHighFrameRate({canvas,status,cadence,onActive,latency,rotat
   if(active){cadence.textContent=`实收 ${((received-lastReceived)/dt).toFixed(1)} fps · 解码 ${((decoded-lastDecoded)/dt).toFixed(1)} fps · 屏幕呈现 ${((shown-lastShown)/dt).toFixed(1)} fps · 缺帧 ${decoder.missing} · 解码过载 ${decoder.overload}`;
    if(now-lastFrameAt>2500){painter.clear();setActive(false);setStatus('高帧率画面已停止或中断，等待手机相机');}}
   if(latency){const t=lastTiming,ms=value=>value==null?'待测':(value/1000).toFixed(1)+'ms';
-   latency.textContent=t?`相机帧到电脑绘制（估算）：${ms(t.totalUs)} · 采集至打包 ${ms(t.captureUs)} · 手机发送等待 ${ms(t.phoneQueueUs)} · 传输（估算）${ms(t.wireUs)} · 电脑接收至绘制 ${ms(t.computerUs??t.localUs)} · 编码模式 ${t.encoderMode==='low-latency-rate-control'?'低延迟':t.encoderMode==='realtime-compatible'?'兼容模式':'待测'} · 同步采样散布 ${ms(t.syncSpreadUs)}。不含屏幕扫描/曝光标定，不用于成绩校正。`:'延迟诊断：等待相机帧；旧App仅能测电脑侧耗时';
+   latency.textContent=t?`相机帧到电脑绘制（估算）：${ms(t.totalUs)} · 采集至打包 ${ms(t.captureUs)} · 手机发送等待 ${ms(t.phoneQueueUs)} · 传输（估算）${ms(t.wireUs)} · 电脑接收至绘制 ${ms(t.computerUs??t.localUs)} · 编码模式 ${t.encoderMode==='usb-preview'?'USB 预览':t.encoderMode==='low-latency-rate-control'?'低延迟':t.encoderMode==='realtime-compatible'?'兼容模式':'待测'} · 同步采样散布 ${ms(t.syncSpreadUs)}。不含屏幕扫描/曝光标定，不用于成绩校正。`:'延迟诊断：等待相机帧；旧App仅能测电脑侧耗时';
    if(t){latency.dataset.localMs=String((t.localUs??0)/1000);latency.dataset.totalMs=t.totalUs==null?'':String(t.totalUs/1000);}
   }
   lastAt=now;lastReceived=received;lastDecoded=decoded;lastShown=shown;
