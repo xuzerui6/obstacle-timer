@@ -153,7 +153,10 @@ async def deliver(afc, phone, exchange, relay=None, device=None):
     if reply.get("status") != "offer":
         return reply.get("status", "retrying")
     value = reply.get("connection") or {}
-    if value.get("version") != 1 or value.get("deviceId") != phone["deviceId"]:
+    version = value.get("version")
+    if version not in (1, 2) or value.get("deviceId") != phone["deviceId"]:
+        raise ValueError("reply-owner-mismatch")
+    if version == 2 and (not direct or value.get("server") != f"https://127.0.0.1:{direct[0]}"):
         raise ValueError("reply-owner-mismatch")
     data = json.dumps(value, separators=(",", ":")).encode()
     if len(data) > MAXIMUM:

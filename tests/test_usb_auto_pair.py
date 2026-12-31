@@ -31,6 +31,25 @@ class UsbAutoPairTests(unittest.IsolatedAsyncioTestCase):
         for invalid in ({"api": 53112}, {"mux": 22}, {"api": True}, {"mux": 65536}, {"key": "bad"}):
             self.assertIsNone(module.direct_identity({"direct": {**phone["direct"], **invalid}}))
 
+    async def test_direct_mailbox_accepts_only_current_local_listener(self):
+        from unittest.mock import Mock
+        phone = {"version": 1, "deviceId": "test", "direct": {
+            "api": 52100, "mux": 52101, "key": module.base64.b64encode(bytes(32)).decode()}}
+        afc, relay, device = FakeAfc(), Mock(), Mock()
+        value = {"version": 2, "deviceId": "test", "server": "https://127.0.0.1:52100"}
+        async def exchange(request):
+            self.assertEqual(request, {"type": "prepare", "deviceId": "test", "directApi": 52100})
+            return {"status": "offer", "directPort": 8766, "connection": value}
+        self.assertEqual(await module.deliver(afc, phone, exchange, relay, device), "offer")
+        self.assertEqual(json.loads(afc.files[module.CONNECTION]), value)
+        for bad in ("https://127.0.0.1:52101", "https://192.168.1.1:52100"):
+            value["server"] = bad
+            with self.assertRaises(ValueError):
+                await module.deliver(afc, phone, exchange, relay, device)
+        value["version"] = 3
+        with self.assertRaises(ValueError):
+            await module.deliver(afc, phone, exchange, relay, device)
+
     async def test_cable_duplex_disconnect_and_wifi_rejection(self):
         import socket
         peers = asyncio.Queue()
