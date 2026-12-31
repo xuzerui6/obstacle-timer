@@ -78,6 +78,7 @@ struct NativeQueueEntry: Codable, Equatable {
     private var wifiBackup: NativeCredentials?
     private var manualPreferred = false
     private var lostDirectUs: Int64?
+    private var cableClock = false
     var directActive: Bool { credentials?.usb?.version == 2 }
     private var usbTransport: URLSession?
     private var lastUsbCheckUs: Int64 = 0
@@ -217,6 +218,7 @@ struct NativeQueueEntry: Codable, Equatable {
                 if self.connected, let ws = self.socket, let info = try? await self.request("/api/native/session"),
                    self.socket === ws, (info["sessionId"] as? String).map({ $0 == self.sessionID }) ?? true {
                     self.supportsNativeStatus = (info["features"] as? [String])?.contains("native-status-v1") == true
+                    self.cableClock = self.directActive && (info["features"] as? [String])?.contains("usb-clock-v1") == true
                     self.supportsAutoSync = (info["features"] as? [String])?.contains(NativeClockPrecision.version) == true
                     self.pcAppVersion = info["appVersion"] as? String
                     let transport = info["transport"] as? [String: Any]
@@ -491,6 +493,7 @@ struct NativeQueueEntry: Codable, Equatable {
         clockEpoch = UUID().uuidString; samples = []; pending = [:]; maps = []; latestMap = nil; lastQualifiedSample = nil
     }
     private func disconnected(_ reason: String) {
+        cableClock = false; direct.resetClock()
         interruptEvidence(reason)
         receiving?.cancel(); burst?.cancel(); socket?.cancel(with: .goingAway, reason: nil); socket = nil
         computerID = nil; pcAppVersion = nil
@@ -645,6 +648,17 @@ struct NativeQueueEntry: Codable, Equatable {
         guard let socket, !sessionID.isEmpty else { return }
         let now = monoUs()
         pending = pending.filter { now - $0.value <= NativeSyncLimits.mapAgeUs }
+        if cableClock, let usb = credentials?.usb, directActive,
+           let sent = direct.probe(token: usb.token, session: sessionID, epoch: clockEpoch, id: id, reply: { [weak self, weak socket] bytes, arrived in
+               Task { @MainActor in
+                   guard let self, let socket, self.socket === socket, self.cableClock,
+                         (try? self.decoder.decode(NativeEnvelope.self, from: bytes))?.type == "sync" else { return }
+                   try? self.receive(bytes, received: arrived)
+               }
+           }) {
+            pending[id] = sent
+            return
+        }
         // Both strings are locally generated UUIDs. Prepare before measuring RTT.
         let id = UUID().uuidString
         let prefix = #"{"type":"sync","data":{"id":"\#(id)","clockEpoch":"\#(clockEpoch)","t1":"#

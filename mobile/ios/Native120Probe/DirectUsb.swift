@@ -11,6 +11,11 @@ final class DirectUsb {
     private var local: [NWConnection] = [], cable: [NWConnection] = []
     private var live: [ObjectIdentifier: NWConnection] = [:]
     private var partners: [ObjectIdentifier: NWConnection] = [:]
+    private var clock: NWConnection?
+    private var clockBytes = Data()
+    private var clockReply: ((Data, Int64) -> Void)?
+    private var clockKey: SymmetricKey?
+    private var clockLast: Int64 = 0
     private var ready = Set<Int>()
     private var generation = 0
 
@@ -71,6 +76,9 @@ final class DirectUsb {
     private func close(_ c: NWConnection) {
         let id = ObjectIdentifier(c)
         guard live.removeValue(forKey: id) != nil else { return }
+        if clock === c {
+            clock = nil; clockKey = nil; clockReply = nil; clockBytes = Data()
+        }
         local.removeAll { $0 === c }
         cable.removeAll { $0 === c }
         c.cancel()
@@ -88,7 +96,7 @@ final class DirectUsb {
         c.start(queue: queue)
         queue.asyncAfter(deadline: .now() + 8) { [weak self, weak c] in
             guard let self, let c, self.partners[ObjectIdentifier(c)] == nil,
-                  !self.cable.contains(where: { $0 === c }) else { return }
+                  self.clock !== c, !self.cable.contains(where: { $0 === c }) else { return }
             self.close(c)
         }
         guard isCable else { local.append(c); pair(); return }
@@ -108,9 +116,63 @@ final class DirectUsb {
             self.pair()
         }
     }
+    func resetClock() {
+        queue.async { [weak self] in
+            guard let self, let c = self.clock else { return }
+            self.close(c)
+        }
+    }
+
+    // Only use a lane after capability negotiation over the pinned TLS socket.
+    // Challenge MACs use the launch secret. Time messages use the separate
+    // current USB lease token, never included in a message.
+    func probe(token: String, session: String, epoch: String, id: String,
+               reply: @escaping (Data, Int64) -> Void) -> Int64? {
+        queue.sync {
+            let now = monoUs()
+            if let old = clock, now - clockLast > 2_000_000 { close(old) }
+            if clock == nil {
+                guard !cable.isEmpty else { return nil }
+                let c = cable.removeFirst()
+                clock = c; clockLast = now
+                clockKey = SymmetricKey(data: Data(token.utf8))
+                c.send(content: Data([2]), completion: .contentProcessed { [weak self] error in
+                    if error != nil { self?.close(c) }
+                })
+            }
+            guard let c = clock, let key = clockKey else { return nil }
+            clockReply = reply
+            let sent = monoUs()
+            var body = Data("\(session)|\(epoch)|\(id)|\(sent)".utf8)
+            guard body.count <= 256 else { return nil }
+            body.append(Data(repeating: 32, count: 256 - body.count))
+            body.append(contentsOf: HMAC<SHA256>.authenticationCode(for: body, using: key))
+            c.send(content: body, completion: .contentProcessed { [weak self] error in
+                if error != nil { self?.close(c) }
+            })
+            return sent
+        }
+    }
+
     private func readCable(_ c: NWConnection) {
         c.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] bytes, _, done, error in
             guard let self else { return }
+            if self.clock === c {
+                let arrived = monoUs()
+                guard let bytes, !done, error == nil, let key = self.clockKey else { self.close(c); return }
+                self.clockBytes.append(bytes)
+                while self.clockBytes.count >= 544 {
+                    let body = Data(self.clockBytes.prefix(512))
+                    let tag = Data(self.clockBytes.dropFirst(512).prefix(32))
+                    self.clockBytes.removeFirst(544)
+                    guard HMAC<SHA256>.isValidAuthenticationCode(tag, authenticating: body, using: key)
+                    else { self.close(c); return }
+                    self.clockLast = arrived
+                    self.clockReply?(body, arrived)
+                }
+                self.readCable(c)
+                return
+            }
             guard let a = self.partners[ObjectIdentifier(c)], let bytes, !bytes.isEmpty, error == nil
             else { self.close(c); return }
             a.send(content: bytes, completion: .contentProcessed { [weak self] error in

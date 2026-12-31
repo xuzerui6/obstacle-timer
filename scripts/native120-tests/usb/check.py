@@ -17,7 +17,7 @@ def exact(s, count):
     return bytes(result)
 
 
-with subprocess.Popen([sys.argv[1]], stdout=subprocess.PIPE) as fixture:
+with subprocess.Popen([sys.argv[1]], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as fixture:
     try:
         config = json.loads(fixture.stdout.readline())
         key = base64.b64decode(config["key"])
@@ -46,6 +46,18 @@ with subprocess.Popen([sys.argv[1]], stdout=subprocess.PIPE) as fixture:
                 assert exact(peer, len(payload)) == payload
                 peer.sendall(payload)
                 assert exact(phone, len(payload)) == payload
+        with cable() as peer:
+            fixture.stdin.write(b"probe\n")
+            fixture.stdin.flush()
+            assert exact(peer, 1) == bytes([2])
+            request = exact(peer, 288)
+            assert request.startswith(b"session|epoch|probe|")
+            assert hmac.compare_digest(request[256:], hmac.digest(b"fixture", request[:256], "sha256"))
+            body = b"{}".ljust(512)
+            peer.sendall(body[:15])
+            peer.sendall(body[15:] + hmac.digest(b"fixture", body, "sha256"))
+            import select
+            assert select.select([fixture.stdout], [], [], 5)[0] and fixture.stdout.readline().strip() == b"reply-ok"
         print("USB relay rejected invalid proof, recovered and passed duplex payloads")
     finally:
         fixture.terminate()
