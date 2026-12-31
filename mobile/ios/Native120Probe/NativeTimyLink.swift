@@ -648,6 +648,7 @@ struct NativeQueueEntry: Codable, Equatable {
         guard let socket, !sessionID.isEmpty else { return }
         let now = monoUs()
         pending = pending.filter { now - $0.value <= NativeSyncLimits.mapAgeUs }
+        let id = UUID().uuidString
         if cableClock, let usb = credentials?.usb, directActive,
            let sent = direct.probe(token: usb.token, session: sessionID, epoch: clockEpoch, id: id, reply: { [weak self, weak socket] bytes, arrived in
                Task { @MainActor in
@@ -660,7 +661,6 @@ struct NativeQueueEntry: Codable, Equatable {
             return
         }
         // Both strings are locally generated UUIDs. Prepare before measuring RTT.
-        let id = UUID().uuidString
         let prefix = #"{"type":"sync","data":{"id":"\#(id)","clockEpoch":"\#(clockEpoch)","t1":"#
         let sent = monoUs()
         pending[id] = sent
