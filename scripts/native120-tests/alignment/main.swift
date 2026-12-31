@@ -109,6 +109,16 @@ do {
     check(!stale.overlaps(fitWindow(tail + [probe(edge + 200_000, 1_200)])), "no fresh support")
     check(!stale.overlaps(fitWindow(tail + [probe(edge + 200_000, 500, shift: 4_000)])), "no clock step")
     check(!stale.overlaps(fitWindow(tail + [probe(edge + 1_100_000, 500)])), "no long gap")
+    let t = stable.sampledClientUs
+    let noisy = ticks + [probe(t + 50_000, 550, shift: 400), probe(t + 100_000, 500)]
+    let early = fitWindow(noisy)
+    let later = fitWindow(noisy + [probe(t + 250_000, 500)])
+    check(early.usable && !stable.overlaps(early), "early midpoint fails on a noisy observation")
+    check(stable.canWaitForOverlap(early, now: t + 101_000), "wait without adopting unsupported midpoint")
+    check(stable.overlaps(later), "later candidate proves overlap against original proof")
+    check(!stable.canWaitForOverlap(early, now: t + 1_000_000), "waiting never extends support")
+    check(!previous.canWaitForOverlap(shifted, now: t), "contradictory clocks fail immediately")
+    check(!previous.canWaitForOverlap(newEpoch, now: t), "changed epoch fails immediately")
     let slow = fitWindow(ticks.filter { $0.rtt > 1_500 })
     check(!slow.usable && state(slow) == .slowLink, "sustained latency still blocks recording")
 }

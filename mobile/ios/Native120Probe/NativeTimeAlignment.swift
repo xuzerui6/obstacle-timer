@@ -290,6 +290,19 @@ extension NativeClockMap {
         }
     }
 
+    // A recovered sample may be good at its own timestamp but not yet
+    // support the handoff midpoint. Waiting never appends a proof or moves
+    // the deadline. A later candidate still has to pass overlaps in full.
+    func canWaitForOverlap(_ next: NativeClockMap, now: Int64) -> Bool {
+        guard sessionId == next.sessionId, clockEpoch == next.clockEpoch,
+              sampledClientUs < next.sampledClientUs, next.sampledClientUs <= now,
+              Double(now - sampledClientUs) < NativeClockPrecision.supportAge,
+              usable, next.usable else { return false }
+        return [sampledClientUs, next.sampledClientUs].allSatisfy {
+            abs(offset(at: $0) - next.offset(at: $0)) <= NativeClockPrecision.fitBudget
+        }
+    }
+
     func canBridge(_ next: NativeClockMap, observation: NativeSyncSample) -> Bool {
         let now = observation.t4
         let gate = NativeClockPrecision.self

@@ -568,6 +568,11 @@ struct NativeQueueEntry: Codable, Equatable {
         }
         if awaitingTiming && confirmed {
             guard let last = archive?.maps.last, last.overlaps(map) else {
+                if cableClock, let previous = archive?.maps.last,
+                   previous.canWaitForOverlap(map, now: now) {
+                    readiness = .poorMap
+                    return
+                }
                 interruptEvidence("前后对时证据不连续")
                 return
             }
