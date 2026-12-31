@@ -11,6 +11,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using ObstacleTimer.Core;
 using ObstacleTimer.DeviceProtocol;
@@ -255,6 +256,7 @@ public sealed partial class TimingHub : IAsyncDisposable
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
         builder.Logging.AddConsole().SetMinimumLevel(LogLevel.Error);
+        if(!Simulation)builder.Services.AddSingleton<Microsoft.AspNetCore.Connections.IConnectionListenerFactory>(cable);
         builder.WebHost.ConfigureKestrel(options =>
         {
             if (Simulation)
@@ -265,6 +267,7 @@ public sealed partial class TimingHub : IAsyncDisposable
             }
             else
             {
+                options.Listen(cable.EndPoint, endpoint => endpoint.UseHttps(tls.Server));
                 options.ListenAnyIP(Port);
                 options.ListenAnyIP(HttpsPort, endpoint => endpoint.UseHttps(tls.Server));
             }

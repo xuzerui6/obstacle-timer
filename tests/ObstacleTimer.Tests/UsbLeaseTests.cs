@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.WebSockets;
+using System.Net.Sockets;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
@@ -40,24 +41,64 @@ internal static class UsbLeaseTests
         tokens[lease.Token] = device; usbTokens[lease.Token] = lease;
         await hub.StartAsync();
         var cable = new UsbConnectionLease("usb33", "https://127.0.0.1:49999", Wire.NowUs(), "usbmux");
-        bool Accepts(string local, string remote, string scheme, int target)
+        bool Accepts(string local, string remote, string scheme, int target, bool bound = true)
         {
             var c = new Microsoft.AspNetCore.Http.DefaultHttpContext();
             c.Request.Scheme=scheme;
             c.Connection.LocalIpAddress=IPAddress.Parse(local);
             c.Connection.RemoteIpAddress=IPAddress.Parse(remote);
             c.Connection.LocalPort=target;
+            if(bound)
+            {
+                var items = new Microsoft.AspNetCore.Connections.DefaultConnectionContext().Features.Get<Microsoft.AspNetCore.Connections.Features.IConnectionItemsFeature>()!;
+                items.Items[typeof(UsbConnectionLease)]=cable;
+                c.Features.Set<Microsoft.AspNetCore.Connections.Features.IConnectionItemsFeature>(items);
+            }
             return (bool)typeof(TimingHub).GetMethod("UsbEndpoint",fields)!.Invoke(hub,[c,cable])!;
         }
         check(Accepts("::ffff:127.0.0.33", "127.0.0.1", "https", port+1), "dedicated cable HTTPS endpoint");
-        check(!Accepts("127.0.0.1", "127.0.0.1", "https", port+1) &&
+        check(!Accepts("127.0.0.1", "127.0.0.1", "https", port+1,false) &&
               !Accepts("127.0.0.33", "10.0.0.1", "https", port+1) &&
-              !Accepts("127.0.0.33", "127.0.0.1", "http", port+1) &&
-              !Accepts("127.0.0.33", "127.0.0.1", "https", port),
-              "direct USB admission rejects ordinary loopback, LAN peers, HTTP and wrong port");
+              !Accepts("127.0.0.33", "127.0.0.1", "http", port+1),
+              "direct USB admission rejects ordinary loopback, LAN peers and HTTP");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         using var http = new HttpClient(new HttpClientHandler { ServerCertificateCustomValidationCallback = (_,_,_,_) => true })
             { BaseAddress = new Uri(origin) };
+        // Emulate the Swift peer and exercise the real authenticated clock lane
+        // without a local Apple driver, race or attached phone.
+        var listener=typeof(TimingHub).GetField("cable",fields)!.GetValue(hub)!;
+        var serve=listener.GetType().GetMethod("ServeClock",fields)!;
+        var capacity=(SemaphoreSlim)listener.GetType().GetField("capacity",fields)!.GetValue(listener)!;
+        using(var server=new TcpListener(IPAddress.Loopback,0))
+        using(var client=new TcpClient())
+        {
+            server.Start();
+            await client.ConnectAsync((IPEndPoint)server.LocalEndpoint,timeout.Token);
+            using var peer=await server.AcceptSocketAsync(timeout.Token);
+            var channel=client.GetStream();
+            var key=Encoding.UTF8.GetBytes(cable.Token);
+            int signed=0;
+            Func<string,string,string,long,long,byte[]?> reply=(session,epoch,message,t1,t2)=>{
+                signed++;
+                return Encoding.UTF8.GetBytes($"{session}|{epoch}|{message}|{t1}|{t2}");
+            };
+            await capacity.WaitAsync(timeout.Token);
+            var service=(Task)serve.Invoke(listener,[peer,cable,reply])!;
+            byte[] body=Encoding.ASCII.GetBytes("sample|group|probe|440".PadRight(256));
+            byte[] tag=HMACSHA256.HashData(key,body);
+            await channel.WriteAsync(body,timeout.Token);
+            await channel.WriteAsync(tag,timeout.Token);
+            byte[] response=new byte[544];
+            await channel.ReadExactlyAsync(response,timeout.Token);
+            check(Encoding.UTF8.GetString(response).StartsWith("sample|group|probe|440|") &&
+                  CryptographicOperations.FixedTimeEquals(response.AsSpan(512),HMACSHA256.HashData(key,response.AsSpan(0,512))),
+                  "direct clock accepts a fragmented authenticated request and returns a signed timestamp");
+            tag[0]^=1;
+            await channel.WriteAsync(body,timeout.Token);
+            await channel.WriteAsync(tag,timeout.Token);
+            await service.WaitAsync(timeout.Token);
+            check(signed==1,"modified time requests close the cable lane without issuing a clock proof");
+        }
         http.DefaultRequestHeaders.Authorization = new("Bearer",lease.Token);
         using (var wrongEndpoint = await http.GetAsync($"http://127.0.0.1:{port}/api/native/session",timeout.Token))
             check(wrongEndpoint.StatusCode==HttpStatusCode.Unauthorized,"a lease cannot admit a request on the other listener");

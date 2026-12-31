@@ -49,7 +49,12 @@ public sealed partial class TimingHub
         (string.IsNullOrEmpty(c.Request.Headers.Origin)||c.Request.Headers.Origin==$"{c.Request.Scheme}://{c.Request.Host}");
     private object NativeTransport(HttpContext c)
     {
-        if(IsCable(c))return new{kind="usb-direct",label="USB直连",localAddress="127.0.0.33",interfaceDescription="Apple USB"};
+        if(CableLease(c) is {} cableLease)
+        {
+            long last=Interlocked.Read(ref cableLease.LastCableProbe);
+            return new{kind="usb-direct",label=last>0&&Wire.NowUs()-last<2_000_000 ? "USB直连 · 独立对时" : "USB直连",
+                localAddress="127.0.0.1",interfaceDescription="Apple USB"};
+        }
         var address=c.Connection.LocalIpAddress;
         if(address?.IsIPv4MappedToIPv6==true)address=address.MapToIPv4();
         var nic=NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(n=>n.GetIPProperties().UnicastAddresses.Any(a=>a.Address.Equals(address)));
@@ -63,7 +68,7 @@ public sealed partial class TimingHub
     private void MapNativePhone(WebApplication app)
     {
         MapNativeLifecycle(app);
-        app.MapGet("/api/native/session",(HttpContext c)=>Results.Json(new{protocol=1,nativeApiVersion=2,appVersion=Wire.AppVersion,features=new[]{"capture-state-v1","fixed-zero-pts-v1","manual-video-adoption-v1","native-status-v1","native-auto-sync-v1","native-clock-gate-initial-v1"},sessionId=Engine.SessionId,computerId=ComputerId,
+        app.MapGet("/api/native/session",(HttpContext c)=>Results.Json(new{protocol=1,nativeApiVersion=2,appVersion=Wire.AppVersion,features=new[]{"capture-state-v1","fixed-zero-pts-v1","manual-video-adoption-v1","native-status-v1","native-auto-sync-v1","native-clock-gate-initial-v1","usb-clock-v1"},sessionId=Engine.SessionId,computerId=ComputerId,
             stopRequests=NativeStopRequests(Device(c)),transport=NativeTransport(c),previewWanted=!LocalRecordingOnly && (liveViewer?.PhoneId==Device(c)||hfrViewer!=null)},Wire.Json));
         app.MapPost("/api/native/preview",async(HttpContext c)=>{
             string device=Device(c),session=c.Request.Query["sessionId"].ToString();

@@ -17,6 +17,9 @@ public sealed class UsbConnectionLease(string deviceId,string server,long now,st
     private readonly CancellationTokenSource revoked = new(TimeSpan.FromMilliseconds(LifetimeUs / 1000));
     public CancellationToken Cancellation => revoked.Token;
     public string? InterfaceId { get; } = interfaceId;
+    internal int CableDevice { get; init; }
+    internal int CableMux { get; init; }
+    internal long LastCableProbe;
     private IPAddress? peerAddress;
 
     // Called under the hub gate after validating the interface and local endpoint.
@@ -55,17 +58,18 @@ public sealed partial class TimingHub
     [DllImport("iphlpapi.dll")]
     private static extern uint GetBestInterface(uint destination, out uint index);
 
-    // Only the physical USB helper dials this destination. Keep the public
-    // LAN, desktop monitor and direct USB credential domains disjoint.
-    private static readonly IPAddress CableAddress = IPAddress.Parse("127.0.0.33");
-    private static bool IsCable(HttpContext c) => CableAddress.Equals(Ipv4(c.Connection.LocalIpAddress));
+    private readonly DirectUsbListener cable = new();
+    private static UsbConnectionLease? CableLease(HttpContext c) =>
+        c.Features.Get<Microsoft.AspNetCore.Connections.Features.IConnectionItemsFeature>()?.Items
+            .TryGetValue(typeof(UsbConnectionLease),out var bound) == true ? bound as UsbConnectionLease : null;
+    private static bool IsCable(HttpContext c) => CableLease(c) != null;
     private bool UsbEndpoint(HttpContext context, UsbConnectionLease lease)
     {
         var local = Ipv4(context.Connection.LocalIpAddress);
         var remote = Ipv4(context.Connection.RemoteIpAddress);
         var server = new Uri(lease.Server);
         if (lease.InterfaceId == "usbmux")
-            return IsCable(context) && context.Request.IsHttps && context.Connection.LocalPort == HttpsPort &&
+            return ReferenceEquals(CableLease(context), lease) && context.Request.IsHttps &&
                 remote != null && IPAddress.IsLoopback(remote);
         if (!context.Request.IsHttps || local == null || local.ToString() != server.Host || context.Connection.LocalPort != server.Port ||
             remote?.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork)
@@ -110,6 +114,7 @@ public sealed partial class TimingHub
         lock(gate){
             UsbConnectionHint=code switch
             {
+                "direct" => "USB直连",
                 "connected" or "offer" => "连接中",
                 "waiting-network" => "等待有线网络",
                 "waiting-usb" => "未连接",
@@ -144,22 +149,39 @@ public sealed partial class TimingHub
             if(Engine.OnlinePhone is {} online&&online!=device)return new{status="phone-in-use"};
             bool direct=request.TryGetProperty("directApi",out var api) && api.ValueKind==JsonValueKind.Number &&
                 api.TryGetInt32(out _) && api.GetInt32() is >=1024 and <=65535;
+            int mux=0, usbDevice=0;
+            var proof=new byte[32];
+            if(direct && (!request.TryGetProperty("directDevice",out var dv) || !dv.TryGetInt32(out usbDevice) || usbDevice<=0 ||
+                !request.TryGetProperty("directMux",out var dm) || !dm.TryGetInt32(out mux) || mux is <1024 or >65535 || mux==api.GetInt32() ||
+                !request.TryGetProperty("directProof",out var dp) || dp.ValueKind!=JsonValueKind.String ||
+                !Convert.TryFromBase64String(dp.GetString()!,proof,out int bytes) || bytes!=32))
+                return new{status="invalid-identity"};
             (string Server,string InterfaceId)? target=direct ? ($"https://127.0.0.1:{api.GetInt32()}", "usbmux") : UsbServer();
             if(target is not { } endpoint)
             {
                 RevokeUsb(device);
                 return new{status="waiting-network"};
             }
-            if(!usbConnections.TryGetValue(device,out var lease)||lease.Server!=endpoint.Server||lease.InterfaceId!=endpoint.InterfaceId||!lease.Allows(Wire.NowUs(),true))
+            if(!usbConnections.TryGetValue(device,out var lease)||lease.Server!=endpoint.Server||lease.InterfaceId!=endpoint.InterfaceId||
+                lease.CableDevice!=usbDevice||lease.CableMux!=mux||!lease.Allows(Wire.NowUs(),true))
             {
-                RevokeUsb(device);lease=new(device,endpoint.Server,Wire.NowUs(),endpoint.InterfaceId);usbConnections[device]=lease;
+                RevokeUsb(device);
+                lease=new(device,endpoint.Server,Wire.NowUs(),endpoint.InterfaceId){CableDevice=usbDevice,CableMux=mux};
+                usbConnections[device]=lease;
                 usbTokens[lease.Token]=lease;tokens[lease.Token]=device;
+                if(direct)cable.Start(lease,usbDevice,mux,proof,(session,epoch,id,t1,t2)=>{
+                    if(session!=Engine.SessionId || !SafeId(epoch) || !SafeId(id) ||
+                       lease.Cancellation.IsCancellationRequested || Engine.OnlinePhone!=device)return null;
+                    Interlocked.Exchange(ref lease.LastCableProbe,t2);
+                    long t3=Wire.NowUs();
+                    string signature=NativeSyncProof(session,device,epoch,id,t1,t2,t3);
+                    return System.Text.Encoding.UTF8.GetBytes(Wire.Pack("sync",new{id,t1,t2,t3,sessionId=session,clockEpoch=epoch,proof=signature}));
+                });
             }
             lease.Seen(Wire.NowUs());
-            int? directPort=direct?HttpsPort:null;
             if(Engine.OnlinePhone==device&&sockets.TryGetValue(device,out var peer)&&peer.IsUsb)
-                return new{status="connected",directPort};
-            return new{status="offer",directPort,connection=new{version=direct?2:1,deviceId=device,server=lease.Server,token=lease.Token,
+                return new{status="connected",direct};
+            return new{status="offer",connection=new{version=direct?2:1,deviceId=device,server=lease.Server,token=lease.Token,
                 bootstrapId=lease.Id,computerId=ComputerId,sessionId=Engine.SessionId,
                 rootCertificate=Convert.ToBase64String(tls.Root.RawData),
                 serverCertificate=Convert.ToBase64String(tls.Server.RawData)}};
@@ -167,6 +189,7 @@ public sealed partial class TimingHub
     }
     private static string UsbStatusText(string code)=>code switch{
         "missing-helper"=>"此程序目录缺少USB自动连接组件，请使用完整安装包",
+        "direct"=>"USB直连",
         "connected"=>"USB有线已自动连接，无需扫码",
         "offer"=>"USB已识别，正在自动连接手机App…",
         "waiting-network"=>"USB已识别，等待苹果有线网络就绪",
@@ -210,13 +233,14 @@ public sealed partial class TimingHub
                         var body=JsonSerializer.SerializeToElement(reply,Wire.Json);
                         await worker.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new{type="reply",id=message.GetProperty("id").GetString(),data=body},Wire.Json));
                         await worker.StandardInput.FlushAsync(cancel);
-                        SetUsbStatus(body.GetProperty("status").GetString()??"");
+                        SetUsbStatus(body.TryGetProperty("direct",out var dc) && dc.GetBoolean()
+                            ? "direct" : body.GetProperty("status").GetString()??"");
                     }
                     else if(type=="status")
                     {
                         string code=message.GetProperty("code").GetString()??"";
                         if(code is "waiting-usb" or "multiple-devices" or "trust-required" or "waiting-app" or "invalid-identity")lock(gate)foreach(var device in usbConnections.Keys.ToArray())RevokeUsb(device);
-                        SetUsbStatus(code);
+                        if(code!="connected" || UsbAutoStatus!="USB直连")SetUsbStatus(code);
                     }
                 }
                 await errors;

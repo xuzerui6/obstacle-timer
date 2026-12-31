@@ -7,12 +7,10 @@ Apple USB trust must already exist; this helper never initiates device pairing.
 """
 import asyncio
 import base64
-import hmac
 import json
 import logging
 import os
 import re
-import socket
 import sys
 import uuid
 
@@ -28,84 +26,6 @@ def direct_identity(phone):
     except (ValueError, TypeError):
         return None
     return (api, mux, key) if len(key) == 32 else None
-
-
-async def pump(reader, writer):
-    while chunk := await reader.read(65536):
-        writer.write(chunk)
-        await writer.drain()
-
-
-class DirectRelay:
-    """Keep two spare cable channels for URLSession. No LAN listening socket."""
-    def __init__(self):
-        self.identity = None
-        self.active = set()
-        self.idle = set()
-
-    def stop(self):
-        self.identity = None
-        for task in self.active | self.idle:
-            task.cancel()
-        self.idle.clear()
-        self.active.clear()
-
-    def update(self, device, identity, port):
-        if not identity or type(port) is not int or not 1 <= port <= 65535 or device.connection_type != "USB":
-            self.stop()
-            return
-        signature = (device.devid, device.serial, identity, port)
-        if self.identity != signature:
-            self.stop()
-            self.identity = signature
-        self.fill(device, signature)
-
-    def fill(self, device, signature):
-        while self.identity == signature and len(self.idle) < 2 and len(self.active) < 14:
-            job = asyncio.create_task(self.channel(device, signature))
-            self.idle.add(job)
-
-    async def channel(self, device, signature):
-        _, _, (_, mux, key), port = signature
-        job = asyncio.current_task()
-        writers, tasks = [], []
-        raw = None
-        try:
-            raw = await asyncio.wait_for(device.connect(mux), 5)
-            raw.setblocking(False)
-            raw.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            phone, to_phone = await asyncio.open_connection(sock=raw)
-            raw = None
-            writers.append(to_phone)
-            challenge = await asyncio.wait_for(phone.readexactly(32), 4)
-            to_phone.write(hmac.digest(key, challenge, "sha256"))
-            await to_phone.drain()
-            if await phone.readexactly(1) != b"\x01" or self.identity != signature:
-                return
-            self.idle.discard(job)
-            self.active.add(job)
-            self.fill(device, signature)
-            # Fixed, dedicated loopback destination. Kestrel only accepts
-            # direct-USB leases here, even for browser/local-viewer routes.
-            pc, to_pc = await asyncio.wait_for(asyncio.open_connection("127.0.0.33", port), 4)
-            writers.append(to_pc)
-            tasks = [asyncio.create_task(pump(phone, to_pc)), asyncio.create_task(pump(pc, to_phone))]
-            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-        except Exception:
-            # No credentials, USB identifiers or race data on stdout/stderr.
-            # The next successful physical observation will replenish slots.
-            pass
-        finally:
-            self.active.discard(job)
-            self.idle.discard(job)
-            if raw is not None:
-                raw.close()
-            for writer in writers:
-                writer.close()
-            for task in tasks:
-                task.cancel()
-            if tasks:
-                await asyncio.gather(*tasks, return_exceptions=True)
 
 
 IDENTITY = "/Documents/obstacle-usb-identity.json"
@@ -142,14 +62,15 @@ async def read_small(afc, path, maximum=MAXIMUM):
     return data
 
 
-async def deliver(afc, phone, exchange, relay=None, device=None):
+async def deliver(afc, phone, exchange, device=None):
     request = {"type": "prepare", "deviceId": phone["deviceId"]}
-    direct = direct_identity(phone) if relay is not None else None
+    direct = direct_identity(phone) if device is not None and device.connection_type == "USB" else None
     if direct:
-        request["directApi"] = direct[0]
+        # This private pipe is scoped to the parent desktop process. It can
+        # open the Apple USB socket directly without a second TCP retransmit.
+        request.update(directApi=direct[0], directMux=direct[1], directDevice=device.devid,
+                       directProof=base64.b64encode(direct[2]).decode("ascii"))
     reply = await exchange(request)
-    if relay is not None:
-        relay.update(device, direct, reply.get("directPort") if reply.get("status") in ("offer", "connected") else None)
     if reply.get("status") != "offer":
         return reply.get("status", "retrying")
     value = reply.get("connection") or {}
@@ -220,7 +141,6 @@ async def run():
     from pymobiledevice3.services.installation_proxy import InstallationProxyService
     from pymobiledevice3.services.house_arrest import HouseArrestService
 
-    relay = DirectRelay()
     bundle_cache = {}
     parent = Parent()
     reader = asyncio.create_task(parent.read())
@@ -230,7 +150,6 @@ async def run():
         try:
             devices = [d for d in await asyncio.wait_for(list_devices(), 1 if connected else 5) if d.connection_type == "USB"]
             if len(devices) != 1:
-                relay.stop()
                 connected = False
                 bundle_cache.clear()
                 emit({"type": "status", "code": "multiple-devices" if devices else "waiting-usb"})
@@ -251,10 +170,8 @@ async def run():
                             if not await afc.exists(IDENTITY):
                                 return "waiting-app"
                             phone = identity(await read_small(afc, IDENTITY, 16384))
-                            return await deliver(afc, phone, parent.exchange, relay, devices[0])
+                            return await deliver(afc, phone, parent.exchange, devices[0])
                 code = await poll_phone(visit, connected)
-                if code not in ("connected", "offer"):
-                    relay.stop()
                 connected = code == "connected"
                 emit({"type": "status", "code": code})
         except EOFError:
@@ -266,7 +183,6 @@ async def run():
                 connected = False
             else:
                 bundle_cache.clear()
-                relay.stop()
             name = type(error).__name__
             emit({"type": "status", "code": "trust-required" if any(x in name for x in ("Pair", "Lock", "Password", "Trust")) else "retrying"})
         await asyncio.sleep(delay)

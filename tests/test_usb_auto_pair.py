@@ -35,72 +35,21 @@ class UsbAutoPairTests(unittest.IsolatedAsyncioTestCase):
         from unittest.mock import Mock
         phone = {"version": 1, "deviceId": "test", "direct": {
             "api": 52100, "mux": 52101, "key": module.base64.b64encode(bytes(32)).decode()}}
-        afc, relay, device = FakeAfc(), Mock(), Mock()
+        afc, device = FakeAfc(), Mock(connection_type="USB", devid=7)
         value = {"version": 2, "deviceId": "test", "server": "https://127.0.0.1:52100"}
         async def exchange(request):
-            self.assertEqual(request, {"type": "prepare", "deviceId": "test", "directApi": 52100})
+            self.assertEqual(request, {"type": "prepare", "deviceId": "test", "directApi": 52100, "directDevice": 7,
+                                       "directMux": 52101, "directProof": phone["direct"]["key"]})
             return {"status": "offer", "directPort": 8766, "connection": value}
-        self.assertEqual(await module.deliver(afc, phone, exchange, relay, device), "offer")
+        self.assertEqual(await module.deliver(afc, phone, exchange, device), "offer")
         self.assertEqual(json.loads(afc.files[module.CONNECTION]), value)
         for bad in ("https://127.0.0.1:52101", "https://192.168.1.1:52100"):
             value["server"] = bad
             with self.assertRaises(ValueError):
-                await module.deliver(afc, phone, exchange, relay, device)
+                await module.deliver(afc, phone, exchange, device)
         value["version"] = 3
         with self.assertRaises(ValueError):
-            await module.deliver(afc, phone, exchange, relay, device)
-
-    async def test_cable_duplex_disconnect_and_wifi_rejection(self):
-        import socket
-        peers = asyncio.Queue()
-        async def echo(reader, writer):
-            try:
-                while chunk := await reader.read(8192):
-                    writer.write(chunk)
-                    await writer.drain()
-            finally:
-                writer.close()
-
-        class Device:
-            devid, serial, connection_type = 5, "fixture", "USB"
-
-            async def connect(self, _port):
-                one, two = socket.socketpair()
-                peers.put_nowait(two)
-                return one
-
-        server = await asyncio.start_server(echo, "127.0.0.33", 0)
-        port = server.sockets[0].getsockname()[1]
-        relay = module.DirectRelay()
-        device = Device()
-        key = bytes(range(32))
-        try:
-            async with server:
-                for _ in range(2):
-                    relay.update(device, (51111, 52222, key), port)
-                    peer = await asyncio.wait_for(peers.get(), 3)
-                    reader, writer = await asyncio.open_connection(sock=peer)
-                    writer.write(key)
-                    self.assertEqual(await asyncio.wait_for(reader.readexactly(32), 3),
-                                     module.hmac.digest(key, key, "sha256"))
-                    body = bytes(range(256)) * 600
-                    writer.write(bytes([1]) + body)
-                    await writer.drain()
-                    self.assertEqual(await asyncio.wait_for(reader.readexactly(len(body)), 5), body)
-                    relay.stop()
-                    self.assertEqual(await asyncio.wait_for(reader.read(1), 3), b"")
-                    writer.close()
-                    await writer.wait_closed()
-                    while not peers.empty():
-                        peers.get_nowait().close()
-                device.connection_type = "Network"
-                relay.update(device, (51111, 52222, key), port)
-                self.assertFalse(relay.idle)
-        finally:
-            relay.stop()
-            server.close()
-            while not peers.empty():
-                peers.get_nowait().close()
+            await module.deliver(afc, phone, exchange, device)
 
     async def test_poll_leaves_room_for_retry_inside_usb_lease(self):
         from unittest.mock import patch
