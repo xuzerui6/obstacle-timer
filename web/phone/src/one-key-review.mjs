@@ -26,6 +26,8 @@ export async function saveAndAdopt({before,save,current,adopt}){
   if(!valid())throw Error('所选选手或画面已改变，请重新核对');
   if(saved.receipt.precisionEligible===false||saved.receipt.elapsedUs==null||saved.receipt.timingMethod!=='fixed-zero-pts-v1')
    throw Error('判读时间待核验，请重新核对');
+  if(before.expectedElapsedUs!==undefined&&saved.receipt.elapsedUs!==before.expectedElapsedUs)
+   throw Error('核验用时与显示不符，请复核该帧');
   const {adoptId,heatId,runId,expectedHeatVersion,expectedRevision,requestId:reviewId,note}=before;
   const proof={framePtsUs:before.framePtsUs,zeroId:before.zeroId,zeroVersion:before.zeroVersion};
   const operation={requestId:adoptId,action:'adopt',state:'queued',proof,

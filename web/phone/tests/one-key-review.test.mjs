@@ -98,3 +98,12 @@ test('no adoption after a failed save, mismatched save receipt, or unverified fr
   assert.equal(result.adopted,undefined);
  }
 });
+
+test('a mismatched frame preview saves evidence without adopting a different time',async()=>{
+ let adopted=false;
+ const result=await saveAndAdopt({before:{...before,expectedElapsedUs:review.elapsedUs+1},
+  current:()=>before,save:async()=>saved,adopt:async()=>{adopted=true;}});
+ assert.equal(adopted,false);
+ assert.equal(result.state,savedPending);
+ assert.match(result.error,/用时与显示不符/);
+});

@@ -117,6 +117,10 @@ function elapsedText(us:number){return (us/1e6).toFixed(workspaceData?.phase==='
 function automaticBasis(){
  return workspaceData?.phase==='mixedTeam'&&!workspaceData.orderOnly&&!manualBasis;
 }
+function directFrameMode(){
+ return automaticBasis() && document.body.classList.contains('timing-desk');
+}
+function canUseOneKey(){return oneKeyEnabled||directFrameMode();}
 function updateManualButton(){
  const orderOnly=workspaceData?.orderOnly===true;
  reviewPanel.classList.toggle('order-only',orderOnly);
@@ -135,8 +139,11 @@ function updateManualButton(){
   ?`待重试原截图 · PTS ${retry.framePtsUs}μs`:awaitingRunner?'':manualBlocked;
  manualSave.title=retry?'重试发送原截图及其原始帧时间':manualBlocked;
  manualSave.textContent=savingManual?'保存中…':retry?'重试保存':orderOnly?'保存过线名次':'保存撞线画面';
- oneKeyButton.hidden=orderOnly||!oneKeyEnabled;
- if(oneKeyEnabled){
+ const direct=directFrameMode();
+ reviewPanel.classList.toggle('frame-recovery',!!retry||!!pendingAdoption||!!zeroIssue||!!pendingZero||!!zeroChoice);
+ reviewPanel.classList.toggle('direct-frame',direct);
+ oneKeyButton.hidden=orderOnly||!canUseOneKey();
+ if(canUseOneKey()){
   const target=reviewTarget(),member=workspaceData?.results?.find((row:any)=>row.runId===target.runId);
   displayedOneKeyTarget=target;
   const reason=retry||queuedManual.some(row=>row.runId===target.runId)?'请先核对待发送截图':
@@ -144,7 +151,13 @@ function updateManualButton(){
    (!member||!target.heatId||['dns','dnf','dsq','cancelled'].includes(member.state)?'请先核对选手成绩状态':'');
   oneKeyButton.disabled=savingManual||adopting||!hostActive||!!reason;
   const label=target.runId?` · ${runnerLabel(target.runId)} · PTS ${target.framePtsUs??'—'}μs`:'';
-  oneKeyButton.textContent='保存并采用'+label;
+  if(direct){
+   const t=target.framePtsUs==null?null:replayDisplayTime(timing,undefined,target.framePtsUs/1e6);
+   const elapsed=t?.ptsUs===target.framePtsUs?t?.elapsedUs:null;
+   oneKeyButton.disabled ||= elapsed==null || !workspaceData.startEventId || timing?.alignment?.start?.eventId!==workspaceData.startEventId;
+   oneKeyButton.textContent=!target.runId?'请选择运动员':elapsed==null?'当前帧无有效用时':
+    (savingManual?'正在确认':'确认成绩')+' · '+runnerLabel(target.runId)+' · '+elapsedText(elapsed)+' 秒';
+  }else oneKeyButton.textContent='保存并采用'+label;
   oneKeyButton.title=reason||oneKeyButton.textContent;
  }
  const blocked=pendingZero||zeroChoice?(zeroBusy||savingManual?'正在保存，请稍候':''):frameBlock(zeroBusy||savingManual);
@@ -404,6 +417,7 @@ function renderRoster(){
  const focused=roster.contains(document.activeElement)?(document.activeElement as HTMLButtonElement).dataset.runId:undefined;
  roster.replaceChildren();
  reviewPanel.classList.toggle('scheduled-order',!!workspaceData?.scheduled);
+ if(directFrameMode()&&displayedSeconds!=null)showOriginalTime(displayedSeconds);
  const rosterHeading=document.querySelector<HTMLElement>('.judging-roster>strong');
  if(rosterHeading)rosterHeading.textContent=workspaceData?.scheduled?'按过线顺序点选':workspaceData?.orderOnly?'过线名次':'本组判读名单';
  manualSave.hidden=!!workspaceData?.scheduled;
@@ -607,7 +621,7 @@ oneKeyButton.addEventListener('click',()=>void submitOneKey());
 async function submitOneKey(){
  const displayed=displayedOneKeyTarget;
  updateManualButton();
- if(workspaceData?.orderOnly||!oneKeyEnabled||oneKeyButton.disabled||monitorMode!=='review')return;
+ if(workspaceData?.orderOnly||!canUseOneKey()||oneKeyButton.disabled||monitorMode!=='review')return;
  let target=reviewTarget();const id=target.recordingId,label=runnerLabel(target.runId);
  if(!displayed||!sameOneKeyTarget(displayed,target)){
   runnerStatus.textContent='所选选手或画面已改变，请核对按钮后再操作。';
@@ -615,17 +629,19 @@ async function submitOneKey(){
  }
  if(automaticBasis()){
   if(!await prepareBasis(target))return;
-  updateManualButton();if(oneKeyButton.disabled||!oneKeyEnabled)return;
+  updateManualButton();if(oneKeyButton.disabled||!canUseOneKey())return;
   target=reviewTarget();
  }
  const member=workspaceData.results.find((row:any)=>row.runId===target.runId);
- const before=Object.freeze({...target,...manualRequest(target),label,adoptId:newRequestId(),
+ const expectedElapsedUs=directFrameMode()&&target.framePtsUs!=null?
+  replayDisplayTime(timing,undefined,target.framePtsUs/1e6).elapsedUs:undefined;
+ const before=Object.freeze({...target,...manualRequest(target),label,expectedElapsedUs,adoptId:newRequestId(),
   expectedHeatVersion:workspaceData.heatVersion,expectedRevision:member.revision});
  workspaceRequests.next();savingManual=true;adoptionStatus.textContent='';updateManualButton();renderAdoption();
  try{
   const result=await saveAndAdopt({before,
    save:()=>performManualSave(target,label,before,undefined,before),
-   current:()=>monitorMode==='review'&&hostActive&&oneKeyEnabled&&original.paused&&!original.seeking?reviewTarget():undefined,
+   current:()=>monitorMode==='review'&&hostActive&&canUseOneKey()&&original.paused&&!original.seeking?reviewTarget():undefined,
    adopt:async(operation:any,valid:()=>boolean)=>{
     adoptionStatus.textContent=`${label} · 正在采用已保存判读…`;
     revealReceipts();
@@ -678,12 +694,17 @@ function showOriginalTime(seconds:number){
   ?replayDisplayTime(valid?{...timing,alignment:{...a,start:target.start}}:undefined,undefined,seconds)
   :replayDisplayTime(timing,automaticBasis()?undefined:videoZero,seconds);
  frameTimeLabel=time.elapsedUs==null?'待核验':elapsedText(time.elapsedUs)+' 秒';
+ if(directFrameMode()){
+  const beforeStart=time.deviceUs!=null&&a?.start&&time.deviceUs<a.start.deviceTimeUs;
+  frameInfo.textContent='第 '+(number||'—')+' 帧 · '+(beforeStart?'起跑前':time.elapsedUs==null?'用时待核验':'用时 '+frameTimeLabel)+(gap?' · '+gap:'');
+  frameInfo.title=positionText+' · Timy3 '+deviceTimeText(time.deviceUs);
+ }
  const frameLabel=roster.querySelector('#current-frame-time strong');
  if(frameLabel&&frameLabel.textContent!==frameTimeLabel)frameLabel.textContent=frameTimeLabel;
  originalClock.textContent=`Timy3时间（参考）：${deviceTimeText(time.deviceUs)} · 本组用时：${time.elapsedUs==null?'待核验':elapsedText(time.elapsedUs)+'秒'}`;
  document.querySelector('#replay-time-hud')!.textContent=originalClock.textContent;
  clockQuality.textContent=timingIssue||`${time.index==null?'':`帧 ${time.index+1} · PTS ${time.ptsUs}μs · `}${time.reason}`;
- const base=(videoZero?.framePtsUs??0)/1e6;position.min=String((timing?.frames?.framePtsUs?.[0]??0)/1e6-base);position.max=String(Math.max(0,(timing?.frames?.framePtsUs?.at(-1)/1e6||original.duration||1)-base));position.value=String(seconds-base);
+ const base=directFrameMode()?0:(videoZero?.framePtsUs??0)/1e6;position.min=String((timing?.frames?.framePtsUs?.[0]??0)/1e6-base);position.max=String(Math.max(0,(timing?.frames?.framePtsUs?.at(-1)/1e6||original.duration||1)-base));position.value=String(seconds-base);
  if(replayTitle){
   relativeClock.textContent='录像位置：'+seconds.toFixed(3)+' 秒 · '+(time.elapsedUs!=null?'按本组 Timy3 起跑计算，当前帧时间仅供复核':valid?time.reason:'未找到同一会话的起跑记录，请核对组次');
   return;
@@ -804,7 +825,7 @@ function connect(){
 document.querySelector('#reconnect')!.addEventListener('click',()=>{closeLive();setMonitorMode('live');});video.addEventListener('click',()=>void video.play());
 original.addEventListener('loadedmetadata',()=>{layoutOriginal(original.currentTime);restoreZeroPosition();position.max=String(Number.isFinite(original.duration)?original.duration:1);updateManualButton();});original.addEventListener('loadeddata',updateManualButton);original.addEventListener('error',()=>{manualStatus.textContent='录像无法解码，请重开录像并检查同步是否完整';updateManualButton();});
 original.addEventListener('play',updateManualButton);original.addEventListener('pause',updateManualButton);
-original.addEventListener('seeking',()=>{displayedSeconds=undefined;updateManualButton();originalClock.textContent='正在定位画面与Timy3时间…';document.querySelector('#replay-time-hud')!.textContent=originalClock.textContent;});
+original.addEventListener('seeking',()=>{displayedSeconds=undefined;if(directFrameMode())document.querySelector('#desk-frame')!.textContent='正在定位…';updateManualButton();originalClock.textContent='正在定位画面与Timy3时间…';document.querySelector('#replay-time-hud')!.textContent=originalClock.textContent;});
 function currentPresentedPts(){
  return presentation.savePts(timing?.frames?.framePtsUs,original.currentTime);
 }
@@ -863,7 +884,7 @@ original.addEventListener('seeked',()=>{
  if(!original.requestVideoFrameCallback)showOriginalTime(original.currentTime);
 });
 original.addEventListener('timeupdate',()=>{if(!original.seeking&&!original.requestVideoFrameCallback)showOriginalTime(original.currentTime);});
-position.addEventListener('input',()=>seekTo(Number(position.value)+(videoZero?.framePtsUs??0)/1e6));
+position.addEventListener('input',()=>seekTo(Number(position.value)+(directFrameMode()?0:(videoZero?.framePtsUs??0)/1e6)));
 function navigateFrames(delta:number,unit:'frames'|'seconds'){
  if(!recordingId)return;
  const pts=timing?.frames?.framePtsUs;
@@ -1217,8 +1238,10 @@ async function sendAdoption(id:string,operation:any,valid?:()=>boolean){
 }
 function showAdoptionReceipt(label:string,operation:any,{receipt,cleanupError}:Awaited<ReturnType<typeof sendAdoption>>){
  const groupReview=workspaceData?.phase==='knockout'||workspaceData?.phase==='mixedTeam';
+ const bound=directFrameMode()&&operation.proof?.zeroId===videoZero?.requestId?videoZero?.syncBounds?.predictionUs:null;
+ const precision=bound!=null&&bound>0&&bound<=2500?(bound<=1500?'对时 A 级':'对时 B 级'):'精度待检验';
  const adoptedText=groupReview?'已确认采用用时':'已确认成绩，计时排名已更新';
- adoptionStatus.textContent=label+' · '+(operation.action==='adopt'?`${adoptedText}（精度待检验） · 成绩 v${receipt.revision}`:
+ adoptionStatus.textContent=label+' · '+(operation.action==='adopt'?`${adoptedText}（${precision}） · 成绩 v${receipt.revision}`:
   operation.action==='revoke'?'已撤销人工视频成绩，历史与录像保留':
   operation.action==='restore'?'已明确恢复选手为待核对；请重新判读并确认成绩':'已明确采用独立光电备份成绩');
  if(cleanupError)adoptionStatus.textContent+='；电脑里的发送记录稍后会整理，重复点击不会重复记成绩';

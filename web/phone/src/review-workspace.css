@@ -322,3 +322,11 @@ body.timing-desk.review-mode #review-panel #replay-player .judging-roster>strong
 body.timing-desk.review-mode #review-panel.scheduled-order #judging-roster .pk-place{margin-left:auto;color:#006849;font-weight:700}
 body.timing-desk.review-mode #review-panel.scheduled-order #judging-roster button[data-run-id]{display:flex;gap:4px;align-items:center;justify-content:space-between}
 @media(max-height:410px){body.timing-desk #desk-list section>div{min-height:44px;padding:5px 9px}}
+
+/* The integrated mixed desk binds a paused frame to the selected runner. */
+body.timing-desk.review-mode #review-panel.direct-frame #replay-player #desk-frame{font-size:16px;color:#075397;overflow-wrap:anywhere;white-space:normal}
+body.timing-desk.review-mode #review-panel.direct-frame #replay-player .quick-judge #one-key-toggle{display:none}
+body.timing-desk.review-mode #review-panel.direct-frame #replay-player .quick-judge #one-key-review{grid-column:1/-1;grid-row:1;min-height:42px;font-size:15px;line-height:1.35;font-weight:700;font-variant-numeric:tabular-nums}
+body.timing-desk.review-mode #review-panel.direct-frame #replay-player .quick-judge #one-key-review:enabled{background:#006849;color:white}
+body.timing-desk.review-mode #review-panel.direct-frame #replay-player .quick-judge #bib-search{grid-column:1/-1;grid-row:auto}
+body.timing-desk.review-mode #review-panel.direct-frame:not(.frame-recovery) #replay-player:not(.show-view-options) .quick-judge>:is(label,#manual-save,#adopt-review,#manual-note,#bib-search,#set-video-zero){display:none}
