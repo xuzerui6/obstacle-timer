@@ -776,8 +776,25 @@
       <DockPanel Margin="0,0,0,8">
        <StackPanel>
         <WrapPanel>
-         <Button Content="修改选手" Click="EditPerson"/>
-         <Button Content="添加选手" Click="AddFromWorkspaceRoster" Style="{StaticResource WorkspaceSecondaryButton}" />
+         <Button x:Name="RosterAdd" Content="添加选手" Click="AddFromWorkspaceRoster"/>
+         <Button x:Name="RosterTeams" Content="混合团体报名" Click="ToggleTeamRegistration" Style="{StaticResource WorkspaceSecondaryButton}"/>
+         <TextBlock x:Name="RosterLock" Foreground="{StaticResource WorkspaceMuted}" VerticalAlignment="Center" Margin="10,0"/>
+        </WrapPanel>
+        <StackPanel x:Name="RosterEditor" Visibility="Collapsed" Margin="0,8">
+         <WrapPanel>
+          <StackPanel Width="115"><TextBlock Text="组别"/><ComboBox x:Name="RosterAge" IsEditable="True" SelectionChanged="SuggestRosterBib"/></StackPanel>
+          <StackPanel Width="92"><TextBlock Text="性别"/><ComboBox x:Name="RosterSex" SelectionChanged="SuggestRosterBib"/></StackPanel>
+          <StackPanel Width="90"><TextBlock Text="号码"/><TextBox x:Name="RosterBib" MaxLength="30"/></StackPanel>
+          <StackPanel Width="165"><TextBlock Text="姓名"/><TextBox x:Name="RosterName" MaxLength="100"/></StackPanel>
+          <StackPanel Width="215"><TextBlock Text="单位"/><ComboBox x:Name="RosterUnit" IsEditable="True"/></StackPanel>
+          <Button x:Name="RosterSave" Content="保存选手" Click="SaveRosterEntry" VerticalAlignment="Bottom"/>
+          <Button Content="收起" Click="AddFromWorkspaceRoster" VerticalAlignment="Bottom" Style="{StaticResource WorkspaceSecondaryButton}"/>
+         </WrapPanel>
+         <TextBlock x:Name="RosterNotice" Margin="0,4" TextWrapping="Wrap"/>
+        </StackPanel>
+        <StackPanel x:Name="IndividualFilters">
+        <WrapPanel Margin="0,6,0,0">
+         <Button Content="修改选手" Click="EditPerson" Style="{StaticResource WorkspaceSecondaryButton}"/>
          <Button x:Name="SelectRosterButton" Content="全选" Click="ToggleRosterSelection" IsEnabled="False" Style="{StaticResource WorkspaceSecondaryButton}" ToolTip="只切换当前筛选结果的勾选状态"/>
          <Button x:Name="DeleteRosterButton" Content="删除已选" Click="DeleteRosterSelection" IsEnabled="False" Foreground="#AD2635" Style="{StaticResource WorkspaceSecondaryButton}" ToolTip="删除当前列表中勾选的选手"/>
         </WrapPanel>
@@ -788,7 +805,22 @@
          <Button Content="清除筛选" Click="ResetPeople" Style="{StaticResource WorkspaceSecondaryButton}"/>
          <TextBlock x:Name="PersonCount" VerticalAlignment="Center" Margin="10,0"/>
         </WrapPanel>
-        <TextBlock Text="Excel / CSV · 必填姓名、性别及组别或出生日期" TextWrapping="Wrap" Margin="0,6,0,0" Foreground="{StaticResource WorkspaceMuted}" />
+        </StackPanel>
+        <StackPanel x:Name="RegistrationControls" Visibility="Collapsed" Margin="0,10,0,6">
+         <WrapPanel>
+          <StackPanel Width="110"><TextBlock Text="组别"/><ComboBox x:Name="RegisterAge" SelectionChanged="RegistrationFilterChanged"/></StackPanel>
+          <StackPanel Width="210"><TextBlock Text="单位"/><ComboBox x:Name="RegisterUnit" SelectionChanged="RegistrationFilterChanged"/></StackPanel>
+          <StackPanel Width="180"><TextBlock Text="男子运动员"/><ComboBox x:Name="RegisterMan" DisplayMemberPath="Text"/></StackPanel>
+          <StackPanel Width="180"><TextBlock Text="女子运动员"/><ComboBox x:Name="RegisterWoman" DisplayMemberPath="Text"/></StackPanel>
+          <Button x:Name="RegisterTeam" Content="确认报名" Click="SaveRegisteredTeam" VerticalAlignment="Bottom"/>
+          <Button x:Name="RemoveTeamEntry" Content="移除所选队" Click="RemoveRegisteredTeam" Style="{StaticResource WorkspaceSecondaryButton}" VerticalAlignment="Bottom"/>
+         </WrapPanel>
+         <WrapPanel Margin="0,6,0,0">
+          <TextBlock x:Name="RegistrationStatus" VerticalAlignment="Center" TextWrapping="Wrap"/>
+          <Button x:Name="EnableTeamProject" Content="赛事设置" Click="GoTeamSettings" Style="{StaticResource WorkspaceSecondaryButton}"/>
+          <Button x:Name="PlanRegisteredTeams" Content="前往团体编排" Click="PlanTeams" Style="{StaticResource WorkspaceSecondaryButton}"/>
+         </WrapPanel>
+        </StackPanel>
        </StackPanel>
       </DockPanel>
       <DataGrid x:Name="WorkspaceRoster" Grid.Row="1">
@@ -802,6 +834,15 @@
         <DataGridTextColumn Header="号码" Binding="{Binding Athlete.Bib}" Width="96" />
         <DataGridTextColumn Header="姓名" Binding="{Binding Athlete.Name}" Width="*" />
         <DataGridTextColumn Header="代表队" Binding="{Binding Athlete.Team}" Width="160" />
+       </DataGrid.Columns>
+      </DataGrid>
+      <DataGrid x:Name="RegisteredTeams" Grid.Row="1" Visibility="Collapsed" IsReadOnly="True" AutoGenerateColumns="False" SelectionMode="Single">
+       <DataGrid.Columns>
+        <DataGridTextColumn Header="组别" Binding="{Binding Age}" Width="100"/>
+        <DataGridTextColumn Header="单位" Binding="{Binding Unit}" Width="1.4*"/>
+        <DataGridTextColumn Header="男子运动员" Binding="{Binding Man}" Width="*"/>
+        <DataGridTextColumn Header="女子运动员" Binding="{Binding Woman}" Width="*"/>
+        <DataGridTextColumn Header="组次" Binding="{Binding Group}" Width="106"/>
        </DataGrid.Columns>
       </DataGrid>
      </Grid>

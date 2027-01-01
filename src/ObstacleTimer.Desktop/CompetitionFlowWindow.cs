@@ -158,6 +158,7 @@ public partial class MainWindow
         if (reportInfo.SnowboardMixedTeam || picks.Any(p=>p.Athlete.Division!="")) ShowTeams(snapshot.GetProperty("teams").Deserialize<MixedEntry[]>(Wire.Json)!);
         var first=flights.Length==0;
         flights=snapshot.GetProperty("divisions").Deserialize<Division[]>(Wire.Json)!;
+        RefreshRegistration();
         if (flights.Length==0)
         {
             if (heats.LastOrDefault(h=>h.State!=HeatState.Closed) is {Mixed:not null} mixed && activeFlightHeat!=mixed.Id)

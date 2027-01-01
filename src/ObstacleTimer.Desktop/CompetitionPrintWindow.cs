@@ -5,7 +5,7 @@ namespace ObstacleTimer.Desktop;
 
 public partial class MainWindow
 {
-    private void ShowCompetitionReport(int kind,IEnumerable<Division> divisions,Window? owner=null)
+    private void ShowCompetitionReport(int kind,IEnumerable<Division> divisions,Window? owner=null,IEnumerable<SheetRow>? mixed=null)
     {
         var report=new CompetitionPrint(reportInfo);
         var people=picks.ToDictionary(p=>p.Athlete.Id,p=>p.Athlete);
@@ -40,6 +40,9 @@ public partial class MainWindow
                 report.Qualification(d.Name,title,d.TwoRuns,lines);
             }
         }
+        if(kind==4 && mixed!=null)
+            foreach(var group in mixed.GroupBy(r=>r.Division))
+                report.MixedList(group.Key,title,group.Select(r=>r.Mixed!),true);
         if(report.Count==0){MessageBox.Show(owner??this,"尚无可打印的"+title+"，请先确认相应成绩。",title);return;}
         new QualificationPreview(title,report.Html()){Owner=owner??this}.ShowDialog();
     }

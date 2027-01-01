@@ -164,12 +164,6 @@ public partial class MainWindow
             block.Text = value;
     }
 
-    private void AddFromWorkspaceRoster(object sender, RoutedEventArgs args)
-    {
-        WorkspaceTabs.SelectedItem = FieldTab;
-        OpenAthleteEntry(sender, args);
-    }
-
     private void PlanningProjectChanged(object sender, SelectionChangedEventArgs args)
     {
         if (PlanningDetails is not null)

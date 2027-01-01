@@ -35,7 +35,7 @@ public sealed partial class TimingHub
                 throw new DomainException("请选择同一单位、同年龄组的一男一女");
             if (teams.Any(t=>t.Man==man || t.Woman==woman)) throw new DomainException("队员已报名");
             if (!approvedExtra && teams.Count(t=>t.Unit==m.Team)>=2) throw new DomainException("同一参赛单位最多两队，请核对规程");
-            teams.Add(new(m.Team,m.Division[..2],m.Id,w.Id,0));
+            teams.Add(new(m.Team,m.Division[..^2],m.Id,w.Id,0));
         }
         Engine.Teams=teams.Select(t=>t with {Group=0}).ToList();
         return true;
@@ -243,7 +243,7 @@ public partial class MainWindow
                     return;
                 hub.ChangeTeam(m.Id,w.Id,approvedExtra:extra);
                 Refresh();
-                TeamAge.SelectedItem=picks.Single(p=>p.Athlete.Id==m.Id).Athlete.Division[..2];
+                TeamAge.SelectedItem=picks.Single(p=>p.Athlete.Id==m.Id).Athlete.Division[..^2];
                 break;
             case "draw":
                 if (!int.TryParse(TeamSize.Text,out int size)) throw new DomainException("请填写每组队数上限");

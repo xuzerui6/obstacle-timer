@@ -9,7 +9,7 @@ public sealed partial class TimingHub
     private const long SyncStatusMaxAgeUs = 8_000_000;
     private const long QueueStatusMaxAgeUs = 15_000_000;
 
-    private sealed record NativeSyncStatus(string Quality, double? RttUs, double? JitterUs);
+    private sealed record NativeSyncStatus(string Quality, double? RttUs, double? JitterUs, double? PredictionUs=null);
     private sealed record NativeQueueEntry(string CaptureId, string SessionId, string State);
     private sealed record NativeStatusReport(string SessionId, NativeSyncStatus? Sync, NativeQueueEntry[]? Queue);
     private sealed record ReceivedStatus<T>(string DeviceId, string SessionId, long ReceivedUs, T Value);
@@ -34,7 +34,7 @@ public sealed partial class TimingHub
     {
         var report = data.Deserialize<NativeStatusReport>(Wire.Json) ?? throw new DomainException("缺少手机状态");
         if (report.Sync is { } sync && (sync.Quality is not ("ready" or "degraded" or "waiting") ||
-            sync.RttUs is < 0 || sync.JitterUs is < 0 ||
+            sync.PredictionUs is < 0 or > 2500 || sync.RttUs is < 0 || sync.JitterUs is < 0 ||
             !double.IsFinite(sync.RttUs ?? 0) || !double.IsFinite(sync.JitterUs ?? 0)))
             throw new DomainException("手机同步状态无效");
         if (report.Queue is { } queue && (queue.Length > 100 || queue.Any(entry =>
@@ -116,6 +116,8 @@ public sealed partial class TimingHub
             var sync = FreshStatus(nativeSync, now, SyncStatusMaxAgeUs);
             var queue = FreshStatus(nativeQueue, now, QueueStatusMaxAgeUs);
             string syncLabel = sync?.Quality switch { "ready" => "可用", "degraded" => "质量下降", "waiting" => "等待同步", _ => "未知" };
+            if(sync is {Quality:"ready", PredictionUs:double bound})
+                syncLabel += bound <= ObstacleTimer.Core.NativeClockPrecision.GradeAUs ? " A级 ≤1.50ms" : " B级 ≤2.50ms";
             if (sync?.RttUs is double rtt) syncLabel += $" · RTT {rtt / 1000d:0.#} ms";
             if (sync?.JitterUs is double jitter) syncLabel += $" · 抖动 {jitter / 1000d:0.#} ms";
 

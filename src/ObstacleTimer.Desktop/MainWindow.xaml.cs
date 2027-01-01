@@ -279,7 +279,7 @@ public partial class MainWindow : Window
             DeviceState(UsbStatus, hub.Simulation || hub.DesktopPreview ? "模拟" : state.TimyOnline ? "已连接" : "未连接", state.TimyOnline);
             DeviceState(PhoneUsbAutoStatus, state.PhoneOnline ? "已连接" : state.LostPhone && hub.UsbConnectionHint == "未连接" ? "已断开" : hub.UsbConnectionHint, state.PhoneOnline);
             string syncState = state.PhoneOnline ? state.Sync.Split('·')[0].Trim() : "未连接";
-            DeviceState(DeviceSync, syncState, syncState == "可用");
+            DeviceState(DeviceSync, syncState, syncState.StartsWith("可用",StringComparison.Ordinal));
             SetWorkspaceText(UsbDetail, hub.UsbAutoStatus);
             SetWorkspaceText(SyncDetail, "时间同步 · " + state.Sync);
             RawLine.Text = hub.LastDeviceLine;
@@ -630,7 +630,7 @@ public partial class MainWindow : Window
                 StateName(r.State), mixed && r.ElapsedUs is long raw ? ScoreDisplay.Seconds(raw) : r.ElapsedUs.HasValue ? r.Profile?.Display(r.ElapsedUs.Value) ?? (r.ElapsedUs.Value / 1_000_000m).ToString("F2") : "—",
                 r.Revision, r.Quality, (r.Reviews.Count+hub.NativeReviewCount(r.Id)).ToString(), score ?? long.MaxValue,
                 VideoTime(r), r.BackupElapsedUs.HasValue?(r.BackupElapsedUs.Value/1_000_000m).ToString("F4"):"—", DeltaTime(r),
-                r.OfficialSource=="manual-entry"?"手动补录":r.TimingMethod=="video-order"?"录像判名次":r.OfficialSource switch { "manual-video"=>"人工视频／精度未验收", "camera"=>"视频主成绩", "photocell-backup"=>"裁判确认备份", _=>r.TimingMethod=="timy-device"?"Timy3 电子计时":"待核验" },
+                r.OfficialSource=="manual-entry"?"手动补录":r.TimingMethod=="video-order"?"录像判名次":r.OfficialSource switch { "manual-video"=>r.Revisions.LastOrDefault()?.ManualVideo?.SyncBounds is {} bounds ? $"人工视频 · 对时{bounds.Grade}级":"人工视频／精度未验收", "camera"=>"视频主成绩", "photocell-backup"=>"裁判确认备份", _=>r.TimingMethod=="timy-device"?"Timy3 电子计时":"待核验" },
                 (nativeReview?.ElapsedUs??r.Reviews.LastOrDefault()?.Timing?.ElapsedUs) is { } manual ? mixed ? ScoreDisplay.Seconds(manual) : r.Profile?.Display(manual) ?? (manual/1_000_000m).ToString("F2") : "—");
         }).ToArray();
     }

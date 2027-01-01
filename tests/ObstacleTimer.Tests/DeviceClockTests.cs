@@ -32,6 +32,13 @@ internal static class DeviceClockTests
         var clock=new LiveRaceClock();
         check(clock.Read(h,"session",2_000_000).Text=="00:00.00" && clock.Read(h,"session",99_000_000).Status.Contains("等待"),
             "PC elapsed alone cannot advance a device-only running display");
+        var mixed=new Heat{Phase=HeatPhase.MixedTeam,SessionId="session",State=HeatState.Running,Start=start,AcceptingFinishes=true};
+        var timer=new LiveRaceClock(true);
+        var running=timer.Read(mixed,"session",2_000_000,Sample(1_000_000));
+        mixed.RecordingStopped=true;
+        var paused=timer.Read(mixed,"session",4_000_000,Sample(3_000_000,4_000_000));
+        check(running.Text==paused.Text && paused.Status.Contains("已停录") && !timer.IsAdvancing && mixed.AcceptingFinishes,
+            "mixed recording stop holds elapsed display without closing timing or creating results");
         var sample=Sample(12_345_600);
         check(clock.Read(h,"session",2_000_000,sample).Text=="00:12.34","running display subtracts device start from untruncated USB device clock");
         check(clock.Read(h,"session",4_000_000,sample).Text=="00:12.34","no interpolation between USB clock samples");

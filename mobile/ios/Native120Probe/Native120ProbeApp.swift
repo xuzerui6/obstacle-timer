@@ -681,6 +681,9 @@ struct Native120Screen: View {
                 Text("对齐估算时间：\(Native120Model.deviceText(model.link.liveTime()?.deviceTimeUs))").font(.headline).monospacedDigit()
             }
             if let map = model.link.latestMap, map.isFresh(session: model.link.sessionID, now: monoUs()) {
+                if model.link.readiness == .ready, let bound = map.prediction(at: monoUs()) {
+                    Text(bound <= 1_500 ? "对时 A 级 · 预测误差 ≤ 1.50 ms" : "对时 B 级 · 预测误差 ≤ 2.50 ms").font(.caption.bold())
+                }
                 Text(String(format: "连接往返 %.2fms · 同步波动 %.2fms", map.rttUs / 1000, map.jitterUs / 1000)).font(.caption)
                 if map.algorithm == NativeClockMap.autoAlgorithm {
                     Text(map.driftState == "tracking" ? "自动对时中 · 已跟踪走时变化" : map.driftState == "unstable" ? "通信有波动 · 使用最近有效对时" : "自动对时中 · 正在积累走时记录").font(.caption)

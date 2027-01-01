@@ -18,7 +18,7 @@ internal static class Program
         foreach(bool sb in new[]{true,false})
         {
             int count=sb?55:64;
-            var info=CompetitionInformation.Empty with {Name="青少年障碍追逐测试赛",Venue="测试场地",Date=new DateOnly(2026,1,18),
+            var info=CompetitionInformation.Empty with {Name="青少年障碍追逐测试赛",Codex="HIDDEN-CODEX",Venue="测试场地",Date=new DateOnly(2026,1,18),
                 SnowboardCross=sb,SkiCross=!sb,CourseName="一号雪道",StartAltitude=420,FinishAltitude=320,LengthMetres=650,GateCount=22};
             var roster=Enumerable.Range(1,count).Select(i=>new Athlete("p"+i,(100-i).ToString(),"测试选手"+i,
                 i==8?"吉林省青少年冬季运动训练中心障碍追逐代表队":"测试队"+i%8,"甲组男子",(9100000+i).ToString(),2008)).ToDictionary(a=>a.Id);
@@ -38,6 +38,8 @@ internal static class Program
             report.Bracket(division,table,[],roster);
             report.Final(division,table,[],roster);
             string html=report.Html();
+            Check(!html.Contains("FIS 编码") && !html.Contains("HIDDEN-CODEX") &&
+                roster.Values.All(a=>!html.Contains(a.FisCode)),"all personal print formats omit athlete and event FIS codes");
             Check(html.Contains("text-anchor='middle' font-weight='700' fill='white'>1</text>") &&
                 html.Contains("text-anchor='middle' font-weight='700' fill='#102E50'>32</text>") &&
                 !html.Contains(">红</text>"),"printed vest shows qualification rank, not bib or colour text");
@@ -46,6 +48,28 @@ internal static class Program
             File.WriteAllText(Path.Combine(output,sb?"sbx.html":"sx.html"),html);
             if(Environment.GetEnvironmentVariable("TEST_FIS_PRINT")=="1")
                 SaveReport(sb?"单板打印样张":"双板打印样张",html,output);
+        }
+        {
+            var report=new CompetitionPrint(CompetitionInformation.Empty with {Name="混合团体测试赛",SnowboardCross=true,Codex="HIDDEN-CODEX"});
+            string unit="吉林省青少年冬季运动训练中心障碍追逐代表队";
+            var m=new Athlete("m","012","测试男选手",unit,"甲组男子","9177221",2008);
+            var w=new Athlete("w","012","测试女选手",unit,"甲组女子","9177222",2008);
+            var row=new CompetitionPrint.TeamRow("团体最终排名","",unit,m,w,null,new("23.456","24.567",48023000,"48.023",false),"1");
+            report.MixedList("甲组混合团体","最终成绩", [row],true);
+            string html=report.Html();
+            string[] cells=[unit,m.Name,w.Name,"23.45","24.56","48.02"];
+            int cursor=0;
+            foreach(string cell in cells){
+                cursor=html.IndexOf(cell,cursor,StringComparison.Ordinal);
+                Check(cursor>=0,"mixed print column "+cell);cursor+=cell.Length;
+            }
+            Check(!html.Contains("917722")&&!html.Contains("HIDDEN-CODEX")&&html.Contains("参赛人数　2"),"two athletes with the same bib are counted, no FIS codes");
+            report.MixedList("甲组混合团体","出发顺序",[row with{Round="男子预赛第 1 组",Position="1",Rank="",Women=false}],false);
+            report.MixedList("甲组混合团体","分轮成绩单",[row with{Round="女子预赛第 1 组",Position="1",Rank="",Women=true}],true);
+            report.MixedList("甲组混合团体","出发顺序",[row with{Round="决赛晋级名单",Position="1",Rank=""}],false);
+            Check(report.Count==4&&!report.Html().Contains("917722"),"mixed leg and advancement lists omit codes");
+            File.WriteAllText(Path.Combine(output,"mixed.html"),report.Html());
+            if(Environment.GetEnvironmentVariable("TEST_FIS_PRINT")=="1")SaveReport("混合团体打印样张",report.Html(),output);
         }
         foreach(int n in new[]{2,3,4,5,6,7,8,9,10,11,12,14,20,23,24})
         foreach(int choice in new Division{Quota=n>=23?32:16}.Options(n).DefaultIfEmpty(0))
@@ -198,6 +222,48 @@ internal static class Program
         if (!closed) throw new TimeoutException("Window did not finish closing before hub disposal");
     }
 
+    private static void RegistrationChecks(string dir,string output)
+    {
+        Directory.CreateDirectory(dir);
+        var hub=new TimingHub(dir,38118,true);
+        hub.SaveCompetitionInformation(CompetitionInformation.Empty with{Name="报名测试",SnowboardCross=true,SnowboardMixedTeam=true});
+        var window=new MainWindow(hub){Left=-10000,Top=-10000,ShowInTaskbar=false,Width=1180,Height=760};
+        T Find<T>(string n)=>(T)window.FindName(n);
+        void Click(string n){var button=Find<Button>(n);Check(button.IsEnabled && button.IsVisible,"available "+n);button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();}
+        void Capture(string n){
+            var bmp=new RenderTargetBitmap((int)window.ActualWidth,(int)window.ActualHeight,96,96,PixelFormats.Pbgra32);bmp.Render(window);
+            var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bmp));using var file=File.Create(Path.Combine(output,n+".png"));png.Save(file);
+        }
+        try
+        {
+            window.Show();Pump();Find<TabItem>("RosterTab").IsSelected=true;Pump();Click("RosterAdd");
+            Check(Find<TabItem>("RosterTab").IsSelected&&Find<TextBox>("RosterName").IsVisible,"add athlete stays on roster");
+            void Add(int sex,string unit,string name){
+                Find<ComboBox>("RosterSex").SelectedIndex=sex;
+                Find<TextBox>("RosterName").Text=name;
+                var units=Find<ComboBox>("RosterUnit");
+                var input=(TextBox)units.Template.FindName("PART_EditableTextBox",units);
+                Check(input.IsVisible && input.IsEnabled && !input.IsReadOnly,"club accepts keyboard input");
+                input.Text=unit;Pump();
+                Click("RosterSave");
+            }
+            Add(0,"测试队","张明");Add(1,"测试队","王雪");Add(1,"其他队","李兰");
+            Check(hub.Engine.Athletes.Count==3&&hub.Engine.Athletes.Take(2).All(a=>a.Bib=="1"),"roster assigns bib independently by sex");
+            var age=Find<ComboBox>("RosterAge");
+            Check(((TextBox)age.Template.FindName("PART_EditableTextBox",age)).Text=="甲组","selected age is visible in the add form");
+            Capture("add-athlete");Click("RosterAdd");Click("RosterTeams");
+            Find<ComboBox>("RegisterUnit").SelectedItem="测试队";Pump();
+            Check(Find<ComboBox>("RegisterWoman").Items.Count==1,"team unit filter excludes another club");
+            Click("RegisterTeam");
+            Check(Find<DataGrid>("RegisteredTeams").Items.Count==1&&!Find<Button>("RegisterTeam").IsEnabled,"direct registration excludes entered athletes");
+            Capture("registered-teams");Click("PlanRegisteredTeams");
+            Check(Find<DataGrid>("TeamEntries").Items.Count==1&&Find<ComboBox>("PlanningProject").SelectedIndex==2,"planning shares roster team list");
+            hub.SaveDraw(hub.Engine.Athletes.Select(a=>a.Id).ToArray());Pump();
+            Find<TabItem>("RosterTab").IsSelected=true;Pump();
+            Check(!Find<Button>("RosterAdd").IsEnabled,"confirmed draw locks roster additions");
+        }
+        finally{CloseBeforeDispose(window);hub.DisposeAsync().AsTask().GetAwaiter().GetResult();}
+    }
     private static void MixedSchedule(string dir,string output,int count=5)
     {
         Directory.CreateDirectory(dir);
@@ -304,6 +370,14 @@ internal static class Program
             Check(MixedRace.Results(hub.Engine.Teams.ToArray(),hub.Engine.Heats,hub.Engine.Runs)
                 .Select(r=>r.Overall).SequenceEqual(Enumerable.Range(1,count).Cast<int?>()),"all real teams ranked");
             Check(hub.Engine.ActiveHeat==null && Find<TextBlock>("TeamStatus").Text.Contains("决赛结束"),"mixed finals complete");
+            Find<TabItem>("PrintTab").IsSelected=true;Pump();
+            var sheetType=Find<ComboBox>("SheetType");
+            sheetType.SelectedIndex=4;Pump();
+            Find<ComboBox>("SheetDivision").SelectedItem="甲组混合团体";Pump();
+            var grid=Find<DataGrid>("SheetGrid");
+            Check(grid.Items.Count==count && grid.Columns[5].DisplayIndex<grid.Columns[4].DisplayIndex,
+                "final print includes each mixed unit before athlete names");
+            Find<TabItem>("PlanningTab").IsSelected=true;Pump();
             var csv=Path.Combine(output,$"mixed-{count}.csv");
             typeof(MainWindow).GetMethod("WriteTeamCsv",BindingFlags.NonPublic|BindingFlags.Instance)!.Invoke(window,[csv]);
             var lines=File.ReadAllLines(csv);
@@ -1045,6 +1119,7 @@ internal static class Program
             FieldPanelChecks(output);
             HeatManagerChecks(output);
             ConfirmDrawChecks(Path.Combine(data,"confirm-draw"));
+            RegistrationChecks(Path.Combine(data,"roster-entry"),output);
             ScheduledRace(Path.Combine(data,"schedule"));
             MixedSchedule(Path.Combine(data,"mixed"),output);
             foreach(int count in new[]{1,2,3,4}) MixedSchedule(Path.Combine(data,"mixed-"+count),output,count);

@@ -31,8 +31,10 @@ public sealed partial class CompetitionPrint(CompetitionInformation info)
     footer{border-top:1pt solid;margin-top:auto}
     table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:8.4pt}
     thead{border:1pt solid}td,th{height:5.6mm;text-align:center;padding:0 .6mm;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    th{height:8mm;font-size:8pt}td:first-child,td:nth-child(4){font-weight:bold}
-    td:nth-child(4),th:nth-child(4),td:nth-child(5),th:nth-child(5){text-align:left}
+    th{height:8mm;font-size:8pt}td:first-child,td:nth-child(3){font-weight:bold}
+    table:not(.mixed) :is(td,th):is(:nth-child(3),:nth-child(4)){text-align:left}
+    .mixed :is(td,th):nth-child(2),.mixed :is(td,th):nth-child(3),.paired :is(td,th):nth-child(4){text-align:left}
+    .mixed td:nth-child(2),.paired td:nth-child(4),.paired td:last-child{font-weight:bold}
     .group td{text-align:left;border-top:.6pt solid;height:6.2mm;font-size:9pt}
     .sub td{text-align:left;padding-left:3mm;font-weight:normal;font-size:8pt}
     .sb td{height:4.75mm}.sb .group td{height:5.2mm}
@@ -60,7 +62,7 @@ public sealed partial class CompetitionPrint(CompetitionInformation info)
             <div class=head><b>{sport}</b><div>{H(division)} · {(sport=="SX"?"自由式滑雪":sport=="SBX"?"单板滑雪":"")}障碍追逐<br>
             <strong>{H(title)}</strong><small>{en}</small></div>
             <aside>{info.Date:yyyy-MM-dd}<br>{(info.StartTime is {} start?"开始时间 "+start.ToString("HH:mm"):"")}</aside></div>
-            <div class=meta><b>参赛人数　{people.Length}　　参赛单位　{teams}</b><span>{H(info.Codex)}</span></div>
+            <div class=meta><b>参赛人数　{people.Length}　　参赛单位　{teams}</b></div>
             {bodies[i]}
             <footer><span>{H(division)}　·　{H(title)}</span><span>Obstacle Timer　{created:yyyy-MM-dd HH:mm}</span><span>第 {i+1} / {bodies.Count} 页</span></footer></section>
             """);
@@ -80,14 +82,14 @@ public sealed partial class CompetitionPrint(CompetitionInformation info)
         """;
     }
 
-    private record Line(Athlete Person,string Group,string Sub,string[] Values);
-    private void Table(string division,string title,string en,string[] fields,int[] widths,List<Line> rows)
+    private record Line(Athlete Person,string Group,string Sub,string[] Values,Athlete? Partner=null);
+    private void Table(string division,string title,string en,string[] fields,int[] widths,List<Line> rows,string layout="")
     {
         if(rows.Count==0)return;
         bool compact=info.SnowboardCross;
         int capacity=compact?40:35;
         int lastCapacity=compact?26:22;
-        string heading=(compact?"<table class=sb>":"<table>")+"<thead><tr>"+string.Concat(fields.Select((x,i)=>$"<th style='width:{widths[i]}%'>{x}</th>"))+"</tr></thead><tbody>";
+        string heading=$"<table class='{(compact?"sb ":"")}{layout}'>"+"<thead><tr>"+string.Concat(fields.Select((x,i)=>$"<th style='width:{widths[i]}%'>{x}</th>"))+"</tr></thead><tbody>";
         var bodies=new List<string>();
         var page=new StringBuilder(heading);
         int used=0;
@@ -133,25 +135,65 @@ public sealed partial class CompetitionPrint(CompetitionInformation info)
         }
         if(used>lastCapacity)Finish(false);
         Finish(true);
-        Append(division,title,en,rows.Select(r=>r.Person),bodies);
+        Append(division,title,en,rows.SelectMany(r=>r.Partner is {} partner?new[]{r.Person,partner}:new[]{r.Person}),bodies);
     }
 
     public record Entry(Athlete Person,string Round,string Position,string Rank="",string Score="");
     public void List(string division,string title,IEnumerable<Entry> source,bool results)
     {
-        string[] common=["出发位","号码","FIS 编码","姓名","单位","出生年"];
+        string[] common=["出发位","号码","姓名","单位","出生年"];
         var rows=new List<Line>();
         foreach(var entry in source)
         {
             var a=entry.Person;
-            List<string> values=[entry.Position,a.Bib,a.FisCode,a.Name,a.Team,a.BirthYear?.ToString()??""];
+            List<string> values=[entry.Position,a.Bib,a.Name,a.Team,a.BirthYear?.ToString()??""];
             if(results)values.AddRange([entry.Rank,entry.Score]);
             else values.Add("");
             rows.Add(new(a,entry.Round,"",values.ToArray()));
         }
         Table(division,title,results?"RESULTS":"START LIST",
             results?[..common,"名次","成绩 / 状态"]:[..common,"备注"],
-            results?[8,10,11,17,16,8,10,20]:[8,10,12,22,21,9,18],rows);
+            results?[8,10,21,23,8,10,20]:[8,10,26,29,9,18],rows);
+    }
+
+    public record TeamRow(string Round,string Position,string Unit,Athlete Man,Athlete Woman,
+        bool? Women,TeamTime Time,string Rank="",bool FromQualifying=false);
+
+    public void MixedList(string division,string title,IEnumerable<TeamRow> source,bool results)
+    {
+        var entries=source.ToArray();
+        if(entries.Length==0)return;
+        bool? women=entries[0].Women;
+        bool ranking=entries[0].Rank!="";
+        string AthleteLabel(Athlete a)=>string.IsNullOrWhiteSpace(a.Bib)?a.Name:a.Bib+" · "+a.Name;
+        var rows=new List<Line>();
+        foreach(var entry in entries)
+        {
+            var leg=entry.Time;
+            string group=entry.Round+(entry.FromQualifying?"（未进决赛，采用预赛成绩）":"");
+            if(women is bool female)
+            {
+                var person=female?entry.Woman:entry.Man;
+                rows.Add(new(person,group,"",[entry.Position,entry.Unit,AthleteLabel(person),
+                    results?ScoreDisplay.Team(female?leg.Woman:leg.Man):""]));
+            }
+            else
+            {
+                List<string> values=[ranking?entry.Rank:entry.Position,entry.Unit,AthleteLabel(entry.Man),AthleteLabel(entry.Woman)];
+                if(results)values.AddRange([ScoreDisplay.Team(leg.Man),ScoreDisplay.Team(leg.Woman),ScoreDisplay.Team(leg.Total)]);
+                else values.Add("");
+                rows.Add(new(entry.Man,group,"",values.ToArray(),entry.Woman));
+            }
+        }
+        string en=results?"MIXED TEAM RESULTS":"MIXED TEAM START LIST";
+        if(women is bool single)
+            Table(division,title,en,["出发位","单位",single?"女子运动员":"男子运动员",results?"成绩 / 状态":"备注"],[10,36,31,23],rows,"mixed");
+        else
+        {
+            string[] fields=[ranking?"名次":"出发位","单位","男子运动员","女子运动员"];
+            Table(division,title,en,results?[..fields,"男子成绩","女子成绩","累计成绩"]:[..fields,"备注"],
+                results?[8,22,18,18,11,11,12]:[9,30,23,23,15],rows,"mixed paired");
+        }
     }
 
     public record Qualifier(Athlete Person,string Group,string Rank,string First,string Second,string Best,string Gap,string Tie="");
@@ -161,16 +203,16 @@ public sealed partial class CompetitionPrint(CompetitionInformation info)
         foreach(var r in source)
         {
             var a=r.Person;
-            List<string> values=[r.Rank,a.Bib,a.FisCode,a.Name,a.Team,a.BirthYear?.ToString()??""];
+            List<string> values=[r.Rank,a.Bib,a.Name,a.Team,a.BirthYear?.ToString()??""];
             if(two)values.AddRange([Time(r.First),Time(r.Second)]);
             values.AddRange([Time(r.Best),r.Gap]);
             if(!two)values.Add(r.Tie);
             rows.Add(new(a,r.Group,"",values.ToArray()));
         }
-        string[] common=["排名","号码","FIS 编码","姓名","单位","出生年"];
+        string[] common=["排名","号码","姓名","单位","出生年"];
         Table(name,title,"RESULTS QUALIFICATION",
             two?[..common,"第一轮","第二轮","最佳","差距"]:[..common,"资格用时","差距","并列"],
-            two?[6,7,10,17,13,8,10,10,10,9]:[6,7,11,23,17,8,12,10,6],rows);
+            two?[6,7,20,20,8,10,10,10,9]:[6,7,26,25,8,12,10,6],rows);
     }
 
     private static string Stage(Match m)=>m.Size switch
@@ -193,7 +235,7 @@ public sealed partial class CompetitionPrint(CompetitionInformation info)
             string group=last==null?q==null?"无有效成绩":"未晋级　Qualification":Stage(last);
             string sub=!sx && last is {Size:>4}?$"组内第 {Array.IndexOf(last.Order,a.Id)+1} 名":"";
             string rank=p.Rank==null?p.Basis.Split('·').Last().Trim():p.Label;
-            List<string> values=[rank,a.Bib,a.FisCode,a.Name,a.Team,a.BirthYear?.ToString()??""];
+            List<string> values=[rank,a.Bib,a.Name,a.Team,a.BirthYear?.ToString()??""];
             if(sx)
             {
                 string Route(Match m)
@@ -209,8 +251,8 @@ public sealed partial class CompetitionPrint(CompetitionInformation info)
             values.Add("");
             rows.Add(new(a,group,sub,values.ToArray()));
         }
-        string[] common=["名次","号码","FIS 编码","姓名","单位","出生年"];
+        string[] common=["名次","号码","姓名","单位","出生年"];
         Table(d.Name,"最终成绩","RESULTS",sx?[..common,"晋级路径","资格用时","并列","积分"]:[..common,"资格赛名次","积分"],
-            sx?[6,6,10,15,12,7,24,10,5,5]:[7,8,12,25,17,9,13,9],rows);
+            sx?[6,6,19,18,7,24,10,5,5]:[7,8,28,26,9,13,9],rows);
     }
 }

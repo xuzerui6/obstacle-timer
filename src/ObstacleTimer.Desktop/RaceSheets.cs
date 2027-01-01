@@ -6,7 +6,7 @@ namespace ObstacleTimer.Desktop;
 
 public partial class MainWindow
 {
-    private record SheetRow(string Division,string Round,string Position,string Bib,string Person,string Unit,string Rank,string Score,string AthleteId="");
+    private record SheetRow(string Division,string Round,string Position,string Bib,string Person,string Unit,string Rank,string Score,string AthleteId="",CompetitionPrint.TeamRow? Mixed=null);
     private bool loadingSheet;
 
     private IEnumerable<SheetRow> CollectSheet(bool results)
@@ -59,7 +59,8 @@ public partial class MainWindow
                     {
                         var man=people[t.Entry.Man]; var woman=people[t.Entry.Woman];
                         yield return new(division,"决赛晋级名单",t.Entry.FinalSeed.ToString(),man.Bib+"/"+woman.Bib,
-                            man.Name+" / "+woman.Name,t.Entry.Unit,"",results?ScoreDisplay.Team(t.Qualifying.Total):"");
+                            man.Name+" / "+woman.Name,t.Entry.Unit,"",results?ScoreDisplay.Team(t.Qualifying.Total):"",
+                            Mixed:new("决赛晋级名单",t.Entry.FinalSeed.ToString(),t.Entry.Unit,man,woman,null,t.Qualifying));
                     }
                 foreach(bool women in new[]{false,true})
                 {
@@ -70,8 +71,10 @@ public partial class MainWindow
                         {
                             var a=people[women?t.Entry.Woman:t.Entry.Man];
                             var leg=final?t.Final!:t.Qualifying;
-                            yield return new(division,(women?"女子":"男子")+(final?"决赛":$"预赛第 {group.Key} 组"),
-                                (++pos).ToString(),a.Bib,a.Name,t.Entry.Unit,"",results?ScoreDisplay.Team(women?leg.Woman:leg.Man):"",a.Id);
+                            string round=(women?"女子":"男子")+(final?"决赛":$"预赛第 {group.Key} 组");
+                            yield return new(division,round,
+                                (++pos).ToString(),a.Bib,a.Name,t.Entry.Unit,"",results?ScoreDisplay.Team(women?leg.Woman:leg.Man):"",a.Id,
+                                new(round,pos.ToString(),t.Entry.Unit,people[t.Entry.Man],people[t.Entry.Woman],women,leg));
                         }
                     }
                 }
@@ -80,8 +83,11 @@ public partial class MainWindow
                     {
                         if(final && stage.Length==0) break;
                         var a=people[t.Entry.Man]; var b=people[t.Entry.Woman];
-                        yield return new(division,final?"团体最终排名":"团体预赛排名","",a.Bib+"/"+b.Bib,a.Name+" / "+b.Name,t.Entry.Unit,
-                            ((final?t.Overall:t.Rank)?.ToString()??"—")+((final?t.FinalTie:t.Tie)?" 并列":""),ScoreDisplay.Team((final?t.Final??t.Qualifying:t.Qualifying).Total));
+                        string round=final?"团体最终排名":"团体预赛排名";
+                        string rank=((final?t.Overall:t.Rank)?.ToString()??"—")+((final?t.FinalTie:t.Tie)?" 并列":"");
+                        var time=final?t.Final??t.Qualifying:t.Qualifying;
+                        yield return new(division,round,"",a.Bib+"/"+b.Bib,a.Name+" / "+b.Name,t.Entry.Unit,
+                            rank,ScoreDisplay.Team(time.Total),Mixed:new(round,"",t.Entry.Unit,a,b,null,time,rank,final&&t.Final==null));
                     }
             }
         }
@@ -115,12 +121,13 @@ public partial class MainWindow
             SheetRound.Visibility=report?Visibility.Collapsed:Visibility.Visible;
             if(report)
             {
+                var finishedTeams=rows.Where(r=>r.Round=="团体最终排名" && r.Rank!="—").Select(r=>r.Division).ToHashSet();
                 var ranked=rows.Where(r=>r.Round=="资格赛排名").Select(r=>r.Division).ToHashSet();
                 rows=rows.Where(r=>SheetType.SelectedIndex switch
                 {
                     2=>r.Round=="资格赛排名" || r.Round.StartsWith("资格赛第") && !ranked.Contains(r.Division),
                     3=>flights.Any(d=>d.Name==r.Division && d.Matches.Any(m=>m.Label==r.Round)),
-                    _=>r.Round=="最终排名"
+                    _=>r.Round=="最终排名" || r.Round=="团体最终排名" && finishedTeams.Contains(r.Division)
                 }).ToArray();
             }
             Choices(SheetDivision,"全部小项",rows.Select(r=>r.Division));
@@ -128,6 +135,9 @@ public partial class MainWindow
             Choices(SheetRound,"全部轮次",rows.Select(r=>r.Round));
             rows=rows.Where(r=>MatchesFilter(SheetRound,r.Round)).ToArray();
             if(!SheetGrid.Items.Cast<SheetRow>().SequenceEqual(rows)) SheetGrid.ItemsSource=rows;
+            bool mixed=rows.Length>0 && rows.All(r=>r.Mixed!=null);
+            SheetGrid.Columns[5].DisplayIndex=mixed?3:5;
+            SheetGrid.Columns[4].Header=mixed?"运动员（男 / 女）":"姓名";
             SheetGrid.Columns[6].Visibility=SheetGrid.Columns[7].Visibility=results?Visibility.Visible:Visibility.Collapsed;
             SheetCaption.Text=rows.Length==0?"暂无名单，请先确认抽签或晋级":$"{reportInfo.Name}　{SheetType.SelectedItem} · {rows.Length} 条";
         }
@@ -143,7 +153,7 @@ public partial class MainWindow
         if(kind>=2 || rows.All(r=>r.Round=="最终排名") || rows.All(r=>r.Round=="资格赛排名"))
         {
             if(kind<2)kind=rows[0].Round=="最终排名"?4:2;
-            ShowCompetitionReport(kind,flights.Where(d=>rows.Any(r=>r.Division==d.Name)));
+            ShowCompetitionReport(kind,flights.Where(d=>rows.Any(r=>r.Mixed==null && r.Division==d.Name)),mixed:rows.Where(r=>r.Mixed!=null));
             return;
         }
         ShowLists(rows,kind==1,sheetName);
@@ -153,8 +163,13 @@ public partial class MainWindow
     {
         var report=new CompetitionPrint(reportInfo);
         var byId=picks.ToDictionary(p=>p.Athlete.Id,p=>p.Athlete);
-        foreach(var group in rows.GroupBy(r=>(r.Division,Stage:PrintStage(r.Round))))
+        foreach(var group in rows.GroupBy(r=>(r.Division,Stage:PrintStage(r.Round),Team:r.Mixed!=null)))
         {
+            if(group.Key.Team)
+            {
+                report.MixedList(group.Key.Division,title,group.Select(r=>r.Mixed!),results);
+                continue;
+            }
             var entries=group.Select(r=>new CompetitionPrint.Entry(
                 byId.GetValueOrDefault(r.AthleteId)??new Athlete(r.Division+"/"+r.Bib,r.Bib,r.Person,r.Unit),
                 r.Round,r.Position,r.Rank,r.Score));

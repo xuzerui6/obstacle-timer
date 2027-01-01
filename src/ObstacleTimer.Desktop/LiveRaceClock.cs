@@ -22,6 +22,8 @@ public sealed class LiveRaceClock(bool smoothDisplay=false)
         if (heat.SessionId != sessionId) return ("—", "历史组次");
 
         string key = heat.Id + ":" + heat.Start.EventId;
+        if (heat.Phase == HeatPhase.MixedTeam && heat.RecordingStopped && heat.State != HeatState.Closed)
+            return (latest.TryGetValue(key, out var held) ? Format(held) : "—", "已停录 · 以回放帧为准");
         if (heat.State == HeatState.Closed || !heat.AcceptingFinishes) stopped.Add(key);
         if (stopped.Contains(key))
             return (latest.TryGetValue(key, out long saved) ? Format(saved) : "—", "本组已结束");

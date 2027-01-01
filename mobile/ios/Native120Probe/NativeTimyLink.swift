@@ -530,7 +530,7 @@ struct NativeQueueEntry: Codable, Equatable {
             previousMapUs: archive?.maps.last?.sampledClientUs, currentMapUs: latestMap?.sampledClientUs,
             lastQualifiedUs: lastQualifiedSample?.t4, rttUs: latestMap?.rttUs, residualUs: latestMap?.fitResidualUs,
             recentCount: recent.count, qualifiedCount: recent.filter { $0.rtt <= NativeClockPrecision.maxRtt }.count,
-            fitState: latestMap?.driftState, spanUs: latestMap?.sampleSpanUs)
+            rejection: latestMap?.rejection(at: now), fitState: latestMap?.driftState, spanUs: latestMap?.sampleSpanUs)
         var log = archive?.syncDiagnostics ?? []
         log.append(entry)
         archive?.syncDiagnostics = Array(log.suffix(64))
@@ -643,6 +643,7 @@ struct NativeQueueEntry: Codable, Equatable {
     func nativeStatusBytes(now: Int64) throws -> Data {
         var sync: [String: Any] = ["quality": recordingReadiness(now: now).quality]
         if let map = latestMap, map.isFresh(session: sessionID, now: now) {
+            if let estimate = map.prediction(at: now) { sync["predictionUs"] = estimate }
             if map.rttUs.isFinite, map.rttUs >= 0 { sync["rttUs"] = map.rttUs }
             if map.jitterUs.isFinite, map.jitterUs >= 0 { sync["jitterUs"] = map.jitterUs }
         }
