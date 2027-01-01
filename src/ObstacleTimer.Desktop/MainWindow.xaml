@@ -776,6 +776,8 @@
         <WrapPanel>
          <Button Content="修改选手" Click="EditPerson"/>
          <Button Content="添加选手" Click="AddFromWorkspaceRoster" Style="{StaticResource WorkspaceSecondaryButton}" />
+         <Button x:Name="SelectRosterButton" Content="全选" Click="ToggleRosterSelection" IsEnabled="False" Style="{StaticResource WorkspaceSecondaryButton}" ToolTip="只切换当前筛选结果的勾选状态"/>
+         <Button x:Name="DeleteRosterButton" Content="删除已选" Click="DeleteRosterSelection" IsEnabled="False" Foreground="#AD2635" Style="{StaticResource WorkspaceSecondaryButton}" ToolTip="删除当前列表中勾选的选手"/>
         </WrapPanel>
         <WrapPanel Margin="0,6">
          <ComboBox x:Name="PersonAge" Width="112" AutomationProperties.Name="组别" SelectionChanged="FilterPeople"/>

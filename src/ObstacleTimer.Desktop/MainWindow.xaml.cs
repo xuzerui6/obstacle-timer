@@ -163,6 +163,8 @@ public partial class MainWindow : Window
     private void AthletePickChanged(object sender,RoutedEventArgs e)=>UpdateAthleteSelectionCount();
     private void UpdateAthleteSelectionCount()
     {
+        if(changingRosterSelection)return;
+        UpdateRosterSelection();
         UpdateDrawButtons();
         if(SelectedAthleteCount!=null)SelectedAthleteCount.Text=$"已选 {picks.Count(p=>p.Selected)} 人";
     }

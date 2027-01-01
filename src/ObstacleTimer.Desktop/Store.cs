@@ -103,7 +103,7 @@ public sealed partial class Store : IDisposable
     {
         using var tx = db.BeginTransaction();
         Upsert("competition_information","mixed",JsonSerializer.Serialize(engine.Teams,Wire.Json),tx);
-        if (engine.Divisions.Count != 0)
+        if (engine.Divisions.Count != 0 || kind=="athletesDeleted")
             Upsert("competition_information","divisions",JsonSerializer.Serialize(engine.Divisions,Wire.Json),tx);
         foreach (var a in engine.Athletes) Upsert("athletes", a.Id, JsonSerializer.Serialize(a, Wire.Json), tx);
         foreach (var r in engine.Runs) Upsert("runs", r.Id, JsonSerializer.Serialize(r, Wire.Json), tx);
@@ -114,6 +114,18 @@ public sealed partial class Store : IDisposable
         extra?.Invoke(tx);
         Log(kind, detail, tx);
         tx.Commit();
+    }
+    internal void RemoveRosterRows(HashSet<string> ids, SqliteTransaction tx)
+    {
+        using var cmd=db.CreateCommand();
+        cmd.Transaction=tx;
+        cmd.CommandText="DELETE FROM athletes WHERE id=$id";
+        var parameter=cmd.Parameters.Add("$id",SqliteType.Text);
+        foreach(var id in ids)
+        {
+            parameter.Value=id;
+            if(cmd.ExecuteNonQuery()!=1)throw new DomainException("名单已变更，请刷新后重试");
+        }
     }
     private void Upsert(string table, string id, string json, SqliteTransaction tx)
     {

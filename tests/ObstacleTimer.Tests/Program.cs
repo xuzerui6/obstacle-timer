@@ -222,6 +222,33 @@ VisionTests.Run(Check, Reject);
 await VisionHttpTests.Run(Check);
 CloseReviewTests.Run(Check,Reject);
 StabilityTests.Run(Check,Reject);
+{
+    var folder=Path.Combine(Path.GetTempPath(),"RosterDelete-"+Wire.Id());
+    Athlete[] people=[new("a","01","甲","一","甲组男子"),new("b","02","乙","一","甲组男子"),new("c","03","丙","一","甲组女子")];
+    await using(var rosterHub=new TimingHub(folder,18995,true))
+    {
+        rosterHub.SaveCompetitionInformation(CompetitionInformation.Empty with{Name="名单测试",SnowboardCross=true});
+        rosterHub.ImportRoster(people);
+        rosterHub.SaveDraw(["b","a","c"]);
+        Reject(()=>rosterHub.DeleteAthletes([people[0] with{Name="旧名单"}]),"reject stale deletion");
+        rosterHub.Engine.Teams.Add(new("一","甲组","b","c",1));
+        Reject(()=>rosterHub.DeleteAthletes([people[0],people[1]]),"protected teammate blocks whole batch");
+        rosterHub.Engine.Teams.Clear();
+        rosterHub.Engine.Runs.Add(new RaceRun{Athlete=people[1]});
+        Reject(()=>rosterHub.DeleteAthletes([people[0],people[1]]),"protected result blocks whole batch");
+        rosterHub.Engine.Runs.Clear();
+        rosterHub.DeleteAthletes([people[0],people[2]]);
+        Check(rosterHub.Engine.Divisions.Single().Starts.SequenceEqual(["b","b"]) && rosterHub.Engine.Divisions.Single().OriginalStarts.SequenceEqual(["b"]),"delete from both rounds and remove empty flight");
+        Check(Directory.GetFiles(Path.Combine(folder,"backups"),"timing.sqlite",SearchOption.AllDirectories).Length>0,"snapshot before deletion");
+    }
+    await using(var reopened=new TimingHub(folder,18995,true))
+    {
+        Check(reopened.Engine.Athletes.Single()==people[1],"deleted athletes stay removed after restart");
+        reopened.DeleteAthletes([people[1]]);
+    }
+    await using(var empty=new TimingHub(folder,18995,true))
+        Check(empty.Engine.Athletes.Count==0 && empty.Engine.Divisions.Count==0,"delete all persists empty roster and draw");
+}
 MigrationV4Tests.Run(Check);
 await PairingTests.Run(Check);
 await DeviceClockTests.Run(Check);

@@ -7,6 +7,31 @@ namespace ObstacleTimer.Desktop;
 
 public sealed partial class TimingHub
 {
+    public void DeleteAthletes(Athlete[] selection)
+    {
+        var ids=selection.Select(a=>a.Id).ToHashSet();
+        Mutate("athletesDeleted",()=>
+        {
+            if(ids.Count==0 || ids.Count!=selection.Length || !selection.ToHashSet().IsSubsetOf(Engine.Athletes))
+                throw new DomainException("名单已变更，请重新选择");
+            if(Engine.Teams.Any(t=>ids.Contains(t.Man)||ids.Contains(t.Woman)))
+                throw new DomainException("所选选手已加入混合团体，请先取消组队");
+            var draws=Engine.Divisions.Where(d=>d.Starts.Any(ids.Contains)||d.OriginalStarts.Any(ids.Contains)||d.Seeds.Any(ids.Contains)).ToArray();
+            if(Engine.Runs.Any(r=>ids.Contains(r.Athlete.Id)) ||
+               draws.Any(d=>d.Qualifiers.Count>0||d.Matches.Count>0||d.Seeds.Length>0))
+                throw new DomainException("选手已有计时记录或所在小项已开赛，不能删除");
+            BackupWorkspace();
+            foreach(var draw in draws)
+            {
+                draw.Starts=draw.Starts.Where(id=>!ids.Contains(id)).ToArray();
+                draw.OriginalStarts=draw.OriginalStarts.Where(id=>!ids.Contains(id)).ToArray();
+                if(draw.Starts.Length==0)Engine.Divisions.Remove(draw);
+            }
+            Engine.Athletes.RemoveAll(a=>ids.Contains(a.Id));
+            return ids.ToArray();
+        },tx=>store.RemoveRosterRows(ids,tx));
+    }
+
     public void UpdatePerson(Athlete before,Athlete after) => Mutate("athleteUpdated",()=>
     {
         int i=Engine.Athletes.IndexOf(before);
@@ -68,7 +93,43 @@ public partial class MainWindow
         WorkspaceRoster.Items.Filter=item=>item is AthletePick {Athlete:var a} &&
             MatchesFilter(PersonAge,Age(a.Division)) && MatchesFilter(PersonSex,Sex(a.Division)) &&
             MatchesFilter(PersonUnit,a.Team==""?"未填单位":a.Team);
-        PersonCount.Text=$"显示 {WorkspaceRoster.Items.Count} / {picks.Count} 人";
+        UpdateRosterSelection();
+    }
+
+    private bool changingRosterSelection;
+    private void UpdateRosterSelection()
+    {
+        if(WorkspaceRoster?.ItemsSource==null)return;
+        int count=WorkspaceRoster.Items.Count;
+        int selected=WorkspaceRoster.Items.OfType<AthletePick>().Count(p=>p.Selected);
+        PersonCount.Text=$"显示 {count} / {picks.Count} 人";
+        SelectRosterButton.IsEnabled=count>0;
+        SelectRosterButton.Content=count>0 && count==selected?"取消全选":"全选";
+        DeleteRosterButton.IsEnabled=selected>0;
+        DeleteRosterButton.Content=selected>0?$"删除已选（{selected}）":"删除已选";
+    }
+
+    private void ToggleRosterSelection(object sender,RoutedEventArgs e)
+    {
+        var visible=WorkspaceRoster.Items.OfType<AthletePick>().ToArray();
+        bool select=visible.Any(p=>!p.Selected);
+        changingRosterSelection=true;
+        try { foreach(var p in visible)p.Selected=select; }
+        finally { changingRosterSelection=false; UpdateAthleteSelectionCount(); }
+    }
+
+    private void DeleteRosterSelection(object sender,RoutedEventArgs e)
+    {
+        var selected=WorkspaceRoster.Items.OfType<AthletePick>().Where(p=>p.Selected).Select(p=>p.Athlete).ToArray();
+        if(selected.Length==0)return;
+        var names=string.Join("、",selected.Take(6).Select(a=>a.Bib+" "+a.Name));
+        if(selected.Length>6)names+=" 等";
+        if(MessageBox.Show(this,$"确认从本场赛事删除 {selected.Length} 名选手？\n{names}\n\n删除前自动备份，未开赛的出发名单将同步调整。若已开启公网检录，请另行同步名单。",
+            "删除选手",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+        try { hub.DeleteAthletes(selected); }
+        catch(Exception ex){MessageBox.Show(this,ex.Message,"未删除选手",MessageBoxButton.OK,MessageBoxImage.Warning);return;}
+        Refresh();
+        MessageLabel.Text=$"已删除 {selected.Length} 名选手";
     }
 
     private void FilterDraw(object sender,SelectionChangedEventArgs e)

@@ -691,6 +691,13 @@ internal static class Program
             Find<ComboBox>("PersonUnit").SelectedItem="吉林";
             Pump();
             Check(Find<DataGrid>("WorkspaceRoster").Items.Count==2,"combined roster filters");
+            Click("SelectRosterButton");
+            Check(Find<Button>("DeleteRosterButton").IsEnabled && Find<Button>("DeleteRosterButton").Content.ToString()=="删除已选（2）","select filtered athletes");
+            Find<ComboBox>("PersonSex").SelectedItem="男子"; Pump();
+            Check(!Find<Button>("DeleteRosterButton").IsEnabled,"hidden checked rows are excluded from deletion");
+            Find<ComboBox>("PersonSex").SelectedItem="女子"; Pump();
+            Click("SelectRosterButton");
+            Check(!Find<Button>("DeleteRosterButton").IsEnabled,"clear visible selection");
             Check(Find<Button>("ImportAthletes").IsVisible && Find<Button>("DownloadRosterTemplate").IsVisible,
                 "Excel import and template actions visible on roster");
             Find<TabItem>("OverviewTab").IsSelected=true; Pump();
