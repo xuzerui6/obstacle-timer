@@ -23,6 +23,14 @@ var engine=new RaceEngine("test"){TimyOnline=true};
 engine.Athletes.AddRange(roster);
 var d=new Division{Name="甲组男子",Quota=16,OriginalStarts=ids,Starts=ids.Concat(ids.Reverse()).ToArray(),TwoRuns=true};
 engine.Divisions.Add(d);
+var checkinRoster=CheckinBoard.FromDraw("test",roster.Reverse(),engine.Divisions);
+Check(checkinRoster.Rows.Select(x=>x.Bib).SequenceEqual(roster.Select(x=>x.Bib))
+    && checkinRoster.Rows.All(x=>x.Sex=="男" && x.Group=="甲组" && x.Id.Length==32),
+    "check-in respects original draw once, with separate sex and age fields");
+var legacy=CheckinBoard.FromDraw("test",roster,[new Division{Name="甲组男子",Starts=d.Starts}]);
+Check(legacy.Rows.SequenceEqual(checkinRoster.Rows),"check-in handles older two-round draws without duplicates");
+try {CheckinBoard.FromDraw("test",roster,[]);throw new Exception("empty draw exposed");}
+catch(InvalidOperationException){Check(true,"check-in refuses unconfirmed start order");}
 var config=Path.Combine(dir,"settings");
 var key=new string('b',64);
 Publication state;

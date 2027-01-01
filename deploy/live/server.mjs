@@ -1,3 +1,4 @@
+import {checkin} from './checkin.mjs'
 import {createServer} from 'node:https'
 import {createHash,timingSafeEqual} from 'node:crypto'
 import {readFileSync,writeFileSync,renameSync,existsSync,statSync} from 'node:fs'
@@ -16,6 +17,7 @@ const valid=v=>fields(v,'flights,name,sport')&&str(v.name)&&str(v.sport)&&list(v
 
 export function handler(dir,hash,assets){
   if(!/^[a-f0-9]{64}$/.test(hash))throw Error('Missing publishing key digest')
+  const photos=checkin(dir,hash,assets)
   const files=new Map()
   for(const [name,type] of Object.entries({'board.html':'text/html','live.css':'text/css','board.js':'text/javascript','mountains.svg':'image/svg+xml'}))
     files.set(name,[type,readFileSync(join(assets,name))])
@@ -49,6 +51,7 @@ export function handler(dir,hash,assets){
     res.setHeader('Content-Security-Policy',"default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
     const send=(status,data,type='application/json')=>res.writeHead(status,{'Content-Type':type+'; charset=utf-8'}).end(data)
     try{
+      if(req.url.startsWith('/checkin/'))return await photos(req,res,send)
       const match=/^\/e\/([a-f0-9]{32})\/([a-z.]*)$/.exec(req.url)
       if(!match)return send(404)
       const [,id,file]=match, path=join(dir,id+'.json')

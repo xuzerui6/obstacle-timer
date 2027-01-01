@@ -570,6 +570,10 @@
          <TextBlock x:Name="CloudDetail" Foreground="{StaticResource WorkspaceMuted}" FontSize="13"/>
         </StackPanel>
        </DockPanel>
+       <DockPanel Margin="0,0,0,12">
+        <Button DockPanel.Dock="Right" x:Name="CheckinButton" Content="赛前检录" Click="OpenCheckin" Style="{StaticResource WorkspacePrimaryButton}"/>
+        <TextBlock x:Name="CheckinSummary" Text="检录照片 · 未同步" FontWeight="SemiBold" FontSize="16" VerticalAlignment="Center"/>
+       </DockPanel>
        <WrapPanel>
         <Button Content="本机成绩网页" Click="OpenLiveResults" Style="{StaticResource WorkspaceSecondaryButton}" Margin="0,0,8,0"/>
         <Button Content="手机配对" Click="PairPhone" Style="{StaticResource WorkspaceSecondaryButton}" Margin="0,0,8,0"/>

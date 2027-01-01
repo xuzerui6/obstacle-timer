@@ -47,6 +47,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node deploy/live/test.mjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node web/phone/e2e/checkin.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node tests/ObstacleTimer.Live.Tests/browser.cjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node tests/ObstacleTimer.Live.Tests/bracket.mjs

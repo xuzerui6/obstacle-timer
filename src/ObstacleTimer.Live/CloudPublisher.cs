@@ -19,7 +19,7 @@ public sealed class CloudPublisher : IAsyncDisposable
         ? new DateTimeOffset(ticks,TimeSpan.Zero) : publication?.LastUpload;
     public bool UploadedThisSession => Interlocked.Read(ref lastAck)>0;
     public static bool ValidKey(string key) => Regex.IsMatch(key,@"\A[a-f0-9]{64}\z");
-    const string Origin="https://live.snowbaby-sports.online:8443";
+    internal const string Origin="https://live.snowbaby-sports.online:8443";
     public static async Task<bool> Reachable(HttpMessageHandler? transport=null)
     {
         using var client=OpenTarget(transport);

@@ -485,7 +485,8 @@ internal static class Program
             }
             Save("devices");
             Check(Find<StackPanel>("BroadcastTools").IsVisible && Find<Button>("NetworkButton").IsVisible &&
-                Find<Button>("KeyButton").IsVisible && Find<Button>("CloudStatusButton").IsVisible,
+                Find<Button>("KeyButton").IsVisible && Find<Button>("CloudStatusButton").IsVisible &&
+                Find<Button>("CheckinButton").IsVisible && Find<Button>("CheckinButton").IsEnabled,
                 "network and spectator tools available in device management");
             Check(!Find<Expander>("PhonePairing").IsExpanded && !Find<Expander>("DeviceDiagnostics").IsExpanded &&
                 Find<TextBlock>("PhoneUsbAutoStatus").Text=="未连接" && Find<TextBlock>("DeviceSync").Text=="未连接",

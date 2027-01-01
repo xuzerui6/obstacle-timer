@@ -13,6 +13,14 @@ public sealed class Publication
     readonly object gate = new();
     volatile State state;
     public Guid Id => state.Id;
+    public Guid PersistentId()
+    {
+        lock(gate)
+        {
+            if(!File.Exists(file)) Save(state);
+            return state.Id;
+        }
+    }
     public bool Enabled => state.Enabled;
     public bool ShowNames => state.ShowNames;
     public bool ShowTeams => state.ShowNames && state.ShowTeams;
