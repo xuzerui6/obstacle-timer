@@ -222,6 +222,48 @@ internal static class Program
         if (!closed) throw new TimeoutException("Window did not finish closing before hub disposal");
     }
 
+    private static void RegistrationChecks(string dir,string output)
+    {
+        Directory.CreateDirectory(dir);
+        var hub=new TimingHub(dir,38118,true);
+        hub.SaveCompetitionInformation(CompetitionInformation.Empty with{Name="报名测试",SnowboardCross=true,SnowboardMixedTeam=true});
+        var window=new MainWindow(hub){Left=-10000,Top=-10000,ShowInTaskbar=false,Width=1180,Height=760};
+        T Find<T>(string n)=>(T)window.FindName(n);
+        void Click(string n){var button=Find<Button>(n);Check(button.IsEnabled && button.IsVisible,"available "+n);button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();}
+        void Capture(string n){
+            var bmp=new RenderTargetBitmap((int)window.ActualWidth,(int)window.ActualHeight,96,96,PixelFormats.Pbgra32);bmp.Render(window);
+            var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bmp));using var file=File.Create(Path.Combine(output,n+".png"));png.Save(file);
+        }
+        try
+        {
+            window.Show();Pump();Find<TabItem>("RosterTab").IsSelected=true;Pump();Click("RosterAdd");
+            Check(Find<TabItem>("RosterTab").IsSelected&&Find<TextBox>("RosterName").IsVisible,"add athlete stays on roster");
+            void Add(int sex,string unit,string name){
+                Find<ComboBox>("RosterSex").SelectedIndex=sex;
+                Find<TextBox>("RosterName").Text=name;
+                var units=Find<ComboBox>("RosterUnit");
+                var input=(TextBox)units.Template.FindName("PART_EditableTextBox",units);
+                Check(input.IsVisible && input.IsEnabled && !input.IsReadOnly,"club accepts keyboard input");
+                input.Text=unit;Pump();
+                Click("RosterSave");
+            }
+            Add(0,"测试队","张明");Add(1,"测试队","王雪");Add(1,"其他队","李兰");
+            Check(hub.Engine.Athletes.Count==3&&hub.Engine.Athletes.Take(2).All(a=>a.Bib=="1"),"roster assigns bib independently by sex");
+            var age=Find<ComboBox>("RosterAge");
+            Check(((TextBox)age.Template.FindName("PART_EditableTextBox",age)).Text=="甲组","selected age is visible in the add form");
+            Capture("add-athlete");Click("RosterAdd");Click("RosterTeams");
+            Find<ComboBox>("RegisterUnit").SelectedItem="测试队";Pump();
+            Check(Find<ComboBox>("RegisterWoman").Items.Count==1,"team unit filter excludes another club");
+            Click("RegisterTeam");
+            Check(Find<DataGrid>("RegisteredTeams").Items.Count==1&&!Find<Button>("RegisterTeam").IsEnabled,"direct registration excludes entered athletes");
+            Capture("registered-teams");Click("PlanRegisteredTeams");
+            Check(Find<DataGrid>("TeamEntries").Items.Count==1&&Find<ComboBox>("PlanningProject").SelectedIndex==2,"planning shares roster team list");
+            hub.SaveDraw(hub.Engine.Athletes.Select(a=>a.Id).ToArray());Pump();
+            Find<TabItem>("RosterTab").IsSelected=true;Pump();
+            Check(!Find<Button>("RosterAdd").IsEnabled,"confirmed draw locks roster additions");
+        }
+        finally{CloseBeforeDispose(window);hub.DisposeAsync().AsTask().GetAwaiter().GetResult();}
+    }
     private static void MixedSchedule(string dir,string output,int count=5)
     {
         Directory.CreateDirectory(dir);
@@ -1077,6 +1119,7 @@ internal static class Program
             FieldPanelChecks(output);
             HeatManagerChecks(output);
             ConfirmDrawChecks(Path.Combine(data,"confirm-draw"));
+            RegistrationChecks(Path.Combine(data,"roster-entry"),output);
             ScheduledRace(Path.Combine(data,"schedule"));
             MixedSchedule(Path.Combine(data,"mixed"),output);
             foreach(int count in new[]{1,2,3,4}) MixedSchedule(Path.Combine(data,"mixed-"+count),output,count);
