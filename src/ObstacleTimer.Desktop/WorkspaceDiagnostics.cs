@@ -37,7 +37,7 @@ public sealed partial class TimingHub
             string folder=Path.Combine(DataDirectory,"backups",DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Wire.Id()[..8]);
             Directory.CreateDirectory(folder);store.BackupTo(Path.Combine(folder,"timing.sqlite"));
             ExportAudit(Path.Combine(folder,"audit.json"));
-            File.WriteAllText(Path.Combine(folder,"READ-ME.txt"),"数据库与凭据一致性快照。原片保存在原数据目录的 native-recordings；恢复时须一并保留该目录。此快照未复制大原片，不可当作完整离线档案。\n原数据目录："+DataDirectory);
+            File.WriteAllText(Path.Combine(folder,"READ-ME.txt"),"数据库与凭据一致性快照。原片保存在原数据目录的 终点录像；恢复时须一并保留该目录。此快照未复制大原片，不可当作完整离线档案。\n原数据目录："+DataDirectory);
             return folder;
         }
     }

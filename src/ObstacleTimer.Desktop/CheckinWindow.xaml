@@ -1,0 +1,57 @@
+<Window x:Class="ObstacleTimer.Desktop.CheckinWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="赛前检录" Width="950" Height="668" MinWidth="860" MinHeight="590" WindowStartupLocation="CenterOwner">
+ <Window.Resources>
+  <ResourceDictionary>
+   <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="RaceWorkspaceStyles.xaml"/></ResourceDictionary.MergedDictionaries>
+   <Style TargetType="Button" BasedOn="{StaticResource WorkspaceSecondaryButton}"><Setter Property="Margin" Value="0,0,6,0"/></Style>
+  </ResourceDictionary>
+ </Window.Resources>
+ <Grid Margin="20">
+  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <DockPanel Margin="0,0,0,14">
+   <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+    <Button Content="刷新" Click="Refresh"/>
+    <Button x:Name="Sync" Content="开启检录" Click="Publish" Style="{StaticResource WorkspacePrimaryButton}"/>
+    <Button x:Name="Export" Content="一键导出照片" Click="Download" Margin="6,0,0,0"/>
+   </StackPanel>
+   <StackPanel><TextBlock Text="赛前检录" FontWeight="Bold" FontSize="23"/><TextBlock x:Name="TitleText" TextTrimming="CharacterEllipsis" Foreground="#4B6380"/></StackPanel>
+  </DockPanel>
+  <Grid Grid.Row="1"><Grid.ColumnDefinitions><ColumnDefinition Width="250"/><ColumnDefinition/></Grid.ColumnDefinitions>
+   <Border Background="White" CornerRadius="14" Padding="16"><StackPanel HorizontalAlignment="Stretch">
+    <TextBlock x:Name="State" FontSize="17" FontWeight="Bold" TextAlignment="Center"/>
+    <Grid Height="206" Margin="0,6">
+     <TextBlock x:Name="EmptyQr" VerticalAlignment="Center" Foreground="#526983" TextAlignment="Center" Text="开启后显示检录二维码"/>
+     <Image x:Name="Code" RenderOptions.BitmapScalingMode="NearestNeighbor"/>
+    </Grid>
+    <TextBlock x:Name="Pin" FontSize="18" FontWeight="SemiBold" TextAlignment="Center"/>
+    <TextBlock Text="仅供检录员微信扫码" FontSize="13" Margin="0,6,0,14" Foreground="#526983" TextAlignment="Center"/>
+    <Button x:Name="Copy" Content="复制检录链接" Click="CopyUrl" Margin="0,0,0,8"/>
+    <Button x:Name="Stop" Content="结束检录" Click="End" Margin="0,0,0,8"/>
+    <Button x:Name="Purge" Foreground="#A41D26" Content="清除云端检录数据" Click="ClearRemote" Margin="0"/>
+   </StackPanel></Border>
+   <Border Grid.Column="1" Background="White" Margin="14,0,0,0" CornerRadius="14" Padding="16">
+    <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+     <DockPanel><TextBlock x:Name="Counts" DockPanel.Dock="Right" VerticalAlignment="Center" FontWeight="SemiBold"/>
+      <ComboBox x:Name="Group" MaxWidth="220" HorizontalAlignment="Left" MinWidth="158" SelectionChanged="Filter"/>
+     </DockPanel>
+     <ProgressBar Grid.Row="1" Height="5" Margin="0,12" x:Name="Meter" Foreground="#008568"/>
+     <DataGrid x:Name="People" Grid.Row="2" AutoGenerateColumns="False" IsReadOnly="True" CanUserSortColumns="False" SelectionMode="Single" SelectionChanged="SelectRow" HeadersVisibility="Column" RowHeight="36" GridLinesVisibility="Horizontal">
+      <DataGrid.Columns>
+       <DataGridTextColumn Header="顺序" Binding="{Binding Order}" Width="55"/>
+       <DataGridTextColumn Header="组别" Binding="{Binding Division}" Width="1.2*"/>
+       <DataGridTextColumn Header="号码" Binding="{Binding Bib}" Width="64"/>
+       <DataGridTextColumn Header="姓名" Binding="{Binding Name}" Width="*"/>
+       <DataGridTextColumn Header="单位" Binding="{Binding Team}" Width="1.5*"/>
+       <DataGridTextColumn Header="检录" Binding="{Binding DisplayStatus}" Width="76"/>
+      </DataGrid.Columns>
+     </DataGrid>
+     <WrapPanel Grid.Row="3" Margin="0,12,0,0">
+      <Button x:Name="ViewPhoto" Content="查看照片" Click="PreviewPhoto"/>
+      <Button x:Name="ReplacePhoto" Content="上传或替换" Click="Replace"/>
+      <Button x:Name="RemovePhoto" Content="删除照片" Click="Remove"/>
+     </WrapPanel>
+    </Grid>
+   </Border>
+  </Grid>
+  <TextBlock Grid.Row="2" x:Name="Notice" Foreground="#4A637C" TextWrapping="Wrap" Margin="0,12,0,0" MinHeight="22"/>
+ </Grid>
+</Window>

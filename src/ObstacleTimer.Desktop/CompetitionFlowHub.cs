@@ -10,8 +10,8 @@ public sealed partial class TimingHub
     public void ImportRoster(Athlete[] athletes) => Mutate("rosterImported", () =>
     {
         if (Engine.Divisions.Count>0 || Engine.ActiveHeat!=null) throw new DomainException("请在确认抽签前导入名单");
-        if (Engine.Athletes.Concat(athletes).GroupBy(a=>a.Bib,StringComparer.OrdinalIgnoreCase).Any(g=>g.Count()>1))
-            throw new DomainException("号码重复，请核对名单");
+        if (Engine.Athletes.Concat(athletes).GroupBy(RosterImport.BibKey).Any(g=>g.Count()>1))
+            throw new DomainException("同一性别内号码重复，请核对名单");
         if (Engine.Athletes.Count>0 || Engine.Heats.Count>0) BackupWorkspace();
         Engine.Athletes.AddRange(athletes);
         return athletes.Length;

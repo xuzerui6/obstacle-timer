@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>赛前检录 · Obstacle Timer</title>
+<link rel="stylesheet" href="checkin.css">
+</head>
+<body>
+<header><div><svg width="46" height="32" viewBox="0 0 74 48" aria-hidden="true"><g transform="matrix(1 0 -0.21 1 5 0)"><path fill="white" fill-rule="evenodd" d="M23 9 A18 18 0 1 0 23 45 A18 18 0 1 0 23 9 Z M23 17 A10 10 0 1 1 23 37 A10 10 0 1 1 23 17 Z M17 1 H30 V6 H17 Z M37 9 H69 V17 H58 V45 H49 V17 H43 Z"/><path fill="#FFCF45" d="M19 28 L36 14 L26 31 A4 4 0 1 1 19 28 Z"/></g></svg><b>赛前检录</b><span id="title">Obstacle Timer</span></div></header>
+<main>
+<p id="notice" role="status"></p>
+<section id="login">
+<h1>检录员登录</h1>
+<input id="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="6" placeholder="6 位检录口令" aria-label="检录口令">
+<button id="enter" class="primary">进入检录</button></section>
+<div id="desk" hidden>
+<div class="bar"><select id="division" aria-label="组别"></select><strong id="total"></strong></div>
+<progress id="progress"></progress>
+<section id="card">
+<div class="bar"><span id="order"></span><strong id="status"></strong></div>
+<div class="person"><b id="bib"></b><div><h1 id="name"></h1><span id="team"></span></div></div>
+<div class="stage">
+<img hidden id="picture" alt="检录照片">
+<button id="shoot"><svg viewBox="0 0 52 44" width="56" height="48" aria-hidden="true"><path d="M5 10H15L19 4H33L37 10H47V39H5Z" stroke="currentColor" stroke-linejoin="round" fill="none" stroke-width="3"/><circle cx="26" cy="24" r="9" fill="none" stroke="currentColor" stroke-width="3"/></svg>拍摄照片</button>
+</div>
+<input hidden id="camera" type="file" accept="image/*" capture="environment">
+<input hidden id="album" type="file" accept="image/*">
+<div class="buttons"><button id="choose">从相册选择</button><button id="retake" hidden>重拍</button><button id="cancel" hidden>取消</button><button id="upload" class="primary" hidden>确认上传</button></div>
+<div class="buttons"><button id="previous">上一位</button><button id="absent">缺席</button><button id="next">跳过</button></div>
+</section>
+<details id="list"><summary id="summary">检录名单</summary>
+<input type="search" id="search" placeholder="查找号码或姓名" aria-label="查找号码或姓名"><div id="rows"></div></details>
+<div class="buttons"><button id="refresh">刷新名单</button><button id="export">一键导出照片</button></div>
+<button id="logout">退出检录</button>
+</div>
+</main><script src="checkin.js"></script></body></html>

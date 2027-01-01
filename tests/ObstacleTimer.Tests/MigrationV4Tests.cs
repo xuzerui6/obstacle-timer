@@ -18,6 +18,13 @@ internal static class MigrationV4Tests
   }
   var manifest=new TimingHub.NativeRecording("valid","phone",h.SessionId,h.Id,"2026-12-06T00:00:00Z");
   Manifest("valid",System.Text.Json.JsonSerializer.Serialize(manifest,Wire.Json));
+  string oldVideo=Path.Combine(path,"native-recordings","valid","video.mp4");
+  File.WriteAllText(oldVideo,"original");
+  using(var db=new SqliteConnection("Data Source="+Path.Combine(path,"timing.sqlite"))){
+   db.Open();using var cmd=db.CreateCommand();
+   cmd.CommandText="INSERT INTO evidence VALUES('fixture','video','run','hash',8,$path)";
+   cmd.Parameters.AddWithValue("$path",oldVideo);cmd.ExecuteNonQuery();
+  }
   Manifest("broken","{");
   Manifest("wrong-type","""{"recordingId":"wrong-type","deviceId":99,"sessionId":"v3-session","createdUtc":"2026-12-06T00:00:00Z"}""");
   Manifest("wrong-folder",System.Text.Json.JsonSerializer.Serialize(manifest,Wire.Json));
@@ -25,13 +32,18 @@ internal static class MigrationV4Tests
   using(var store=new Store(path)){
    check(store.NativeRecordings(h.Id).Single()==manifest&&store.NativeRecordings().Single()==manifest,"global and heat recording indexes retain the same valid manifest when neighbors are damaged");
    var issues=store.NativeManifestIssues();
-   check(issues.Length==4&&issues.All(item=>item.Directory==Path.Combine(path,"native-recordings",item.RecordingId)&&item.Reason.Length>0)
+   check(issues.Length==4&&issues.All(item=>item.Directory==Path.Combine(path,"终点录像",item.RecordingId)&&item.Reason.Length>0)
     &&issues.Select(item=>item.RecordingId).ToHashSet().SetEquals(["broken","wrong-type","wrong-folder","wrong-owner"]),
     "malformed JSON, wrong field types and identity mismatches are isolated with recording IDs and directories");
    var restored=new RaceEngine("v4-session");store.Load(restored);var result=restored.Get(r.Id);
    check(result.ElapsedUs==3570000&&result.TimingMethod=="timy-device"&&result.Revision==1,"v3 to v4 preserves original hardware score/source and revisions");
    check(restored.GetHeat(h.Id).State==HeatState.Closed&&restored.DeviceImpulses.Count==2&&restored.BindingHistory.Count==2,"v4 migration preserves raw impulses, closed state and binding history");
    store.Save(restored,"upgraded","v4");
+  }
+  using(var db=new SqliteConnection("Data Source="+Path.Combine(path,"timing.sqlite"))){
+   db.Open();using var cmd=db.CreateCommand();cmd.CommandText="SELECT path FROM evidence WHERE id='fixture'";
+   string migrated=(string)cmd.ExecuteScalar()!;
+   check(migrated==Path.Combine(path,"终点录像","valid","video.mp4")&&File.ReadAllText(migrated)=="original"&&!Directory.Exists(Path.Combine(path,"native-recordings")),"legacy recordings and evidence paths move together without changing original bytes");
   }
   var backup=Directory.GetFiles(path,"timing.pre-v4-*.sqlite").Single();
   using(var db=new SqliteConnection("Data Source="+backup)){db.Open();using var command=db.CreateCommand();command.CommandText="PRAGMA user_version";check((long)command.ExecuteScalar()! ==3,"SQLite backup retains pre-migration schema before any v4 changes");command.CommandText="SELECT COUNT(*) FROM device_impulses";check((long)command.ExecuteScalar()! ==2,"SQLite backup includes all original device events");}

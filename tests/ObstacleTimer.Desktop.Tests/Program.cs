@@ -485,7 +485,8 @@ internal static class Program
             }
             Save("devices");
             Check(Find<StackPanel>("BroadcastTools").IsVisible && Find<Button>("NetworkButton").IsVisible &&
-                Find<Button>("KeyButton").IsVisible && Find<Button>("CloudStatusButton").IsVisible,
+                Find<Button>("KeyButton").IsVisible && Find<Button>("CloudStatusButton").IsVisible &&
+                Find<Button>("CheckinButton").IsVisible && Find<Button>("CheckinButton").IsEnabled,
                 "network and spectator tools available in device management");
             Check(!Find<Expander>("PhonePairing").IsExpanded && !Find<Expander>("DeviceDiagnostics").IsExpanded &&
                 Find<TextBlock>("PhoneUsbAutoStatus").Text=="未连接" && Find<TextBlock>("DeviceSync").Text=="未连接",
@@ -674,7 +675,7 @@ internal static class Program
         var hub=new TimingHub(dir,38117,true);
         hub.Engine.TimyOnline=true;
         hub.SaveCompetitionInformation(CompetitionInformation.Empty with { Name="冬季赛",SnowboardCross=true,Quota=32,SmallFinal=true });
-        hub.ImportRoster(Enumerable.Range(1,12).Select(i=>new Athlete(Wire.Id(),i.ToString(),"选手"+i,"吉林",
+        hub.ImportRoster(Enumerable.Range(1,12).Select(i=>new Athlete(Wire.Id(),((i+1)/2).ToString(),"选手"+i,"吉林",
             new[]{"甲组男子","甲组女子","乙组男子","乙组女子","丙组男子","丙组女子"}[i%6])).ToArray());
         var window=new MainWindow(hub){Left=-10000,Top=-10000,ShowInTaskbar=false};
         T Find<T>(string name)=>(T)window.FindName(name);
@@ -690,6 +691,13 @@ internal static class Program
             Find<ComboBox>("PersonUnit").SelectedItem="吉林";
             Pump();
             Check(Find<DataGrid>("WorkspaceRoster").Items.Count==2,"combined roster filters");
+            Click("SelectRosterButton");
+            Check(Find<Button>("DeleteRosterButton").IsEnabled && Find<Button>("DeleteRosterButton").Content.ToString()=="删除已选（2）","select filtered athletes");
+            Find<ComboBox>("PersonSex").SelectedItem="男子"; Pump();
+            Check(!Find<Button>("DeleteRosterButton").IsEnabled,"hidden checked rows are excluded from deletion");
+            Find<ComboBox>("PersonSex").SelectedItem="女子"; Pump();
+            Click("SelectRosterButton");
+            Check(!Find<Button>("DeleteRosterButton").IsEnabled,"clear visible selection");
             Check(Find<Button>("ImportAthletes").IsVisible && Find<Button>("DownloadRosterTemplate").IsVisible,
                 "Excel import and template actions visible on roster");
             Find<TabItem>("OverviewTab").IsSelected=true; Pump();

@@ -73,7 +73,7 @@ public partial class MainWindow
                     new DataGridTextColumn{Header="年龄推算",Binding=new System.Windows.Data.Binding("Estimated")}
                 }});
         }
-        panel.Children.Add(new TextBlock{Margin=new Thickness(0,12,0,8),Text="空号码将自动分配。取消后不写入选手。"});
+        panel.Children.Add(new TextBlock{Margin=new Thickness(0,12,0,8),Text="空号按男子、女子分别分配。取消后不写入选手。"});
         var buttons=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};
         var accept=new Button{Content=$"确认导入 {data.Length} 人",IsDefault=reviews.Count==0};
         buttons.Children.Add(new Button{Content="取消",IsCancel=true,Style=(Style)FindResource("WorkspaceSecondaryButton")});
@@ -118,9 +118,8 @@ public partial class MainWindow
     private void ConfirmDraw(object sender,RoutedEventArgs args) => Act(()=>
     {
         if (PlanningProject.SelectedIndex is not (0 or 1) || draftProject!=PlanningProject.SelectedIndex) return;
-        var ids=picks.ToDictionary(p=>p.Athlete.Bib,p=>p.Athlete.Id);
         var draft=plannedStarts[PlanningProject.SelectedIndex];
-        hub.SaveDraw(draft.Select(r=>ids[r.Bib]).ToArray(),true);
+        hub.SaveDraw(draft.Select(r=>r.AthleteId).ToArray(),true);
         draftProject=-1;
         SaveDrawButton.IsEnabled=false;
         Refresh();
@@ -206,7 +205,7 @@ public partial class MainWindow
         if ((first || !SaveDrawButton.IsEnabled) && PlanningProject.SelectedIndex is 0 or 1)
         {
             int index=PlanningProject.SelectedIndex;
-            var rows=flights.SelectMany(x=>(x.OriginalStarts.Length>0?x.OriginalStarts:x.Starts).Select((id,i)=>new PreviewStartRow(i+1,all[id].Bib,all[id].Name,all[id].Team,x.Name))).ToArray();
+            var rows=flights.SelectMany(x=>(x.OriginalStarts.Length>0?x.OriginalStarts:x.Starts).Select((id,i)=>new PreviewStartRow(i+1,all[id].Bib,all[id].Name,all[id].Team,x.Name,id))).ToArray();
             if (!rows.SequenceEqual(plannedStarts[index])) { plannedStarts[index]=rows; UpdatePlanningPreview(); }
             DrawPreviewHeading.Text=$"已确认出发单 · {rows.Count(r=>InDraw(r.Division))} 人{(d.TwoRuns?" · 单板两轮取最佳，打印和导出含两轮顺序":"")}";
         }
@@ -353,7 +352,7 @@ public partial class MainWindow
         {
             int n=d.OriginalStarts.Length;
             var a=all[id];
-            return new PreviewStartRow(i%n+1,a.Bib,a.Name,a.Team,$"{d.Name} 第 {i/n+1} 轮");
+            return new PreviewStartRow(i%n+1,a.Bib,a.Name,a.Team,$"{d.Name} 第 {i/n+1} 轮",a.Id);
         }));
     }
 
@@ -362,7 +361,7 @@ public partial class MainWindow
         var rows=ScheduleRows().ToArray();
         if (rows.Length==0) throw new DomainException("请先抽签");
         bool preview=SaveDrawButton.IsEnabled || flights.Length==0;
-        ShowLists(rows.Select(r=>new SheetRow(r.Division,"资格赛出发顺序",r.Order.ToString(),r.Bib,r.Name,r.Team,"","")),
+        ShowLists(rows.Select(r=>new SheetRow(r.Division,"资格赛出发顺序",r.Order.ToString(),r.Bib,r.Name,r.Team,"","",r.AthleteId)),
             false,preview?"出发顺序（预览）":"出发顺序");
     });
 

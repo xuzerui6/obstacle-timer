@@ -280,7 +280,7 @@ try{
   const savedReview=reviews.reviews[0];assert.equal(savedReview.zeroId,chosenZero.requestId);assert.equal(savedReview.zeroVersion,2);
   assert.equal(savedReview.displayRotation,90);
   assert.equal(savedReview.finishLine,.7);
-  const savedImage=readFileSync(join(data,'native-recordings/native-video-fixture/desktop-reviews',savedReview.requestId+'.jpg'));
+  const savedImage=readFileSync(join(data,'终点录像/native-video-fixture/desktop-reviews',savedReview.requestId+'.jpg'));
   const screenshot=await page.evaluate(async bytes=>{const image=await createImageBitmap(new Blob([new Uint8Array(bytes)],{type:'image/jpeg'}));const c=document.createElement('canvas');c.width=image.width;c.height=image.height;const x=c.getContext('2d');x.drawImage(image,0,0);const pixel=a=>Array.from(x.getImageData(a,Math.round(c.height*.25),1,1).data).slice(0,3);const result={size:[image.width,image.height],line:pixel(Math.round(c.width*.7)),background:pixel(Math.round(c.width*.7)-20)};image.close();return result;},Array.from(savedImage));
   assert.deepEqual(screenshot.size,[180,320]);assert.ok(screenshot.line[1]>150&&screenshot.line.reduce((sum,v,i)=>sum+Math.abs(v-screenshot.background[i]),0)>35);
   pass('saved JPEG uses the same corrected orientation and original PTS as the displayed judgment');

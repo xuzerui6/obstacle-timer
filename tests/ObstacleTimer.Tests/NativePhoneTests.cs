@@ -29,7 +29,7 @@ internal static class NativePhoneTests
             using(var rejected=await client.PostAsync("/api/native/recordings",Json(unassociated with {ComputerId="different-pc"})))
                 check(rejected.StatusCode==HttpStatusCode.Conflict,"unassociated upload rejects another PC even with a valid current session and token");
             using(var rejected=await client.PostAsync("/api/native/recordings",Json(unassociated with {SessionId="other-pc-session",ComputerId=null})))
-                check(rejected.StatusCode==HttpStatusCode.Conflict && !Directory.Exists(Path.Combine(folder,"native-recordings",unassociated.RecordingId)),
+                check(rejected.StatusCode==HttpStatusCode.Conflict && !Directory.Exists(Path.Combine(folder,"终点录像",unassociated.RecordingId)),
                     "an unassociated legacy original cannot create an upload or receipt in a foreign session");
             using(var accepted=await client.PostAsync("/api/native/recordings",Json(unassociated))) accepted.EnsureSuccessStatusCode();
             using(var registered=await client.PostAsync("/api/native/recordings",Json(manifest)))check(registered.IsSuccessStatusCode,"native original registers its immutable heat and owner");
@@ -64,7 +64,7 @@ internal static class NativePhoneTests
             await hub.StartAsync();using var client=new HttpClient{BaseAddress=new Uri($"http://127.0.0.1:{port}")};client.DefaultRequestHeaders.Authorization=new("Bearer",await Pair(client,hub,"phone"));
             using(var registered=await client.PostAsync("/api/native/recordings",Json(manifest)))check(registered.IsSuccessStatusCode,"closed prior-session recording resumes after PC restart with the same phone identity");
             var checkpoint=await State(client,"/api/native/recordings/native-recording/video");check(checkpoint.GetProperty("offset").GetInt64()==10,"partial original checkpoint survives PC restart");
-            string originalDirectory = Path.Combine(folder,"native-recordings",manifest.RecordingId);
+            string originalDirectory = Path.Combine(folder,"终点录像",manifest.RecordingId);
             // Simulate a power loss once the remaining bytes reach disk, before hash and rename.
             await using (var append = new FileStream(Path.Combine(originalDirectory,"video.mp4.part"),FileMode.Append))
                 await append.WriteAsync(video.AsMemory(10));

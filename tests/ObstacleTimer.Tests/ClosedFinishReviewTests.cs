@@ -94,7 +94,7 @@ internal static class ClosedFinishReviewTests
             var h=restarted.Engine.GetHeat(heatId);var r=restarted.Engine.Get(runId);
             check(h.State==HeatState.Closed&&!h.AcceptingFinishes&&r.FinishEventId==finishId&&r.BackupElapsedUs==10_000_000&&r.ElapsedUs==null&&
                 restarted.Engine.BindingHistory.Count>=auditCount,"restart preserves post-race bindings, closed capture state and full audit");
-            string recordingDirectory=Path.Combine(folder,"native-recordings","purge-recording");
+            string recordingDirectory=Path.Combine(folder,"终点录像","purge-recording");
             Directory.CreateDirectory(recordingDirectory);File.WriteAllText(Path.Combine(recordingDirectory,"recording.mp4"),"fixture");
             restarted.DeleteHeat(h.Id,h.Version);h.DeletedAt=DateTimeOffset.UtcNow.AddDays(-31);
             restarted.PurgeExpiredDeletedHeats();

@@ -6,7 +6,7 @@ namespace ObstacleTimer.Desktop;
 
 public partial class MainWindow
 {
-    private record SheetRow(string Division,string Round,string Position,string Bib,string Person,string Unit,string Rank,string Score);
+    private record SheetRow(string Division,string Round,string Position,string Bib,string Person,string Unit,string Rank,string Score,string AthleteId="");
     private bool loadingSheet;
 
     private IEnumerable<SheetRow> CollectSheet(bool results)
@@ -18,7 +18,7 @@ public partial class MainWindow
             SheetRow Row(string id,string round,int? pos,string rank="",string score="")
             {
                 var a=people[id];
-                return new(d.Name,round,pos?.ToString()??"",a.Bib,a.Name,a.Team,rank,score);
+                return new(d.Name,round,pos?.ToString()??"",a.Bib,a.Name,a.Team,rank,score,a.Id);
             }
             int n=d.TwoRuns?d.OriginalStarts.Length:d.Starts.Length;
             for(int i=0;i<d.Starts.Length;i++)
@@ -71,7 +71,7 @@ public partial class MainWindow
                             var a=people[women?t.Entry.Woman:t.Entry.Man];
                             var leg=final?t.Final!:t.Qualifying;
                             yield return new(division,(women?"女子":"男子")+(final?"决赛":$"预赛第 {group.Key} 组"),
-                                (++pos).ToString(),a.Bib,a.Name,t.Entry.Unit,"",results?ScoreDisplay.Team(women?leg.Woman:leg.Man):"");
+                                (++pos).ToString(),a.Bib,a.Name,t.Entry.Unit,"",results?ScoreDisplay.Team(women?leg.Woman:leg.Man):"",a.Id);
                         }
                     }
                 }
@@ -152,11 +152,11 @@ public partial class MainWindow
     private void ShowLists(IEnumerable<SheetRow> rows,bool results,string title)
     {
         var report=new CompetitionPrint(reportInfo);
-        var byBib=picks.ToDictionary(p=>p.Athlete.Bib,p=>p.Athlete);
+        var byId=picks.ToDictionary(p=>p.Athlete.Id,p=>p.Athlete);
         foreach(var group in rows.GroupBy(r=>(r.Division,Stage:PrintStage(r.Round))))
         {
             var entries=group.Select(r=>new CompetitionPrint.Entry(
-                byBib.GetValueOrDefault(r.Bib)??new Athlete(r.Division+"/"+r.Bib,r.Bib,r.Person,r.Unit),
+                byId.GetValueOrDefault(r.AthleteId)??new Athlete(r.Division+"/"+r.Bib,r.Bib,r.Person,r.Unit),
                 r.Round,r.Position,r.Rank,r.Score));
             report.List(group.Key.Division,title,entries,results);
         }

@@ -155,12 +155,16 @@ public sealed partial class TimingHub : IAsyncDisposable
     }
     private static T Detached<T>(T value) => JsonSerializer.Deserialize<T>(JsonSerializer.SerializeToUtf8Bytes(value, Wire.Json), Wire.Json)!;
 
-    public Athlete AddAthlete(string bib, string name, string team) => Mutate("athleteAdded", () =>
+    public Athlete AddAthlete(string bib, string name, string team, string division="") => Mutate("athleteAdded", () =>
     {
         if (Engine.Divisions.Count>0) throw new DomainException("出发名单已确认，不能单独添加选手");
         if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(bib)) throw new DomainException("请输入号码和姓名");
-        if (Engine.Athletes.Any(a => a.Bib == bib.Trim())) throw new DomainException("号码已存在");
-        var a = new Athlete(Wire.Id(), bib.Trim(), name.Trim(), team.Trim()); Engine.Athletes.Add(a); return a;
+        var a = new Athlete(Wire.Id(), bib.Trim(), name.Trim(), team.Trim(),division.Trim());
+        if(a.Division!="" && (RosterImport.BibPool(a.Division)=="未分组" || !a.Division[..^2].EndsWith("组")))
+            throw new DomainException("请填写组别及性别，例如甲组男子");
+        if (Engine.Athletes.Any(other => RosterImport.BibKey(other)==RosterImport.BibKey(a)))
+            throw new DomainException(RosterImport.BibPool(a.Division)+"号码已存在");
+        Engine.Athletes.Add(a); return a;
     });
     public RaceRun Prepare(string athlete) => Mutate("runPrepared", () => Engine.Prepare(athlete));
     public void Arm(string run) => Mutate("runArmed", () => { Engine.Arm(run); return true; });

@@ -34,10 +34,48 @@ public sealed partial class Store
         return row;
     }
 
+    internal string RecordingDirectory => Path.Combine(DirectoryPath, "终点录像");
+
+    private void PrepareRecordingDirectory(SqliteTransaction transaction)
+    {
+        string legacy = Path.Combine(DirectoryPath, "native-recordings");
+        string target = RecordingDirectory;
+        if (Directory.Exists(legacy))
+        {
+            if (!Directory.Exists(target)) Directory.Move(legacy, target);
+            else
+            {
+                // A previous version may have written new recordings after the upgrade.
+                var entries = Directory.GetFileSystemEntries(legacy);
+                foreach (string entry in entries)
+                    if (Path.Exists(Path.Combine(target, Path.GetFileName(entry))))
+                        throw new DomainException("新旧录像目录中有同名项目，请先备份并核对：" + entry);
+                foreach (string entry in entries)
+                {
+                    string destination = Path.Combine(target, Path.GetFileName(entry));
+                    if (Directory.Exists(entry)) Directory.Move(entry, destination);
+                    else File.Move(entry, destination);
+                }
+                Directory.Delete(legacy, recursive: false);
+            }
+        }
+        Directory.CreateDirectory(target);
+
+        // Repeat on reopen if a crash separated the filesystem move and SQLite commit.
+        using var update = db.CreateCommand();
+        update.Transaction = transaction;
+        update.CommandText = """
+            UPDATE evidence SET path = $new || substr(path, length($old) + 1)
+            WHERE substr(path, 1, length($old)) = $old COLLATE NOCASE
+            """;
+        update.Parameters.AddWithValue("$old", legacy + Path.DirectorySeparatorChar);
+        update.Parameters.AddWithValue("$new", target + Path.DirectorySeparatorChar);
+        update.ExecuteNonQuery();
+    }
+
     private void ScanNativeManifests(SqliteTransaction transaction)
     {
-        string root = Path.Combine(DirectoryPath, "native-recordings");
-        if (!Directory.Exists(root)) return;
+        string root = RecordingDirectory;
         using var heatQuery = db.CreateCommand();
         heatQuery.Transaction = transaction;
         heatQuery.CommandText = "SELECT json FROM heats";
