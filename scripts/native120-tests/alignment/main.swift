@@ -27,7 +27,7 @@ do {
     precondition(delay(true, false, 200_000) == 43_000_000)
     precondition(delay(true, true, 0) == 43_000_000)
     precondition(delay(true, false, nil) == 43_000_000)
-    precondition(NativeClockPrecision.maxRtt == 1750 && NativeClockPrecision.supportAge == 1_000_000)
+    precondition(NativeClockPrecision.maxRtt == 2350 && NativeClockPrecision.supportAge == 1_000_000)
     var elapsed = 0
     var attempts = 0
     while elapsed < 1_000_000 {
@@ -77,13 +77,13 @@ do {
         NativeRecordingReadiness.evaluate(paired: true, authenticated: true, session: session,
             timyOnline: true, map: m, anchor: nil, now: m.sampledClientUs)
     }
-    for rtt: Int64 in [1505,1506,1750,1751] {
+    for rtt: Int64 in [1505,1506,1750,1751,2000,2300,2350,2351] {
         let series = ticks.map { sample in
             NativeSyncSample(id: sample.id, proof: sample.proof, t1: sample.t4 - rtt,
                              t2: sample.t4 - rtt / 2, t3: sample.t4 - rtt / 2, t4: sample.t4)
         }
         let candidate = fitWindow(series)
-        check(candidate.usable == (rtt <= 1750), "USB RTT bound \(rtt) us")
+        check(candidate.usable == (rtt <= 2350), "USB RTT bound \(rtt) us")
     }
     let partial = fitWindow(Array(ticks.prefix(32)))
     check(state(partial) == .calibrating && !partial.usable, "warmup is waiting and cannot start")
@@ -254,4 +254,4 @@ let qualifiedNow = qualified.last!.t4
 let qualifiedMap = NativeClockMap.make(session: session, samples: qualified, now: qualifiedNow, epoch: "gate-fixture")!
 check(qualifiedMap.usable, "qualified continuous tracking can arm native capture")
 check(!qualifiedMap.usable(at: qualifiedNow + 1_001_000) && !fit.usable && !warmFit.usable && !map.usable,
-      "stale support, high RTT, collecting and legacy mappings cannot arm native capture")
+      "stale, epochless, collecting and legacy fits are rejected")

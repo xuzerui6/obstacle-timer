@@ -185,10 +185,10 @@ enum NativeSyncLimits {
 
 // Initial values pending bench refill. Mirror NativeClockPrecision in Core.
 enum NativeClockPrecision {
-    static let version = "native-clock-gate-rtt-v2"
+    static let version = "native-clock-gate-local-v3"
     static let minimumPoints = 10, minimumSpan: Int64 = 20_000_000
     static let maxGap: Double = 5_000_000, supportAge: Double = 1_000_000
-    static let preferredRtt: Double = 1_500, maxRtt: Double = 1_750, spread: Double = 500, fitBudget: Double = 350, rateBudget: Double = 250
+    static let preferredRtt: Double = 1_500, maxRtt: Double = 2_350, spread: Double = 500, fitBudget: Double = 350, rateBudget: Double = 250
     static let asymmetry = maxRtt / 2, margin: Double = 150, predictionLimit: Double = 1_500, maxHardwareDriftPpm: Double = 200
     static func mid(_ sample: NativeSyncSample) -> Double {
         Double(sample.t1) + (Double(sample.t4) - Double(sample.t1)) / 2
@@ -325,12 +325,16 @@ extension NativeClockMap {
             good.contains { abs(NativeClockPrecision.mid($0) - Double(clientUs)) <= NativeClockPrecision.supportAge }
     }
 
-    func usable(at clientUs: Int64) -> Bool {
+    func usable(at clientUs: Int64) -> Bool { rejection(at: clientUs) == nil }
+
+    func rejection(at clientUs: Int64) -> String? {
         let gate = NativeClockPrecision.self
         guard replayUsable, algorithm == Self.autoAlgorithm, clockEpoch?.isEmpty == false,
               driftState == "tracking", let driftPpm, let span = sampleSpanUs,
               (gate.minimumSpan...NativeSyncLimits.historyUs).contains(span),
-              let fitResidualUs, fitResidualUs <= gate.fitBudget, jitterUs <= gate.spread else { return false }
+              let fitResidualUs else { return "baseline" }
+        guard fitResidualUs <= gate.fitBudget else { return "residual" }
+        guard jitterUs <= gate.spread else { return "jitter" }
         // A bucket whose best observation exceeds the RTT budget simply does
         // not qualify as a fit point; it must not poison the whole map.
         let points = Dictionary(grouping: samples, by: { (sampledClientUs - $0.t4) / 2_000_000 }).values.compactMap {
@@ -338,24 +342,29 @@ extension NativeClockMap {
         }.filter { (0...gate.maxRtt).contains($0.rtt) }.sorted { gate.mid($0) < gate.mid($1) }
         let recent = samples.filter { sampledClientUs - $0.t4 <= NativeSyncLimits.mapAgeUs }
             .sorted { a, b in a.rtt != b.rtt ? a.rtt < b.rtt : a.t4 != b.t4 ? a.t4 < b.t4 : a.id < b.id }.prefix(5)
-        guard recent.allSatisfy({ (0...gate.maxRtt).contains($0.rtt) }) else { return false }
+        guard recent.count == 5, recent.allSatisfy({ (0...gate.maxRtt).contains($0.rtt) }) else { return "recent-rtt" }
         let qualified = samples.filter { (0...gate.maxRtt).contains($0.rtt) }.sorted { gate.mid($0) < gate.mid($1) }
         guard points.count >= gate.minimumPoints, let firstPoint = points.first, let lastPoint = points.last,
               gate.mid(lastPoint) - gate.mid(firstPoint) >= Double(gate.minimumSpan),
               zip(points, points.dropFirst()).allSatisfy({ gate.mid($0.1) - gate.mid($0.0) <= gate.maxGap }),
-              zip(qualified, qualified.dropFirst()).allSatisfy({ !gate.isStep($0.0, $0.1) }) else { return false }
+              zip(qualified, qualified.dropFirst()).allSatisfy({ !gate.isStep($0.0, $0.1) }) else { return "gap-or-step" }
         let support = qualified.filter { abs(gate.mid($0) - Double(clientUs)) <= gate.supportAge }
-        guard let closest = support.min(by: { abs(gate.mid($0) - Double(clientUs)) < abs(gate.mid($1) - Double(clientUs)) }),
-              support.map(\.offset).max()! - support.map(\.offset).min()! <= gate.spread else { return false }
-        let mid = gate.mid(closest)
-        let predicted = offsetUs + driftPpm / 1_000_000 * (mid - Double(sampledClientUs))
-        // Keep the original budget for fast links. Charge the full wider
-        // half-RTT allowance if any accepted evidence uses the extended range.
-        let asymmetry = qualified.contains { $0.rtt > gate.preferredRtt } ? gate.asymmetry : gate.preferredRtt / 2
-        let rate = abs(driftPpm) + 2 * (asymmetry + gate.fitBudget) / Double(span) * 1_000_000
-        let age = rate / 1_000_000 * abs(mid - Double(clientUs))
-        return abs(closest.offset - predicted) <= gate.fitBudget &&
-            age <= gate.rateBudget && asymmetry + gate.fitBudget + age + gate.margin <= gate.predictionLimit
+        guard let closest = support.min(by: { abs(gate.mid($0) - Double(clientUs)) < abs(gate.mid($1) - Double(clientUs)) }) else { return "support-age" }
+        guard support.map(\.offset).max()! - support.map(\.offset).min()! <= gate.spread else { return "support-spread" }
+        func deviation(_ s: NativeSyncSample) -> Double {
+            abs(s.offset - (offsetUs + driftPpm / 1_000_000 * (gate.mid(s) - Double(sampledClientUs))))
+        }
+        guard deviation(closest) <= gate.fitBudget else { return "offset-step" }
+        // Each support sample bounds the local offset by its own half RTT plus
+        // the measured distance to the fitted clock. Rate uses the full baseline budget.
+        let rate = abs(driftPpm) + 2 * (gate.asymmetry + gate.fitBudget) / Double(span) * 1_000_000
+        for point in support {
+            let error = max(150.0, max(fitResidualUs, deviation(point)))
+            let age = rate / 1_000_000 * abs(gate.mid(point) - Double(clientUs))
+            let bound = max(gate.preferredRtt / 2, point.rtt / 2) + error + age + gate.margin
+            if error <= gate.fitBudget && age <= gate.rateBudget && bound <= gate.predictionLimit { return nil }
+        }
+        return "prediction"
     }
 
 }
@@ -395,6 +404,7 @@ struct NativeSyncDiagnostic: Codable {
     let residualUs: Double?
     var recentCount: Int?
     var qualifiedCount: Int?
+    var rejection: String?
     var fitState: String?
     var spanUs: Int64?
 }

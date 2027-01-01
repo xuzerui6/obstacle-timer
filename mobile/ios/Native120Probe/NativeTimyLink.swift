@@ -530,7 +530,7 @@ struct NativeQueueEntry: Codable, Equatable {
             previousMapUs: archive?.maps.last?.sampledClientUs, currentMapUs: latestMap?.sampledClientUs,
             lastQualifiedUs: lastQualifiedSample?.t4, rttUs: latestMap?.rttUs, residualUs: latestMap?.fitResidualUs,
             recentCount: recent.count, qualifiedCount: recent.filter { $0.rtt <= NativeClockPrecision.maxRtt }.count,
-            fitState: latestMap?.driftState, spanUs: latestMap?.sampleSpanUs)
+            rejection: latestMap?.rejection(at: now), fitState: latestMap?.driftState, spanUs: latestMap?.sampleSpanUs)
         var log = archive?.syncDiagnostics ?? []
         log.append(entry)
         archive?.syncDiagnostics = Array(log.suffix(64))

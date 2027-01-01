@@ -68,27 +68,30 @@ internal static class NativeAutoSyncTests
         var bounds=NativeClockPrecision.Check(tightFit,tightNow,tightNow,"fixture-epoch");
         check(bounds is { PredictionUs: <=1500 } && !bounds.SupportsDuration(bounds.MaxDurationUs+1),
             "replayed tracking fit supplies a finite P0 and duration budget");
-        check(NativeClockPrecision.Check(fit,now,now,"fixture-epoch")==null &&
+        check(NativeClockPrecision.Check(fit,now,now,"fixture-epoch") is {PredictionUs:<=1500} &&
             NativeClockPrecision.Check(warm,now,now,"fixture-epoch")==null &&
             NativeClockPrecision.Check(tightFit,tightNow,tightNow+1_001_000,"fixture-epoch")==null,
-            "high RTT support, collecting maps and stale support never qualify a new zero");
+            "2ms accurate support qualifies while collecting maps and stale support fail");
         var jumped = tight[^1] with { Id="step", T2=tight[^1].T2+8_000, T3=tight[^1].T3+8_000 };
         check(NativeClockPrecision.StepBoundary([..tight,jumped]) == tightNow,
             "signed-support clock step at a matching frame timestamp terminates the old epoch");
-        var mixed=tight.Select((s,i)=>i<80?s with{T2=s.T2+400,T3=s.T3+400,T4=s.T4+800}:s).ToArray();
+        var mixed=tight.Select((s,i)=>i<80?s with{T2=s.T2+700,T3=s.T3+700,T4=s.T4+1400}:s).ToArray();
         var mixedFit=NativeAutoSync.Estimate(mixed,tightNow)!;
         check(mixedFit.RttUs<=1500 && NativeClockPrecision.Check(mixedFit,tightNow,tightNow,"fixture-epoch")==null,
             "one low RTT cannot certify higher RTT samples that the fit relied on");
-        foreach(int rtt in new[]{1505,1506,1750,1751})
+        foreach(int rtt in new[]{1505,1506,1750,1751,2000,2300,2350,2351})
         {
             var series=tight.Select(s=>s with{T1=s.T4-rtt,T2=s.T2+500-rtt/2,T3=s.T3+500-rtt/2}).ToArray();
             var seriesFit=NativeAutoSync.Estimate(series,tightNow)!;
             var result=NativeClockPrecision.Check(seriesFit,tightNow,tightNow,"test");
-            check(rtt<=1750 ? result is {AsymmetryUs:875,PredictionUs:<=1500} && result.SupportsDuration(0) : result==null,
+            if (rtt==2350)
+                check(NativeClockPrecision.Check(seriesFit with { FitResidualUs=250 },tightNow,tightNow,"test")==null,
+                    "high RTT plus residual cannot exceed the 1500 us prediction cap");
+            check(rtt<=2350 ? result is {PredictionUs:<=1500} && result.AsymmetryUs==rtt/2d && result.SupportsDuration(0) : result==null,
                 $"extended RTT evidence at {rtt} us retains prediction cap");
         }
-        check((bounds! with {Version=NativeClockPrecision.LegacyVersion}).SupportsDuration(0),"legacy zero remains readable");
-        var poisoned = tight.Select((s, i) => i is >= 40 and <= 43 ? s with { T4 = s.T4 + 800 } : s).ToArray();
+        check((bounds! with {Version=NativeClockPrecision.LegacyVersion,FitToSupportUs=350,PredictionUs=1250+bounds.AgeRateUs}).SupportsDuration(0),"legacy zero remains readable");
+        var poisoned = tight.Select((s, i) => i is >= 40 and <= 43 ? s with { T4 = s.T4 + 1400 } : s).ToArray();
         var poisonedFit = NativeAutoSync.Estimate(poisoned, tightNow)!;
         check(NativeClockPrecision.Check(poisonedFit, tightNow, tightNow, "fixture-epoch") != null,
             "one over-budget bucket is excluded from qualified points instead of poisoning the map");
