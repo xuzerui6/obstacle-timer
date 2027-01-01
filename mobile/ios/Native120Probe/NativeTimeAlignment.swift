@@ -86,7 +86,7 @@ struct NativeClockMap: Codable {
         for s in ranked where seen.insert((now - s.t4) / 2_000_000).inserted {
             ids.insert(s.id)
         }
-        for s in recent.reversed().filter({ Double(now - $0.t4) <= NativeClockPrecision.supportAge && $0.rtt <= NativeClockPrecision.maxRtt }).prefix(3) {
+        for s in recent.reversed().filter({ Double(now) - NativeClockPrecision.mid($0) <= NativeClockPrecision.supportAge && $0.rtt <= NativeClockPrecision.maxRtt }).prefix(3) {
             ids.insert(s.id)
         }
         return old + recent.filter { ids.contains($0.id) }
@@ -111,7 +111,7 @@ struct NativeClockMap: Codable {
         let buckets = Dictionary(grouping: history, by: { (now - $0.t4) / 2_000_000 }).values.map { values in
             values.sorted { a, b in a.rtt != b.rtt ? a.rtt < b.rtt : a.t4 != b.t4 ? a.t4 < b.t4 : a.id < b.id }.first!
         }
-        let support = history.filter { Double(now - $0.t4) <= NativeClockPrecision.supportAge && $0.rtt <= NativeClockPrecision.maxRtt }
+        let support = history.filter { Double(now) - NativeClockPrecision.mid($0) <= NativeClockPrecision.supportAge && $0.rtt <= NativeClockPrecision.maxRtt }
             .sorted { $0.t4 != $1.t4 ? $0.t4 > $1.t4 : $0.id < $1.id }.prefix(3)
         var evidenceByID: [String: NativeSyncSample] = [:]
         for sample in buckets + best + Array(support) { evidenceByID[sample.id] = sample }

@@ -31,7 +31,7 @@ public sealed record NativeAutoSync(double OffsetUs, double RttUs, double Jitter
         var buckets = history.GroupBy(s => (now - s.T4) / 2_000_000).Select(g => Best(g).First()).ToArray();
         // Preserve the newest qualified observations even when lower-RTT bucket
         // winners are older. They are independent evidence of support near P0.
-        var support = history.Where(s => now - s.T4 <= NativeClockPrecision.SupportAgeUs && Rtt(s) <= NativeClockPrecision.MaxRttUs)
+        var support = history.Where(s => now - Mid(s) <= NativeClockPrecision.SupportAgeUs && Rtt(s) <= NativeClockPrecision.MaxRttUs)
             .OrderByDescending(s => s.T4).ThenBy(s => s.Id, StringComparer.Ordinal).Take(3);
         var evidence = buckets.Concat(recent).Concat(support).DistinctBy(s => s.Id).OrderBy(s => s.T4).ThenBy(s => s.Id, StringComparer.Ordinal).ToArray();
         var points = buckets.Where(s => Rtt(s) <= Math.Min(100_000, rtt + 1_000)).OrderBy(Mid).ToArray();
