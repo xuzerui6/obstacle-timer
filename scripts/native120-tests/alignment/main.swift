@@ -27,7 +27,7 @@ do {
     precondition(delay(true, false, 200_000) == 43_000_000)
     precondition(delay(true, true, 0) == 43_000_000)
     precondition(delay(true, false, nil) == 43_000_000)
-    precondition(NativeClockPrecision.maxRtt == 2350 && NativeClockPrecision.supportAge == 1_000_000)
+    precondition(NativeClockPrecision.maxRtt == 3600 && NativeClockPrecision.supportAge == 1_000_000)
     var elapsed = 0
     var attempts = 0
     while elapsed < 1_000_000 {
@@ -64,7 +64,7 @@ do {
     // observations in the last five seconds without relaxing the RTT budget.
     let ticks: [NativeSyncSample] = (0...239).map { i in
         let end = Int64(10_000_000 + i * 250_000)
-        let half: Int64 = i % 3 == 0 ? 500 : 1_200
+        let half: Int64 = i % 3 == 0 ? 500 : 2_000
         return NativeSyncSample(id: "probe-\(i)", proof: "test", t1: end - 2 * half,
                                 t2: end - half, t3: end - half, t4: end)
     }
@@ -77,13 +77,17 @@ do {
         NativeRecordingReadiness.evaluate(paired: true, authenticated: true, session: session,
             timyOnline: true, map: m, anchor: nil, now: m.sampledClientUs)
     }
-    for rtt: Int64 in [1505,1506,1750,1751,2000,2300,2350,2351] {
+    for rtt: Int64 in [1505,1506,1750,1751,2000,2300,2350,2351,3000,3600,3601] {
         let series = ticks.map { sample in
             NativeSyncSample(id: sample.id, proof: sample.proof, t1: sample.t4 - rtt,
                              t2: sample.t4 - rtt / 2, t3: sample.t4 - rtt / 2, t4: sample.t4)
         }
         let candidate = fitWindow(series)
-        check(candidate.usable == (rtt <= 2350), "USB RTT bound \(rtt) us")
+        if rtt == 3000 {
+            let bound = candidate.prediction(at: candidate.sampledClientUs) ?? 0
+            check(bound > 1500 && bound <= 2500, "grade B reports actual estimate")
+        }
+        check(candidate.usable == (rtt <= 3600), "USB RTT bound \(rtt) us")
     }
     let partial = fitWindow(Array(ticks.prefix(32)))
     check(state(partial) == .calibrating && !partial.usable, "warmup is waiting and cannot start")
@@ -109,16 +113,16 @@ do {
         NativeSyncSample(id: "edge-\(time)", proof: "test", t1: time - 2 * half,
             t2: time - half + shift, t3: time - half + shift, t4: time)
     }
-    let tail = ticks + [probe(edge, 1_200)]
+    let tail = ticks + [probe(edge, 2_000)]
     let stale = fitWindow(tail)
     let recovered = fitWindow(tail + [probe(edge + 200_000, 500)])
     check(stale.usable && !stale.usable(at: edge + 100_000), "old support expires before midpoint")
     check(stale.overlaps(recovered), "recover with independently covered handoff")
-    check(!stale.overlaps(fitWindow(tail + [probe(edge + 200_000, 1_200)])), "no fresh support")
+    check(!stale.overlaps(fitWindow(tail + [probe(edge + 200_000, 2_000)])), "no fresh support")
     check(!stale.overlaps(fitWindow(tail + [probe(edge + 200_000, 500, shift: 4_000)])), "no clock step")
     check(!stale.overlaps(fitWindow(tail + [probe(edge + 1_100_000, 500)])), "no long gap")
     let t = stable.sampledClientUs
-    let noisy = ticks + [probe(t + 50_000, 550, shift: 400), probe(t + 100_000, 500)]
+    let noisy = ticks + [probe(t + 50_000, 550, shift: 650), probe(t + 100_000, 500)]
     let early = fitWindow(noisy)
     let later = fitWindow(noisy + [probe(t + 250_000, 500)])
     check(early.usable && !stable.overlaps(early), "early midpoint fails on a noisy observation")
@@ -127,7 +131,7 @@ do {
     check(!stable.canWaitForOverlap(early, now: t + 1_000_000), "waiting never extends support")
     check(!previous.canWaitForOverlap(shifted, now: t), "contradictory clocks fail immediately")
     check(!previous.canWaitForOverlap(newEpoch, now: t), "changed epoch fails immediately")
-    let slow = fitWindow(ticks.filter { $0.rtt > 1_500 })
+    let slow = fitWindow(ticks.filter { $0.rtt > 3_600 })
     check(!slow.usable && state(slow) == .slowLink, "sustained latency still blocks recording")
 }
 let samples = (0..<10).map { i in

@@ -34,7 +34,7 @@ const server=https.createServer({key:readFileSync(`${folder}/key.pem`),cert:read
   if(req.url==='/test/restart'){session='fixture-session-'+(++restartRevision);for(const socket of clients)send(socket,'state',state());return res.end('{}');}
   if(req.url==='/test/stats')return res.end(JSON.stringify({textSyncs,binarySyncs,previewFrames,captureStates,failedCaptureAck:failedCaptureAck?1:0,uploadCompleteCount:[...uploads.values()].filter(x=>x.complete).length,failedVideoAck:failedVideoAck?1:0}));
   if(req.headers.authorization!==`Bearer ${fixtureToken}`){res.statusCode=401;return res.end('{}');}
-  if(req.url==='/api/native/session')return res.end(JSON.stringify({protocol:1,nativeApiVersion:2,computerId,appVersion:"fixture",features:["native-status-v1","native-clock-gate-local-v3"],stopRequests:[],sessionId:session,transport:{kind:'other',label:'local fixture transport'},previewWanted:true}));
+  if(req.url==='/api/native/session')return res.end(JSON.stringify({protocol:1,nativeApiVersion:2,computerId,appVersion:"fixture",features:["native-status-v1","native-clock-gate-graded-v4"],stopRequests:[],sessionId:session,transport:{kind:'other',label:'local fixture transport'},previewWanted:true}));
   if(req.url==='/api/native/capture-state'){
    const value=JSON.parse(body),old=captures.get(value.captureId);
    if(old&&value.revision===old.revision&&!isDeepStrictEqual(old,value)){res.statusCode=409;return res.end('{"error":"capture version conflict"}');}

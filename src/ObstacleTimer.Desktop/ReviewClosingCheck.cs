@@ -135,7 +135,7 @@ public sealed partial class TimingHub
 
     private static bool ValidClosingZero(CachedNativeClock? clock, NativeVideoZero? zero, string sessionId, TimingImpulse? start) =>
         clock != null && zero?.DeviceUs != null && start != null &&
-        (zero.GateVersion is NativeClockPrecision.Version or NativeClockPrecision.FixedVersion or NativeClockPrecision.LegacyVersion) && zero.SyncBounds?.Version == zero.GateVersion &&
+        (zero.GateVersion is NativeClockPrecision.Version or NativeClockPrecision.LocalVersion or NativeClockPrecision.FixedVersion or NativeClockPrecision.LegacyVersion) && zero.SyncBounds?.Version == zero.GateVersion &&
         zero.SyncBounds?.ClockEpoch == zero.ClockEpoch && zero.StartDeviceUs == start.DeviceTimeUs && zero.Proof?.SessionId == sessionId &&
         zero.Proof.Start is { ValueKind: JsonValueKind.Object } proof && proof.TryGetProperty("eventId", out var eventId) &&
         eventId.ValueKind == JsonValueKind.String && eventId.GetString() == start.EventId &&

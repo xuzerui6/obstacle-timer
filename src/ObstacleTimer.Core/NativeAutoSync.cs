@@ -67,14 +67,18 @@ public sealed record NativeSyncBounds(string Version, string ClockEpoch, double 
     double FitToSupportUs, double AgeRateUs, double MarginUs, double PredictionUs,
     double RateBoundPpm, long MaxDurationUs)
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string Grade => SupportsDuration(0) ? PredictionUs <= NativeClockPrecision.GradeAUs ? "A" : "B" : "待核验";
     public bool SupportsDuration(long durationUs) =>
         ((Version == NativeClockPrecision.LegacyVersion && AsymmetryUs == 750 && FitToSupportUs == 350) ||
          (Version == NativeClockPrecision.FixedVersion && AsymmetryUs is 750 or 875 && FitToSupportUs == 350) ||
+         (Version == NativeClockPrecision.LocalVersion && AsymmetryUs is >= 750 and <= 1175 && FitToSupportUs is >= 150 and <= 350) ||
          (Version == NativeClockPrecision.Version && AsymmetryUs is >= 750 and <= NativeClockPrecision.AsymmetryBudgetUs &&
           FitToSupportUs is >= 150 and <= NativeClockPrecision.FitBudgetUs)) &&
         !string.IsNullOrEmpty(ClockEpoch) &&
         AgeRateUs is >= 0 and <= NativeClockPrecision.RateBudgetUs && MarginUs == NativeClockPrecision.MarginUs &&
         PredictionUs is > 0 and <= NativeClockPrecision.PredictionLimitUs &&
+        (Version == NativeClockPrecision.Version || PredictionUs <= NativeClockPrecision.GradeAUs) &&
         Math.Abs(PredictionUs - (AsymmetryUs + FitToSupportUs + AgeRateUs + MarginUs)) <= .001 &&
         RateBoundPpm > 0 && double.IsFinite(RateBoundPpm) &&
         durationUs >= 0 && durationUs <= MaxDurationUs && durationUs * RateBoundPpm / 1_000_000 <= NativeClockPrecision.RateBudgetUs;
@@ -82,11 +86,11 @@ public sealed record NativeSyncBounds(string Version, string ClockEpoch, double 
 
 public static class NativeClockPrecision
 {
-    public const string LegacyVersion = "native-clock-gate-initial-v1", FixedVersion = "native-clock-gate-rtt-v2", Version = "native-clock-gate-local-v3";
+    public const string LegacyVersion = "native-clock-gate-initial-v1", FixedVersion = "native-clock-gate-rtt-v2", LocalVersion = "native-clock-gate-local-v3", Version = "native-clock-gate-graded-v4";
     public const int MinimumPoints = 10;
     public const long MinimumSpanUs = 20_000_000, MaximumSpanUs = 60_000_000, MaximumGapUs = 5_000_000, SupportAgeUs = 1_000_000;
-    public const double PreferredRttUs = 1_500, MaxRttUs = 2_350, MaxSpreadUs = 500, FitBudgetUs = 350, RateBudgetUs = 250,
-        MarginUs = 150, PredictionLimitUs = 1_500, MaxHardwareDriftPpm = 200;
+    public const double PreferredRttUs = 1_500, MaxRttUs = 3_600, MaxSpreadUs = 900, FitBudgetUs = 550, RateBudgetUs = 250,
+        MarginUs = 150, GradeAUs = 1_500, PredictionLimitUs = 2_500, MaxHardwareDriftPpm = 200;
     public const double AsymmetryBudgetUs = MaxRttUs / 2;
 
     public static double Rtt(SignedSyncSample s) => ((double)s.T4 - s.T1) - ((double)s.T3 - s.T2);
@@ -94,7 +98,7 @@ public static class NativeClockPrecision
     public static double Offset(SignedSyncSample s) => (((double)s.T2 - s.T1) + ((double)s.T3 - s.T4)) / 2;
     public static bool IsStep(SignedSyncSample before, SignedSyncSample after) =>
         Mid(after) >= Mid(before) &&
-        Math.Abs(Offset(after) - Offset(before)) > PreferredRttUs + FitBudgetUs + MaxHardwareDriftPpm / 1_000_000 * (Mid(after) - Mid(before));
+        Math.Abs(Offset(after) - Offset(before)) > 1_850 + MaxHardwareDriftPpm / 1_000_000 * (Mid(after) - Mid(before));
 
     public static long? StepBoundary(IEnumerable<SignedSyncSample> samples)
     {
@@ -123,7 +127,7 @@ public static class NativeClockPrecision
             .OrderBy(Rtt).ThenBy(s => s.T4).ThenBy(s => s.Id, StringComparer.Ordinal).Take(5).ToArray();
         if (recent.Length!=5 || recent.Any(s => Rtt(s) is < 0 or > MaxRttUs)) return null;
         var support = fit.Samples.Where(s => Rtt(s) is >= 0 and <= MaxRttUs && Math.Abs(Mid(s) - frameUs) <= SupportAgeUs)
-            .OrderBy(s => Math.Abs(Mid(s) - frameUs)).ToArray();
+            .OrderBy(s => Math.Abs(Mid(s) - frameUs)).ThenBy(s=>s.T4).ToArray();
         if (support.Length == 0 || support.Max(Offset) - support.Min(Offset) > MaxSpreadUs) return null;
 
         double Deviation(SignedSyncSample s) => Math.Abs(Offset(s) - (fit.OffsetUs + fit.DriftPpm / 1_000_000 * (Mid(s) - sampledUs)));

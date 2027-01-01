@@ -42,7 +42,7 @@ public sealed class NativeFrameIndex
         long delta=framePts-zero.FramePtsUs;
         if(delta>=86400000000||zero.DeviceUs.Value+delta is <0 or >=86400000000)return Missing("片段跨午夜，需人工核验");
         long device=zero.DeviceUs.Value+delta;
-        return new(device,zero.StartDeviceUs is long start&&device>=start?device-start:null,"固定基准T₀＋原片实际PTS差 · 人工视频／精度未验收");
+        return new(device,zero.StartDeviceUs is long start&&device>=start?device-start:null,"固定基准T₀＋原片实际PTS差 · "+(zero.SyncBounds is {} verified ? $"基准对时{verified.Grade}级" : "人工视频／精度未验收"));
     }
 }
 

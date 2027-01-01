@@ -185,17 +185,17 @@ enum NativeSyncLimits {
 
 // Initial values pending bench refill. Mirror NativeClockPrecision in Core.
 enum NativeClockPrecision {
-    static let version = "native-clock-gate-local-v3"
+    static let version = "native-clock-gate-graded-v4"
     static let minimumPoints = 10, minimumSpan: Int64 = 20_000_000
     static let maxGap: Double = 5_000_000, supportAge: Double = 1_000_000
-    static let preferredRtt: Double = 1_500, maxRtt: Double = 2_350, spread: Double = 500, fitBudget: Double = 350, rateBudget: Double = 250
-    static let asymmetry = maxRtt / 2, margin: Double = 150, predictionLimit: Double = 1_500, maxHardwareDriftPpm: Double = 200
+    static let preferredRtt: Double = 1_500, maxRtt: Double = 3_600, spread: Double = 900, fitBudget: Double = 550, rateBudget: Double = 250
+    static let asymmetry = maxRtt / 2, margin: Double = 150, predictionLimit: Double = 2_500, maxHardwareDriftPpm: Double = 200
     static func mid(_ sample: NativeSyncSample) -> Double {
         Double(sample.t1) + (Double(sample.t4) - Double(sample.t1)) / 2
     }
     static func isStep(_ before: NativeSyncSample, _ after: NativeSyncSample) -> Bool {
         let gap = mid(after) - mid(before)
-        return gap >= 0 && abs(after.offset - before.offset) > preferredRtt + fitBudget + maxHardwareDriftPpm / 1_000_000 * gap
+        return gap >= 0 && abs(after.offset - before.offset) > 1_850 + maxHardwareDriftPpm / 1_000_000 * gap
     }
 }
 
@@ -327,7 +327,13 @@ extension NativeClockMap {
 
     func usable(at clientUs: Int64) -> Bool { rejection(at: clientUs) == nil }
 
-    func rejection(at clientUs: Int64) -> String? {
+    func prediction(at clientUs: Int64) -> Double? {
+        var estimate: Double?
+        _ = rejection(at: clientUs) { estimate = $0 }
+        return estimate
+    }
+
+    func rejection(at clientUs: Int64, accepted: ((Double) -> Void)? = nil) -> String? {
         let gate = NativeClockPrecision.self
         guard replayUsable, algorithm == Self.autoAlgorithm, clockEpoch?.isEmpty == false,
               driftState == "tracking", let driftPpm, let span = sampleSpanUs,
@@ -346,8 +352,8 @@ extension NativeClockMap {
         let qualified = samples.filter { (0...gate.maxRtt).contains($0.rtt) }.sorted { gate.mid($0) < gate.mid($1) }
         guard points.count >= gate.minimumPoints, let firstPoint = points.first, let lastPoint = points.last,
               gate.mid(lastPoint) - gate.mid(firstPoint) >= Double(gate.minimumSpan),
-              zip(points, points.dropFirst()).allSatisfy({ gate.mid($0.1) - gate.mid($0.0) <= gate.maxGap }),
-              zip(qualified, qualified.dropFirst()).allSatisfy({ !gate.isStep($0.0, $0.1) }) else { return "gap-or-step" }
+              zip(points, points.dropFirst()).allSatisfy({ gate.mid($0.1) - gate.mid($0.0) <= gate.maxGap }) else { return "support-gap" }
+        guard zip(qualified, qualified.dropFirst()).allSatisfy({ !gate.isStep($0.0, $0.1) }) else { return "clock-step" }
         let support = qualified.filter { abs(gate.mid($0) - Double(clientUs)) <= gate.supportAge }
         guard let closest = support.min(by: { abs(gate.mid($0) - Double(clientUs)) < abs(gate.mid($1) - Double(clientUs)) }) else { return "support-age" }
         guard support.map(\.offset).max()! - support.map(\.offset).min()! <= gate.spread else { return "support-spread" }
@@ -358,11 +364,15 @@ extension NativeClockMap {
         // Each support sample bounds the local offset by its own half RTT plus
         // the measured distance to the fitted clock. Rate uses the full baseline budget.
         let rate = abs(driftPpm) + 2 * (gate.asymmetry + gate.fitBudget) / Double(span) * 1_000_000
-        for point in support {
+        // Use the same nearest observation first on the desktop and the phone.
+        for point in support.sorted(by: {
+            let a = abs(gate.mid($0) - Double(clientUs)), b = abs(gate.mid($1) - Double(clientUs))
+            return a == b ? $0.t4 < $1.t4 : a < b
+        }) {
             let error = max(150.0, max(fitResidualUs, deviation(point)))
             let age = rate / 1_000_000 * abs(gate.mid(point) - Double(clientUs))
             let bound = max(gate.preferredRtt / 2, point.rtt / 2) + error + age + gate.margin
-            if error <= gate.fitBudget && age <= gate.rateBudget && bound <= gate.predictionLimit { return nil }
+            if error <= gate.fitBudget && age <= gate.rateBudget && bound <= gate.predictionLimit { accepted?(bound); return nil }
         }
         return "prediction"
     }

@@ -643,6 +643,7 @@ struct NativeQueueEntry: Codable, Equatable {
     func nativeStatusBytes(now: Int64) throws -> Data {
         var sync: [String: Any] = ["quality": recordingReadiness(now: now).quality]
         if let map = latestMap, map.isFresh(session: sessionID, now: now) {
+            if let estimate = map.prediction(at: now) { sync["predictionUs"] = estimate }
             if map.rttUs.isFinite, map.rttUs >= 0 { sync["rttUs"] = map.rttUs }
             if map.jitterUs.isFinite, map.jitterUs >= 0 { sync["jitterUs"] = map.jitterUs }
         }
