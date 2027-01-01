@@ -124,7 +124,7 @@ internal static class UsbLeaseTests
         using var chunk = new PausedChunk();
         string hash = Convert.ToHexString(SHA256.HashData(new byte[131072])).ToLowerInvariant();
         var upload = http.PostAsync($"/api/native/recordings/{id}/video?offset=0&length=131072&sha256={hash}",chunk,timeout.Token);
-        string partial = Path.Combine(folder,"native-recordings",id,"video.mp4.part");
+        string partial = Path.Combine(folder,"终点录像",id,"video.mp4.part");
         try
         {
             await chunk.FinishedWritingPrefix.Task.WaitAsync(timeout.Token);

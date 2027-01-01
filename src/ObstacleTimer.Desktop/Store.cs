@@ -61,6 +61,7 @@ public sealed partial class Store : IDisposable
             PRAGMA user_version=6;
             """;
         cmd.ExecuteNonQuery();
+        PrepareRecordingDirectory(migration);
         ScanNativeManifests(migration);
         migration.Commit();
         using var settings=db.CreateCommand();settings.CommandText="PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;";settings.ExecuteNonQuery();
@@ -231,7 +232,7 @@ public sealed partial class Store : IDisposable
         }
         foreach (var recordingId in recordingIds)
         {
-            string directory = Path.Combine(DirectoryPath, "native-recordings", recordingId);
+            string directory = Path.Combine(RecordingDirectory, recordingId);
             if (Directory.Exists(directory)) Directory.Delete(directory, true);
         }
         foreach (var path in evidencePaths) if (File.Exists(path)) File.Delete(path);

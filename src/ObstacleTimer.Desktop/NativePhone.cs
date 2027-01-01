@@ -14,7 +14,7 @@ public sealed partial class TimingHub
     private sealed record NativeFileSpec(long Length,string Sha256);
     private sealed record NativePreview(byte[] Bytes,string DeviceId,string SessionId,long HostUs,long ClientUs);
     private NativePreview? nativePreview;
-    private string NativeRoot => Path.Combine(DataDirectory,"native-recordings");
+    private string NativeRoot => store.RecordingDirectory;
     private static async Task NativeJsonFile(string path,object data,CancellationToken cancel)
     {
         string temporary=path+".writing-"+Wire.Id();

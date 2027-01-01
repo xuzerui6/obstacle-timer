@@ -188,7 +188,7 @@ internal static class NativeWorkflowTests
                 check(archive.RootElement.GetProperty("captureFingerprints").EnumerateArray().Any(row =>
                     row.GetProperty("recordingId").GetString()==recording && row.GetProperty("evidence").GetProperty("complete").GetBoolean()),
                     "audit export carries the receipt-backed native configuration fingerprint");
-            string capturePath=Path.Combine(folder,"native-recordings",recording,"session.json");
+            string capturePath=Path.Combine(folder,"终点录像",recording,"session.json");
             byte[] receivedCapture=File.ReadAllBytes(capturePath);
             File.WriteAllBytes(capturePath,JsonSerializer.SerializeToUtf8Bytes(new{captureFingerprint=fingerprint with{FormatId=null}},Wire.Json));
             using(var incomplete=await http.PostAsync(endpoint+"adopt",Json(command with{RequestId="incomplete-fingerprint",ExpectedHeatVersion=heat.Version,ExpectedRevision=run.Revision})))
@@ -198,10 +198,10 @@ internal static class NativeWorkflowTests
             heat=hub.Engine.GetHeat(heatId);run=hub.Engine.Get(runId);
             string backup=hub.BackupWorkspace();
             check(File.Exists(Path.Combine(backup,"timing.sqlite"))&&File.Exists(Path.Combine(backup,"timing.sync-proof.key")),"idle database snapshot includes the matching clock-proof key and discloses separate original archive");
-            string original=Path.Combine(folder,"native-recordings",recording,"video.mp4");File.WriteAllBytes(original,[7,8,9,4,5,6]);
+            string original=Path.Combine(folder,"终点录像",recording,"video.mp4");File.WriteAllBytes(original,[7,8,9,4,5,6]);
             using(var corrupted=await http.PostAsync(endpoint+"adopt",Json(command with{RequestId="tampered-original",ExpectedHeatVersion=heat.Version,ExpectedRevision=run.Revision})))
                 check(corrupted.StatusCode==HttpStatusCode.Conflict,"changed original cannot be newly adopted even when upload receipt and frame metadata still exist");
-            File.Delete(Path.Combine(folder,"native-recordings",recording,"desktop-reviews",review.RequestId+".jpg"));
+            File.Delete(Path.Combine(folder,"终点录像",recording,"desktop-reviews",review.RequestId+".jpg"));
             var missingImage=JsonSerializer.Deserialize<JsonElement>(await http.GetStringAsync($"/api/native-view/recordings/{recording}/closing-check"),Wire.Json);
             check(missingImage.GetProperty("evidenceGaps").EnumerateArray().Any(item=>item.GetString()!.Contains("截图缺失"))&&
                 run.State==RunState.Confirmed,"closing check reports a lost adopted screenshot without changing official results");

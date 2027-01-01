@@ -175,7 +175,7 @@ internal static class HeatManagementTests
                 "a camera-start callback arriving after deletion gets an explicit stop request");
             (await http.PostAsync("/api/native/capture-state", Body(lateCapture with { State = "saved", Revision = 2 }))).EnsureSuccessStatusCode();
             await Upload("cadence", Encoding.UTF8.GetBytes("{}"));
-            check(File.ReadAllBytes(Path.Combine(directory, "native-recordings", recording, "video.mp4")).SequenceEqual(video),
+            check(File.ReadAllBytes(Path.Combine(directory, "终点录像", recording, "video.mp4")).SequenceEqual(video),
                 "deletion retains original bytes and permits late evidence upload");
             var next = hub.PrepareHeat([athlete.Id], "2", profile);
             var restored = await http.PostAsync($"/api/native-view/heats/{heatId}/restore", Body(new { expectedVersion = heat.Version, name = "4" }));
