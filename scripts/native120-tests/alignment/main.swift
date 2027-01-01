@@ -27,7 +27,7 @@ do {
     precondition(delay(true, false, 200_000) == 43_000_000)
     precondition(delay(true, true, 0) == 43_000_000)
     precondition(delay(true, false, nil) == 43_000_000)
-    precondition(NativeClockPrecision.maxRtt == 1500 && NativeClockPrecision.supportAge == 1_000_000)
+    precondition(NativeClockPrecision.maxRtt == 1750 && NativeClockPrecision.supportAge == 1_000_000)
     var elapsed = 0
     var attempts = 0
     while elapsed < 1_000_000 {
@@ -76,6 +76,14 @@ do {
     func state(_ m: NativeClockMap) -> NativeRecordingReadiness {
         NativeRecordingReadiness.evaluate(paired: true, authenticated: true, session: session,
             timyOnline: true, map: m, anchor: nil, now: m.sampledClientUs)
+    }
+    for rtt: Int64 in [1505,1506,1750,1751] {
+        let series = ticks.map { sample in
+            NativeSyncSample(id: sample.id, proof: sample.proof, t1: sample.t4 - rtt,
+                             t2: sample.t4 - rtt / 2, t3: sample.t4 - rtt / 2, t4: sample.t4)
+        }
+        let candidate = fitWindow(series)
+        check(candidate.usable == (rtt <= 1750), "USB RTT bound \(rtt) us")
     }
     let partial = fitWindow(Array(ticks.prefix(32)))
     check(state(partial) == .calibrating && !partial.usable, "warmup is waiting and cannot start")

@@ -156,7 +156,7 @@ enum NativeProbeSchedule {
         let started: Int64
         var retries = 0
         func following(rtt: Double, now: Int64) -> Self? {
-            guard rtt > NativeClockPrecision.maxRtt, retries < 3,
+            guard rtt > NativeClockPrecision.preferredRtt, retries < 3,
                   now >= started, now - started < 15_000 else { return nil }
             return Self(started: started, retries: retries + 1)
         }
@@ -185,17 +185,17 @@ enum NativeSyncLimits {
 
 // Initial values pending bench refill. Mirror NativeClockPrecision in Core.
 enum NativeClockPrecision {
-    static let version = "native-clock-gate-initial-v1"
+    static let version = "native-clock-gate-rtt-v2"
     static let minimumPoints = 10, minimumSpan: Int64 = 20_000_000
     static let maxGap: Double = 5_000_000, supportAge: Double = 1_000_000
-    static let maxRtt: Double = 1_500, spread: Double = 500, fitBudget: Double = 350, rateBudget: Double = 250
+    static let preferredRtt: Double = 1_500, maxRtt: Double = 1_750, spread: Double = 500, fitBudget: Double = 350, rateBudget: Double = 250
     static let asymmetry = maxRtt / 2, margin: Double = 150, predictionLimit: Double = 1_500, maxHardwareDriftPpm: Double = 200
     static func mid(_ sample: NativeSyncSample) -> Double {
         Double(sample.t1) + (Double(sample.t4) - Double(sample.t1)) / 2
     }
     static func isStep(_ before: NativeSyncSample, _ after: NativeSyncSample) -> Bool {
         let gap = mid(after) - mid(before)
-        return gap >= 0 && abs(after.offset - before.offset) > maxRtt + fitBudget + maxHardwareDriftPpm / 1_000_000 * gap
+        return gap >= 0 && abs(after.offset - before.offset) > preferredRtt + fitBudget + maxHardwareDriftPpm / 1_000_000 * gap
     }
 }
 
@@ -349,10 +349,13 @@ extension NativeClockMap {
               support.map(\.offset).max()! - support.map(\.offset).min()! <= gate.spread else { return false }
         let mid = gate.mid(closest)
         let predicted = offsetUs + driftPpm / 1_000_000 * (mid - Double(sampledClientUs))
-        let rate = abs(driftPpm) + 2 * (gate.asymmetry + gate.fitBudget) / Double(span) * 1_000_000
+        // Keep the original budget for fast links. Charge the full wider
+        // half-RTT allowance if any accepted evidence uses the extended range.
+        let asymmetry = qualified.contains { $0.rtt > gate.preferredRtt } ? gate.asymmetry : gate.preferredRtt / 2
+        let rate = abs(driftPpm) + 2 * (asymmetry + gate.fitBudget) / Double(span) * 1_000_000
         let age = rate / 1_000_000 * abs(mid - Double(clientUs))
         return abs(closest.offset - predicted) <= gate.fitBudget &&
-            age <= gate.rateBudget && gate.asymmetry + gate.fitBudget + age + gate.margin <= gate.predictionLimit
+            age <= gate.rateBudget && asymmetry + gate.fitBudget + age + gate.margin <= gate.predictionLimit
     }
 
 }
