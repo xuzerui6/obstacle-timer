@@ -671,9 +671,24 @@ public partial class MainWindow : Window
     private void ManageGroups(object sender,RoutedEventArgs e) => new HeatManagementWindow(hub,selectedHeat,id=>{selectedHeat=id;Refresh();}) { Owner=this }.ShowDialog();
     private void OpenAthleteEntry(object sender,RoutedEventArgs e)
     {
-        if(string.IsNullOrWhiteSpace(BibInput.Text)||picks.Any(p=>p.Athlete.Bib==BibInput.Text))
-        {int next=1;var used=picks.Select(p=>p.Athlete.Bib).ToHashSet();while(used.Contains(next.ToString()))next++;BibInput.Text=next.ToString();}
+        var previous=EntryDivision.Text;
+        EntryDivision.ItemsSource=new[]{"未分组"}.Concat(picks.Select(p=>p.Athlete.Division).Where(d=>d!=""))
+            .Concat(new[]{"甲组男子","甲组女子","乙组男子","乙组女子","丙组男子","丙组女子"}).Distinct().ToArray();
+        EntryDivision.SelectedItem=EntryDivision.Items.Contains(previous)?previous:"未分组";
+        SuggestBib(EntryDivision.Text,picks.Select(p=>p.Athlete));
         AthleteEntryPopup.IsOpen=true;NameInput.Focus();
+    }
+    private void EntryDivisionChanged(object sender,SelectionChangedEventArgs e)
+    {
+        if(BibInput!=null && EntryDivision.SelectedItem is string division)
+            SuggestBib(division,picks.Select(p=>p.Athlete));
+    }
+    private void SuggestBib(string division,IEnumerable<Athlete> people)
+    {
+        var used=people.Where(a=>RosterImport.BibPool(a.Division)==RosterImport.BibPool(division)).Select(a=>a.Bib).ToHashSet();
+        int next=1;
+        while(used.Contains(next.ToString()))next++;
+        BibInput.Text=next.ToString();
     }
     private void AthleteEntryOpened(object sender,EventArgs e)=>NameInput.Focus();
     private void CloseAthleteEntry(object sender,RoutedEventArgs e)=>AthleteEntryPopup.IsOpen=false;
@@ -686,11 +701,12 @@ public partial class MainWindow : Window
     {
         try
         {
-            var athlete=hub.AddAthlete(BibInput.Text,NameInput.Text,TeamInput.Text);
+            var athlete=hub.AddAthlete(BibInput.Text,NameInput.Text,TeamInput.Text,EntryDivision.Text=="未分组"?"":EntryDivision.Text);
             AthleteEntryStatus.Text=$"{athlete.Bib}号 · {athlete.Name} 已添加";
             AthleteEntryStatus.Foreground=(System.Windows.Media.Brush)Application.Current.FindResource("StatusOk");
-            NameInput.Clear();int next=1;var used=hub.Snapshot().GetProperty("athletes").Deserialize<List<Athlete>>(Wire.Json)!.Select(a=>a.Bib).ToHashSet();
-            while(used.Contains(next.ToString()))next++;BibInput.Text=next.ToString();NameInput.Focus();
+            NameInput.Clear();
+            SuggestBib(athlete.Division,hub.Snapshot().GetProperty("athletes").Deserialize<List<Athlete>>(Wire.Json)!);
+            NameInput.Focus();
         }
         catch(Exception error){AthleteEntryStatus.Text=error.Message;AthleteEntryStatus.Foreground=(System.Windows.Media.Brush)Application.Current.FindResource("StatusError");throw;}
     });

@@ -8,6 +8,12 @@ namespace ObstacleTimer.Desktop;
 
 public static class RosterImport
 {
+    internal static string BibPool(string division) =>
+        division.EndsWith("男子") ? "男子" : division.EndsWith("女子") ? "女子" : "未分组";
+
+    internal static (string Pool,string Number) BibKey(Athlete a) =>
+        (BibPool(a.Division),a.Bib.Trim().ToUpperInvariant());
+
     public static void SaveTemplate(string path)
     {
         using var template = typeof(RosterImport).Assembly.GetManifestResourceStream("RosterTemplate.xlsx")
@@ -75,7 +81,7 @@ public static class RosterImport
     public static Athlete[] Read(string path, IEnumerable<Athlete> existing, int year, List<int>? ageWarnings=null, List<DivisionReview>? reviews=null)
     {
         var identities = existing.Select(a=>(a.Name,a.Team,a.Division)).ToHashSet();
-        var bibs = existing.Select(a=>a.Bib).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var bibs = existing.Select(BibKey).ToHashSet();
         var result = new List<Athlete>();
         var errors = new List<string>();
         string[]? header=null;
@@ -124,20 +130,23 @@ public static class RosterImport
                 else Error("出生日期无效");
             }
             if (group is not ("甲" or "乙" or "丙")) Error("组别请填甲、乙或丙");
-            if (bib!="" && !bibs.Add(bib)) Error($"号码 {bib} 重复");
             var athlete=new Athlete(Wire.Id(),bib,name,team==""?unit:team,group+"组"+sex+"子",Field("FIS编码","FIS代码","FISCode","FISCODE","FIS号"),birthYear);
+            if (bib!="" && !bibs.Add(BibKey(athlete))) Error($"{sex}子号码 {bib} 重复");
             if (!identities.Add((athlete.Name,athlete.Team,athlete.Division)) && bib=="")
                 Error("同小项同单位存在同名记录，核对重复并填写号码");
             result.Add(athlete);
         }
         if (errors.Count>0) throw new DomainException($"发现 {errors.Count} 项问题，未导入\n"+string.Join("\n",errors.Take(15)));
         if (result.Count==0) throw new DomainException("请在第一张表提供姓名、性别和组别或出生日期");
-        int next=1;
+        var counters=new Dictionary<string,int>();
         for (int i=0;i<result.Count;i++)
         {
             if (result[i].Bib!="") continue;
-            while (!bibs.Add(next.ToString())) next++;
-            result[i]=result[i] with { Bib=(next++).ToString() };
+            string pool=BibPool(result[i].Division);
+            int next=counters.GetValueOrDefault(pool,1);
+            while (!bibs.Add((pool,next.ToString()))) next++;
+            result[i]=result[i] with { Bib=next.ToString() };
+            counters[pool]=next+1;
         }
         return result.ToArray();
     }

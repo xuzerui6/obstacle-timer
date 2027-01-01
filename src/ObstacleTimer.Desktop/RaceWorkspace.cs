@@ -249,7 +249,7 @@ public partial class MainWindow
             {
                 var members=g.ToArray();
                 Random.Shared.Shuffle(members);
-                return members.Select((a,i)=>new PreviewStartRow(i+1,a.Bib,a.Name,a.Team,a.Division==""?"未分组":a.Division));
+                return members.Select((a,i)=>new PreviewStartRow(i+1,a.Bib,a.Name,a.Team,a.Division==""?"未分组":a.Division,a.Id));
             }).ToArray();
             draftProject=project;
             SaveDrawButton.IsEnabled=true;
@@ -260,11 +260,11 @@ public partial class MainWindow
         SaveDrawButton.IsEnabled=false;
         Random.Shared.Shuffle(entrants);
         plannedStarts[project] = entrants.Select((athlete, index) =>
-            new PreviewStartRow(index + 1, athlete.Bib, athlete.Name, athlete.Team)).ToArray();
+            new PreviewStartRow(index + 1, athlete.Bib, athlete.Name, athlete.Team,"",athlete.Id)).ToArray();
         UpdatePlanningPreview();
         MessageLabel.Text = $"已生成 {entrants.Length} 人随机出发单预览";
     }
 
-    private sealed record PreviewStartRow(int Order, string Bib, string Name, string Team, string Division = "");
+    private sealed record PreviewStartRow(int Order, string Bib, string Name, string Team, string Division, string AthleteId);
     private sealed record PreviewBracketRow(int Heat, int Red, int Green, int? Blue, int? Yellow);
 }

@@ -76,10 +76,10 @@ public partial class MainWindow
     private string QualificationHtml(ResultRow[] rows)
     {
         var report=new CompetitionPrint(reportInfo);
-        var people=picks.ToDictionary(p=>p.Athlete.Bib,p=>p.Athlete);
+        var people=runs.ToDictionary(run=>run.Id,run=>run.Athlete);
         var ties=rows.GroupBy(r=>r.Rank).Where(g=>g.Count()>1).Select(g=>g.Key).ToHashSet();
         report.Qualification(Flight?.Name??"",ReportTitle,Flight?.TwoRuns==true,
-            rows.Select(r=>new CompetitionPrint.Qualifier(people.GetValueOrDefault(r.Bib)??new Athlete(r.Id,r.Bib,r.Name,r.Team),
+            rows.Select(r=>new CompetitionPrint.Qualifier(people.GetValueOrDefault(r.Id)??new Athlete(r.Id,r.Bib,r.Name,r.Team),
             r.Advancement,r.Rank,r.RoundOne,r.RoundTwo,r.Time,r.Gap,ties.Contains(r.Rank) && int.TryParse(r.Rank,out _)?"*":"")));
         return report.Html();
     }

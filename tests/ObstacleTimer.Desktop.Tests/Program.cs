@@ -675,7 +675,7 @@ internal static class Program
         var hub=new TimingHub(dir,38117,true);
         hub.Engine.TimyOnline=true;
         hub.SaveCompetitionInformation(CompetitionInformation.Empty with { Name="冬季赛",SnowboardCross=true,Quota=32,SmallFinal=true });
-        hub.ImportRoster(Enumerable.Range(1,12).Select(i=>new Athlete(Wire.Id(),i.ToString(),"选手"+i,"吉林",
+        hub.ImportRoster(Enumerable.Range(1,12).Select(i=>new Athlete(Wire.Id(),((i+1)/2).ToString(),"选手"+i,"吉林",
             new[]{"甲组男子","甲组女子","乙组男子","乙组女子","丙组男子","丙组女子"}[i%6])).ToArray());
         var window=new MainWindow(hub){Left=-10000,Top=-10000,ShowInTaskbar=false};
         T Find<T>(string name)=>(T)window.FindName(name);

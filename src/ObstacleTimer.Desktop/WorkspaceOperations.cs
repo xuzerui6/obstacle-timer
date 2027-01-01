@@ -36,8 +36,8 @@ public sealed partial class TimingHub
     {
         int i=Engine.Athletes.IndexOf(before);
         if(i<0 || after.Id!=before.Id || after.Bib.Length==0 || after.Name.Length==0 ||
-           Engine.Athletes.Any(a=>a.Id!=before.Id && a.Bib.Equals(after.Bib,StringComparison.OrdinalIgnoreCase)))
-            throw new DomainException("请核对姓名与唯一号码，或刷新名单后重试");
+           Engine.Athletes.Any(a=>a.Id!=before.Id && RosterImport.BibKey(a)==RosterImport.BibKey(after)))
+            throw new DomainException("请核对姓名和号码，同一性别内号码不能重复");
         bool team=Engine.Teams.Any(t=>t.Man==before.Id || t.Woman==before.Id);
         if(Engine.ActiveHeat!=null || team && after.Team!=before.Team ||
             before.Division!=after.Division && (team || Engine.Divisions.Any(d=>d.Starts.Contains(before.Id) || d.Name==after.Division)))

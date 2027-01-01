@@ -254,7 +254,7 @@ internal static class FlowTests
                 string.Concat(new[]{"男","女"}.SelectMany(s=>new[]{2009,2011,2013}.Select(y=>Row(s+y,s,y+"-01-01",""))))+"</sheetData></worksheet>");
         }
         var athletes=RosterImport.Read(sheet,[],2026);
-        check(athletes.Select(a=>a.Division).Distinct().Count()==6 && athletes.Select(a=>a.Bib).Distinct().Count()==6,"Excel six classes and unique assigned bibs");
+        check(athletes.Select(a=>a.Division).Distinct().Count()==6 && athletes.Select(a=>a.Bib).SequenceEqual(["1","2","3","1","2","3"]),"Excel six classes number men and women independently");
         if(Environment.GetEnvironmentVariable("TEST_PUBLIC_LISTS") is string folder)
         foreach(bool publicSbx in new[]{true,false})
         {
@@ -273,12 +273,29 @@ internal static class FlowTests
                 .Select(key=>imported.Count(a=>a.Division==key)).ToArray();
             check(counts.SequenceEqual(publicSbx?new[]{8,6,3,3,7,12}:new[]{11,5,3,0,20,14}) &&
                 warnings.Count==(publicSbx?9:7) && imported.All(a=>a.BirthYear!=null) &&
-                imported.Select(a=>a.Bib).Distinct().Count()==imported.Length,
+                imported.Select(a=>(a.Division[^2..],a.Bib)).Distinct().Count()==imported.Length,
                 $"public roster {imported.Length} athletes, {warnings.Count} age warnings, divisions "+string.Join(",",counts));
         }
         var csv=Path.Combine(dir,"bad.csv");
         File.WriteAllText(csv,"号码,姓名,组别,性别\n1,甲,甲,男\n1,乙,乙,女");
-        reject(()=>RosterImport.Read(csv,[],2026),"reject duplicate bib");
+        var pair=RosterImport.Read(csv,[],2026);
+        check(pair.Length==2 && pair.All(a=>a.Bib=="1"),"CSV accepts matching male and female bibs");
+        File.AppendAllText(csv,"\n1,丙,乙,男");
+        reject(()=>RosterImport.Read(csv,[],2026),"reject duplicate bib within same sex across ages");
+        var numbering=new TimingHub(Path.Combine(dir,"numbering"),38179,true);
+        try
+        {
+            numbering.ImportRoster(pair);
+            var man=numbering.AddAthlete("2","男子","队","甲组男子");
+            var woman=numbering.AddAthlete("2","女子","队","乙组女子");
+            reject(()=>numbering.UpdatePerson(woman,woman with{Division="甲组男子"}),"division edit cannot duplicate male bib");
+            numbering.UpdatePerson(woman,woman with{Bib="3"});
+            numbering.UpdatePerson(man,man with{Bib="3"});
+            numbering.SaveDraw(numbering.Engine.Athletes.Select(a=>a.Id).ToArray());
+            var board=numbering.CheckinRoster();
+            check(board.Rows.Length==4 && board.Rows.Select(r=>r.Id).Distinct().Count()==4,"same bib check-in retains distinct athletes");
+        }
+        finally{numbering.DisposeAsync().AsTask().GetAwaiter().GetResult();}
         var hub=new TimingHub(Path.Combine(dir,"team"),38027,true);
         try
         {

@@ -368,7 +368,9 @@
 <Popup x:Name="AthleteEntryPopup" PlacementTarget="{Binding ElementName=AddAthleteButton}" Placement="Bottom" StaysOpen="False" AllowsTransparency="True" Opened="AthleteEntryOpened" KeyDown="AthleteEntryKeyDown">
  <Border Background="#FFFFFF" BorderBrush="#CBDAE8" BorderThickness="1" Padding="14" Width="325">
   <StackPanel><DockPanel><Button DockPanel.Dock="Right" Content="关闭" Click="CloseAthleteEntry" Padding="7,3" Margin="8,0,0,0" Background="#DFEAF5" Foreground="#172F49"/><TextBlock Text="添加选手" Foreground="#172F49" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"/></DockPanel>
-   <TextBlock Text="号码" Foreground="#475F78" Margin="0,12,0,2"/><TextBox x:Name="BibInput" Text="1" ToolTip="选手号码"/>
+   <TextBlock Text="组别及性别" Foreground="#475F78" Margin="0,8,0,2"/>
+   <ComboBox x:Name="EntryDivision" IsEditable="True" ToolTip="例如甲组男子，留空为未分组" SelectionChanged="EntryDivisionChanged"/>
+   <TextBlock Text="号码" Foreground="#475F78" Margin="0,6,0,2"/><TextBox x:Name="BibInput" Text="1" ToolTip="选手号码"/>
    <TextBlock Text="姓名" Foreground="#475F78" Margin="0,6,0,2"/><TextBox x:Name="NameInput" ToolTip="选手姓名"/>
    <TextBlock Text="队伍（选填）" Foreground="#475F78" Margin="0,6,0,2"/><TextBox x:Name="TeamInput" ToolTip="队伍（选填）"/>
    <Button x:Name="SaveAthleteButton" Content="添加到人员名单" Click="AddAthlete" Margin="0,12,0,4"/>
