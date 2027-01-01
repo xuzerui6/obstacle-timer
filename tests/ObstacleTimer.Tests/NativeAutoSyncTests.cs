@@ -82,8 +82,8 @@ internal static class NativeAutoSyncTests
         foreach(int rtt in new[]{1505,1506,1750,1751})
         {
             var series=tight.Select(s=>s with{T1=s.T4-rtt,T2=s.T2+500-rtt/2,T3=s.T3+500-rtt/2}).ToArray();
-            var replay=NativeAutoSync.Estimate(series,tightNow)!;
-            var result=NativeClockPrecision.Check(replay,tightNow,tightNow,"test");
+            var seriesFit=NativeAutoSync.Estimate(series,tightNow)!;
+            var result=NativeClockPrecision.Check(seriesFit,tightNow,tightNow,"test");
             check(rtt<=1750 ? result is {AsymmetryUs:875,PredictionUs:<=1500} && result.SupportsDuration(0) : result==null,
                 $"extended RTT evidence at {rtt} us retains prediction cap");
         }
